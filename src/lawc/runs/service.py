@@ -122,6 +122,8 @@ from lawc.runs.failures import (
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
 from lawc.runs.look_back import LookedBack, first_day, look_back
+from lawc.runs.text_check import STATS_KEY as SECOND_READING
+from lawc.runs.text_check import TextChecks, second_reader
 
 log = logging.getLogger("lawc.runs")
 
@@ -383,6 +385,8 @@ class _Tally:
     blank_max: float | None = None
     """Only for a look-back: the highest share of blank values in a required field. A document
     over it, or with an unknown schema version, is left out: it would keep the run back."""
+    texts: TextChecks | None = None
+    """Compares each text with its file a second time, for a source that can."""
 
     def _note_listed(self, ref: DocRef) -> None:
         if self.recent is not None:
@@ -444,10 +448,12 @@ class _Tally:
         ):
             self.failed_versions.append(missing.as_json())
 
-    def _unread(self, stage: str, raw: RawSnapshot, reason: str) -> None:
+    async def _unread(self, stage: str, raw: RawSnapshot, reason: str) -> None:
         """A failed file of `PARSE_STAGES`. The first ones keep what a golden fixture of them
         needs (`FixtureMeta`), so that a reader sees there what it saw in the run."""
         self.fail(stage, raw.ref, reason, raw.sha256)
+        if self.texts is not None:
+            await self.texts.refused(raw)
         if len(self.failed_refs) < MAX_FAILED_REFS:
             self.failed_refs.append(
                 {
@@ -525,6 +531,7 @@ class _Tally:
             self.seen,
             still_ours=self.still_ours,
             blank_max=get_settings().health_null_rate_max,
+            texts=self.texts,
         )
 
     def _is_new_to_the_look_back(self, version: str | None) -> bool:
@@ -640,7 +647,7 @@ class _Tally:
             document = collector.parse(raw)
         except ValidationError as error:
             self.note_version(declared)
-            self._unread("invalid_document", raw, reading_failed(error))
+            await self._unread("invalid_document", raw, reading_failed(error))
             return
         except WebPageError as error:
             self.fetched -= 1  # no document came
@@ -649,7 +656,7 @@ class _Tally:
             return
         except Exception as error:
             self.note_version(declared)
-            self._unread("parse", raw, reading_failed(error))
+            await self._unread("parse", raw, reading_failed(error))
             return
         version = declared or document.expression.schema_version
         self.note_version(version)
@@ -664,10 +671,12 @@ class _Tally:
             try:
                 await self.sink.document(self.run_id, raw, with_integrity(document, raw))
             except DocumentRefusedError as error:
-                self._unread("invalid_document", raw, str(error))
+                await self._unread("invalid_document", raw, str(error))
                 return
         self.parsed += 1
         self.note_required_fields(document)
+        if self.texts is not None:
+            await self.texts.document(raw, document)
 
 
 # --- the run ------------------------------------------------------------------------- #
@@ -943,6 +952,8 @@ def _stats(
         stats["outcomes_set_aside"] = dict(tally.set_aside)
     if tally.not_acceptable:
         stats["not_acceptable"] = tally.not_acceptable
+    if tally.texts is not None:
+        stats[SECOND_READING] = tally.texts.stats()
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {
@@ -1185,6 +1196,8 @@ async def run_source(
         )
         still_ours = partial(_still_ours, env, lock, run_id)
         tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
+        if (reader := second_reader(source)) is not None:
+            tally.texts = TextChecks(env.session_factory, reader, source_id, run_id)
         if kind is not RunKind.BACKFILL:
             tally.recent = datetime.now(UTC) - timedelta(hours=source.config.schedule.overlap_hours)
         http: SourceHttp | None = None
@@ -1228,6 +1241,8 @@ async def run_source(
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
 
+        if tally.texts is not None:
+            await tally.texts.flush()
         if collector is not None and collector.skipped is not None:  # it ended in discovery
             looked.setdefault("skipped", dict(collector.skipped))
         stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped

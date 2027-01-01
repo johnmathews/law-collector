@@ -55,6 +55,11 @@ Sources:
                                  files, with no request to the source, as a new run; with
                                  --all, every document of a quarantined backfill
                                  (docs/collectors.md §6.1)
+    lawc check-texts <source> <document> [...] | --open
+                                 compare published texts with their stored files a second
+                                 time, and write down which differ (docs/health.md §9)
+    lawc check-texts <source> <document> --right --by WHO --why TEXT
+                                 our text is right, although it differs from the file
     lawc rates                   how fast each portal is asked, and its ceiling
     lawc rates show <host> [--last N]
                                  what the portal answered at each rate, its problems, and
@@ -84,12 +89,13 @@ published only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or quarantined
 run, a replay mismatch, a discovery or count that broke off, a comparison that is
-incomplete, a release that could not publish (or published, but whose source's incident
-could not be healed), an OpenAPI description that could not be built, or a `runs cancel` or
-`runs close` refused because the source's run lock is held (the run or its publish is still
-going); 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
-cannot count or be compared or that is for backfill only in `lawc run`, a run that is not held,
-a run already judged for `runs cancel`, a published one for `runs close`, a run `reparse` or
+incomplete, a text that `check-texts` did not find right, a release that could not publish (or
+published, but whose source's incident could not be healed), an OpenAPI description that could
+not be built, or a `runs cancel` or `runs close` refused because the source's run lock is held
+(the run or its publish is still going); 2 a usage error (an unknown source, run id or key
+prefix, a bad argument, a route that cannot count or be compared or that is for backfill only
+in `lawc run`, a run that is not held, a run already judged for `runs cancel`, a published one
+for `runs close`, a `check-texts --right` with nothing open, a run `reparse` or
 `backfill --reuse-run` refuses,
 `keys demo` without LAWC_ENV=local, an account command refused: a taken email, an unknown
 one, a password too short or typed differently twice, `accounts demo` without
@@ -181,6 +187,7 @@ from lawc.runs.cancel import (
     UnknownRunError,
     cancel_run,
 )
+from lawc.runs.check_texts import add_check_texts, run_check_texts
 from lawc.runs.close import Closed, CloseRefusedError, close_run
 from lawc.runs.compare import NothingCollectedError, Recording, compare_route
 from lawc.runs.compare import report as comparison_report
@@ -417,6 +424,8 @@ def _parser() -> argparse.ArgumentParser:
         help="re-read every document of the quarantined backfill N from storage (its "
         "staged documents and its parse failures), not only its failures",
     )
+
+    add_check_texts(commands)
 
     runs = commands.add_parser("runs", help="manage runs")
     run_commands = runs.add_subparsers(dest="runs_command", required=True)
@@ -1439,7 +1448,9 @@ async def main_async(argv: Sequence[str] | None = None) -> int:
     return await _dispatch(args)
 
 
-LOGGED_ONE_OFFS = frozenset({"run", "backfill", "release", "reparse", "publish", "compare"})
+LOGGED_ONE_OFFS = frozenset(
+    {"run", "backfill", "release", "reparse", "publish", "compare", "check-texts"}
+)
 """The commands that work long in their own process, as a one-off container does."""
 
 
@@ -1508,6 +1519,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _release(args, settings)
     if args.command == "reparse":
         return await _reparse(args, settings)
+    if args.command == "check-texts":
+        return await run_check_texts(args, settings, load_registry(), open_environment, _error)
     if args.command == "publish":
         return await _publish(args, settings)
     if args.command == "runs":

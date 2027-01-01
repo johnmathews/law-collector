@@ -35,7 +35,7 @@ import logging
 import re
 import zipfile
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import parse_qs, urlencode
@@ -61,6 +61,7 @@ from lawc.collectors.base import (
     Route,
     SourceHttp,
 )
+from lawc.collectors.eu_cellar import second_reading
 from lawc.collectors.eu_cellar.classify import (
     ACT_CONSOLIDATED,
     DELETE_NOTIFICATION,
@@ -904,6 +905,22 @@ class EuCellarCollector(BaseCollector):
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)
+
+    # `lawc.runs.text_check.ReadsTwice`: the texts are compared with a second reading.
+
+    @staticmethod
+    def second_reading(
+        body: bytes, shown: Iterable[second_reading.Text], deleted: Collection[str]
+    ) -> second_reading.Reading | None:
+        return second_reading.read_again(body, shown, deleted)
+
+    @staticmethod
+    def unknown_names(body: bytes) -> dict[str, int]:
+        return second_reading.unknown_names(body)
+
+    @staticmethod
+    def is_known(name: str) -> bool:
+        return second_reading.is_known(name)
 
 
 def _oj_values(ref: DocRef, key: str) -> list[str]:

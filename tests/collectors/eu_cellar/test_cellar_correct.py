@@ -58,6 +58,7 @@ from lawc.db.models import (
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.repository import Repository
 from lawc.db.session import create_session_factory
+from lawc.db.text_check import open_texts
 from lawc.fetch import ManualClock
 from lawc.pipeline import (
     DefaultVerdictProvider,
@@ -71,6 +72,7 @@ from lawc.runs import correct
 from lawc.runs.correct import correct_expressions
 from lawc.runs.reparse import ReparseRefusedError, reparse_run
 from lawc.runs.service import RunEnvironment
+from lawc.runs.text_check import check_open
 
 if TYPE_CHECKING:
     from tests.collectors.eu_cellar.conftest import CellarApi, Kit
@@ -320,6 +322,31 @@ async def test_only_the_text_changes_and_only_after_the_release(library: Library
     assert all(event.previous_expression_id == event.expression_id for event in events)
     assert await library.requests() == state
     assert await library.count(RawSnapshotRow) == raw_files
+
+
+async def test_the_second_reading_sees_the_fault_and_its_correction(library: Library) -> None:
+    async def open_now() -> list[str]:
+        async with library.env.session_factory() as session:
+            source_id = await session.scalar(select(Run.source_id).limit(1))
+            assert source_id is not None
+            return sorted(text.native_id for text in await open_texts(session, source_id))
+
+    async def compared_again() -> list[str]:
+        sessions, files = library.env.session_factory, library.env.blobstore
+        await check_open(sessions, files, library.source)
+        return await open_now()
+
+    found = (await library.stats(library.run_id))["second_reading"]
+    assert (found["differs"], found["failed"], found["not_checked"]) == (2, 0, 1)
+    assert await open_now() == sorted([EN, NL])  # the XHTML file cannot be compared
+
+    outcome = await library.correct(EN, NL)  # held: nobody sees its text yet
+    found = (await library.stats(outcome.run.run_id))["second_reading"]
+    assert (found["checked"], found["differs"]) == (2, 0)
+    assert await compared_again() == sorted([EN, NL])
+
+    await release_run(library.env.session_factory, outcome.run.run_id)
+    assert await compared_again() == []
 
 
 async def test_a_document_that_reads_the_same_gives_no_event(

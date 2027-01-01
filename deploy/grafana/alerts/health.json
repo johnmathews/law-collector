@@ -1173,6 +1173,261 @@
           }
         },
         {
+          "uid": "lawc-health-text-differences",
+          "title": "law-collector: text differs from its file",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_differing_texts[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "KeepLast",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} published texts do not say the same as the source's file. `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts {{ $labels.source }} --open` names them, shows what differs and gives the official page. Look at each one: our reader has a fault, the comparison is wrong, or the source's file lacks a text that it names (absent_file)",
+            "description": "lawc_source_differing_texts counts the live texts of all published runs whose second reading differs and that are not settled, so it does not end by itself after a day. It resolves when each text is right, which every daily run looks at again, or when a person has said with --right that ours is. law-collector docs/health.md sections 8 and 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-texts-failed",
+          "title": "law-collector: texts could not be compared",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_uncompared_texts[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "KeepLast",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} published texts could not be compared with the source's file, so nobody knows whether they are right. `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts {{ $labels.source }} --open` gives the reason for each",
+            "description": "lawc_source_uncompared_texts counts the live texts of all published runs whose second reading ended with an error and that are not settled. A fault in it never stops a run. It resolves when a later comparison of each text works and finds no difference, or when a person has compared it by hand and said so with --right. law-collector docs/health.md sections 8 and 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-unknown-names",
+          "title": "law-collector: unknown names in the files",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_unknown_names[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "KeepLast",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: files of published runs have {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} marks or elements that our code does not know. The texts can be right, but look what the names mean: `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts {{ $labels.source }} --unknown` gives each one and the first document that has it",
+            "description": "lawc_source_unknown_names counts the kinds of change and the elements, in the files of all published runs, that are not on the lists in second_reading.py. The reader may leave out what they hold. It resolves when the lists have each name: add it when it is known what it means. law-collector docs/health.md sections 8 and 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
           "uid": "lawc-health-incident-unhealed",
           "title": "law-collector: incident unhealed",
           "condition": "T",

@@ -14,6 +14,7 @@ that has left the window is gone. No label holds a text from the database: a rea
 document (`lawc.health.causes`), and a work type without a name in `source.toml` is "other".
 """
 
+import logging
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -41,6 +42,8 @@ from lawc.db.models import (
 )
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
+from lawc.db.models.text_check import CheckState
+from lawc.db.text_check import count_open, count_unread, unknown_names, unsaved
 from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
 from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
@@ -50,6 +53,9 @@ from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import ABANDONED, SHORT, on_primary_route
+from lawc.runs.text_check import second_reader
+
+log = logging.getLogger("lawc.runs")
 
 DAYS = 14
 SATURDAY = 5
@@ -119,6 +125,20 @@ ALERTED: Metrics = {
         "unpublished run had listed, and that no run since the last whole one had named.",
         ("source",),
     ),
+    "lawc_source_differing_texts": (
+        "Live texts that do not say the same as the source's file and are not settled.",
+        ("source",),
+    ),
+    "lawc_source_uncompared_texts": (
+        "Live texts of which the comparison with the source's file failed and that are not "
+        "settled.",
+        ("source",),
+    ),
+    "lawc_source_unknown_names": (
+        "Marks and elements in the files of published runs that the code does not know. A run "
+        "keeps 50 names at most.",
+        ("source",),
+    ),
 }
 """What the alerts read, so only for a source with a schedule."""
 READ: Metrics = {
@@ -126,6 +146,11 @@ READ: Metrics = {
     READ_AT: (
         "When the worker last read the sources from the tables. 0 until its first reading.",
         (),
+    ),
+    "lawc_source_unread_texts": (
+        "Live texts whose file nothing read a second time, as it is too large or of another "
+        "kind, and that nobody compared by hand.",
+        ("source",),
     ),
     "lawc_source_state": (
         "1 for each source: when it is collected, what became of its latest judged run "
@@ -242,6 +267,7 @@ class SourceFigures(Collector):
         self._families: list[_Family] = []
         self._read_at = 0.0
         self.counted: dict[int, _Counted] = {}
+        self.texts: dict[str, list[Sample]] = {}
         if registry is not None:
             registry.register(self)
 
@@ -358,6 +384,7 @@ async def show_sources(
             if source.config.enabled:
                 samples += await _lists(session, source)
                 samples += await _new_failures(session, source)
+                samples += await _texts_or_before(session, source, figures)
     figures.show(samples, now.timestamp())
 
 
@@ -570,6 +597,47 @@ def _failed(*lists: list[Any] | None, named: list[Any] | None) -> set[str]:
         for document in named or ()
         if "native_id" in document and document.get("expression_native_id") is None
     }
+
+
+async def _texts_or_before(
+    session: AsyncSession, source: RegisteredSource, figures: SourceFigures
+) -> list[Sample]:
+    """`_texts`. A fault in it may not stop the other figures: these keep their values then."""
+    try:
+        async with session.begin_nested():
+            figures.texts[source.key] = await _texts(session, source)
+    except Exception:
+        log.exception("the figures of the compared texts of %s cannot be read", source.key)
+    return figures.texts.get(source.key, [])
+
+
+async def _texts(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """What the comparisons of the texts with their files say (`lawc.runs.text_check`), of all
+    published runs: each figure falls only when a text or a name is settled. None for a source
+    that compares nothing."""
+    reader = second_reader(source)
+    if reader is None:
+        return []
+    still_open = await count_open(session, source.key)
+    not_written = {
+        finding.native_id
+        for findings in (await unsaved(session, source.key)).values()
+        for finding in findings
+        if finding.state is CheckState.FAILED
+    }
+    names, _ = await unknown_names(session, source.key)
+    unknown = [name for name in names if not reader.is_known(name)]
+    label = (source.key,)
+    return [
+        ("lawc_source_differing_texts", label, still_open.get(CheckState.DIFFERS, 0)),
+        (
+            "lawc_source_uncompared_texts",
+            label,
+            still_open.get(CheckState.FAILED, 0) + len(not_written),
+        ),
+        ("lawc_source_unread_texts", label, await count_unread(session, source.key)),
+        ("lawc_source_unknown_names", label, len(unknown)),
+    ]
 
 
 async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list[Sample]:

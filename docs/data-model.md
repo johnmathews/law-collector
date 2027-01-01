@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-30 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0012`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0013`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -197,6 +197,9 @@ database.
   not yet applied to its consolidated text (F9). The table exists from M1 and stays
   empty until UK sources arrive in M2. Every API response carries an
   `unapplied_effects` field, an empty list in M1.
+- **Texts that differ from their file** (`text_check`, W88). A row counts when its run is published and
+  the document is not withdrawn, and is open until a later comparison finds the live text right or a
+  person says so ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). No API answer has it.
 - **Missing versions** (`missing_version`, W75). Documents that a source lists and lawc does not
   have, so the API can say that a newer version exists
   ([API §7.2](api.md#72-conventions-of-the-law-endpoints)). A row names the law by the source's id,
@@ -230,6 +233,7 @@ database.
 | `expression_provision` | Which version of each provision an expression contains, in order | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it, and for a re-parse the run it read again; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
+| `text_check` | A text that a run compared with its file and that differs or could not be compared: `run_id`, `native_id` (the document), `raw_sha256` (the file), `shown_sha256` (our text as it was compared; NULL: not known), `state` (`differs`, `failed`, `not_checked`, `contradicts`; only the first two are ever open), `kinds` (such as `{"extra": 1240}`; of a `contradicts` row `number`, `other_number` or both), `detail` (a piece of the text, or the reason), `found_at`, `checked_at`, and `settled_at`, `settled_how` (`same`, `right`, `by_hand`), `settled_by`, `settled_why` | (`run_id`, `native_id`) unique; (`source_id`, `native_id`) indexed; `right` and `by_hand` need who and why |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run. A run that stopped at a closed portal keeps them until 3 days after it opened |

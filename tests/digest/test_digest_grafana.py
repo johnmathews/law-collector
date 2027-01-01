@@ -49,6 +49,14 @@ async def test_an_alert_that_fired_twice_is_there_once(grafana: Grafana) -> None
     assert (other.labels["source"], other.ended) == ("b", None)
 
 
+async def test_an_alert_that_stays_while_there_is_no_figure_has_not_ended(grafana: Grafana) -> None:
+    grafana.change(HELD, "Alerting", AT - 5 * HOUR, source="a")
+    grafana.change(HELD, "Alerting (NoData, KeepLast)", AT - 4 * HOUR, source="a")
+    grafana.change(HELD, "Normal (NoData, KeepLast)", AT - 4 * HOUR, source="b")
+    (alert,) = (await read(grafana, timedelta(days=9))).found
+    assert (alert.labels["source"], alert.times, alert.ended) == ("a", 1, None)
+
+
 async def test_what_never_fired_and_what_is_not_ours_is_left_out(grafana: Grafana) -> None:
     grafana.change(HELD, "Pending", AT - 5 * HOUR)
     grafana.change(HELD, "Normal", AT - 4 * HOUR)
