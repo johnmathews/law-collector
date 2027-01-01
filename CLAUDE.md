@@ -75,7 +75,8 @@ article level, and serves them through a paid API. The global rules in
   it is built from (`docs/brand.md`).
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
 - `.github/workflows/`: `ci.yml` (changes, then lint, types, test, web, e2e and
-  docker-build in parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`.
+  docker-build in parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`
+  (builds the images), `deploy.yml` (deploys one on request).
 
 ## Rules
 
@@ -135,12 +136,17 @@ article level, and serves them through a paid API. The global rules in
   - local: `make up` (Docker Compose on the developer's machine).
     Check: `docker compose ps`
   - image: every push to `main` builds and pushes `ghcr.io/johnmathews/law-collector`
-    (`latest` and `sha-<short sha>`) through `.github/workflows/release.yml`.
+    (`main` and `sha-<short sha>`) through `.github/workflows/release.yml`. It deploys nothing
+    while the repository variable `AUTO_DEPLOY` is not `true` (`gh variable list`).
     Check: `gh run list --workflow release.yml --branch main --limit 1`
   - home server: `deploy/compose.prod.yml` on the home server's `law_collector_vm`
     (VM 122), running since 2026-12-16 and public at `https://constanto.eu`. The old
     `https://law.itsa-pizza.com` still serves the API. What's Up Docker
-    deploys each new `latest` on its own, a minute or so after the release build
-    (2026-12-21: release done 21:11 CET, the new policy live 21:11 CET).
-    Check: `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
+    deploys whatever `latest` names, within a few minutes. **A merge is not a deploy:**
+    `AUTO_DEPLOY` is `false` since 2027-01-01, while long backfills run, so `latest` moves only
+    through `gh workflow run deploy.yml` (`-f sha=<sha>` for one commit). A deploy restarts the
+    worker and the runs in it: start one, or change `AUTO_DEPLOY`, only when the owner asks
+    (ADR-0023, `docs/operations.md` §2).
+    Check: `gh run list --workflow deploy.yml --limit 1` is the last deploy asked for;
+    `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
     `docker compose -f compose.prod.yml ps --all`

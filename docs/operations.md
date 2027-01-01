@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-31 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -63,8 +63,45 @@ docker compose -f compose.prod.yml ps --all   # garage-init and migrate: Exited 
 the API and the worker. Name `api worker`: `--wait` counts a one-shot's exit as a failure.
 Then issue the first API keys (§5) and switch sources on (§6).
 
-**Upgrades.** Each push to `main` publishes `ghcr.io/johnmathews/law-collector:latest`.
-Run `migrate` on its own first, and recreate the API and the worker only if it succeeds:
+**Merging and deploying are two steps** ([ADR-0023](adr/0023-deploy-on-request.md)). Each push to
+`main` that changes more than docs publishes the three images as `main` and `sha-<short sha>`.
+The home server deploys what `latest` names, and the repository variable `AUTO_DEPLOY` decides
+who moves that tag:
+
+| `AUTO_DEPLOY` | A merge to `main` | To deploy |
+| --- | --- | --- |
+| `false`, or not set (`false` since 2027-01-01, while backfills run) | builds the images and deploys nothing | run `deploy.yml` |
+| `true` | builds the images and moves `latest` | nothing to do |
+
+To deploy, first see what a deploy would interrupt (on the VM, in the app directory):
+
+```bash
+docker compose -f compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+select r.id, s.key, r.kind, r.started_at
+from run r join source s on s.id = r.source_id
+where r.status = 'running' order by r.id;
+SQL
+```
+
+A run listed there starts again from its beginning if the worker has it. One in a container of its
+own ("Long backfills", below) goes on. Then, from any machine with `gh`:
+
+```bash
+gh workflow run deploy.yml                  # the newest build of main
+gh workflow run deploy.yml -f sha=b487e16   # one commit's build
+```
+
+The workflow moves `latest` of all three images to the same commit, which must be on `main`, or
+moves nothing when one of them has no build of it. Its summary links to what changed. A docs-only commit has no build, nor
+has one whose release was cancelled because another merge followed at once: the newest build
+contains both. Pushover reports whether the home server's deploy worked. A deploy that carries several
+merges carries all their migrations, and fixes wait for it too, those of the repair agent included.
+
+To change the switch: `gh variable set AUTO_DEPLOY --body true`. That deploys nothing by itself: the
+next merge does, or `deploy.yml`.
+
+**Upgrades by hand.** Run `migrate` on its own first, and recreate the API and the worker only if it
+succeeds:
 
 ```bash
 docker compose -f compose.prod.yml pull
@@ -76,7 +113,7 @@ A plain `up` recreates the API and the worker on the new image before `migrate` 
 If `migrate` then fails (a bad migration, or settings the new image refuses, such as a
 missing `LAWC_WEB_CLIENT_IP_HEADER`), the new containers stay `Created` and the API is
 down. Run first, `migrate` fails while the old API and worker are still serving. What's
-Up Docker (WUD) watches the image. The home server's deploy script, which WUD triggers,
+Up Docker (WUD) watches the image's `latest`. The home server's deploy script, which WUD triggers,
 runs `migrate` on its own before `up` in the same way. The home server's role adds
 WUD's labels and that trigger; this repository has none. A trigger that recreates one
 container on the new image skips `migrate`.
@@ -391,7 +428,8 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
   cost disk only, never a publish, and go with the same owner-approved cleanup.
 
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
-`.env` and run `up` again. If the newer image added a migration, first downgrade with the
+`.env` and run `up` again. When the newer image added no migration, `deploy.yml` with the older
+commit's `sha` does the same. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.
 Downgrading `0010` to `0009` turns each pause that a person ended into a note.
 Downgrading `0009` to `0008` drops every rate that was set, every closed portal and the record of

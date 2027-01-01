@@ -484,7 +484,8 @@ and neither the gate nor the worker can open the file. Rotating the key means re
 proxy reads it.
 
 **Images.** `.github/workflows/release.yml` builds and pushes both images on every push to
-`main`, as `latest` and `sha-<short sha>`: `ghcr.io/johnmathews/law-collector-agent-runner`
+`main`, as `main` and `sha-<short sha>`, and a deploy moves their `latest` together with the app's
+([operations §2](operations.md#2-deploying-and-upgrading)): `ghcr.io/johnmathews/law-collector-agent-runner`
 (built from the repository root, so the replay has law-collector's locked dependencies)
 and `ghcr.io/johnmathews/law-collector-egress-proxy`. The runner's own dependencies are
 locked in `agent/runner/uv.lock`; the proxy has none. **The proxy must match the gate:** one from

@@ -517,10 +517,10 @@ shows):
   already published (`unchanged`).
 
 So a restart costs that part's time again, up to about 5.7 days for the acts in force; the OJ
-part can be cut into windows (a quarter at a time) to bound it. Where What's Up Docker
-deploys each new `latest` image ([operations §8](../operations.md)), a merge to `main`
-restarts the worker and with it the running backfill: merge nothing (or pause the
-watcher) while one runs. Making a backfill resume is a follow-up of its own.
+part can be cut into windows (a quarter at a time) to bound it. A deploy
+restarts the worker and with it the running backfill. Merging is safe while `AUTO_DEPLOY` is
+`false`: deploy between backfills
+([operations §2](../operations.md#2-deploying-and-upgrading)). Making a backfill resume is a follow-up of its own.
 
 ### 4.2 Re-parsing failures from storage (W38)
 

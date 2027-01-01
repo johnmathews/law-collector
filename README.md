@@ -6,7 +6,7 @@ them through a paid API.
 
 Status: milestone M1 (Dutch and EU legislation and gazettes), an invite-only beta. The
 collectors, the API, webhooks, the health checks and the subscriber web app run on the
-owner's home server, where What's Up Docker deploys each new image
+owner's home server, where What's Up Docker deploys the image tagged `latest`
 ([operations §11](docs/operations.md#11-verification)). The repair agent
 runs there too, since 2026-12-30
 ([operations §7](docs/operations.md#7-the-repair-agent)). Design documents live in `docs/`, and
@@ -162,7 +162,9 @@ and replays sources (`uv run lawc --help`; [the collector framework](docs/collec
 - `.github/workflows/docs.yml` checks links, doc status stamps and the ADR digest
   (`docs-ok`). It reports on every change but does not block a merge.
 - `.github/workflows/release.yml` builds the image on every push to `main` that changes
-  more than docs, and pushes it to `ghcr.io/johnmathews/law-collector` as `latest` and
-  `sha-<short sha>`.
+  more than docs, and pushes it to `ghcr.io/johnmathews/law-collector` as `main` and
+  `sha-<short sha>`. It deploys only while the repository variable `AUTO_DEPLOY` is `true`.
+- `.github/workflows/deploy.yml` deploys on request: it moves `latest` to a published build
+  ([operations §2](docs/operations.md#2-deploying-and-upgrading)).
 
 Changes land by pull request; see `CLAUDE.md` for the project rules.
