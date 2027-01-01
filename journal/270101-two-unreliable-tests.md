@@ -32,3 +32,7 @@ The test itself was never seen to do it.
 **Fix.** The test waits for every reading it let go. If the warning returns, another test does the same: list
 the tasks that are alive when each test's event loop closes. In five CI runs the only readings on that list were
 stand-ins that never touch the database.
+
+The search also found a test that no CI run is known to have failed on:
+`test_of_two_runs_started_together_exactly_one_proceeds` let the first run finish before the second had tried the
+lock, when the second was slow to connect. It now waits until one of the two has been refused.
