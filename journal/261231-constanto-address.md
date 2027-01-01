@@ -52,6 +52,6 @@ and the web app still recognises them.
 ## Left open
 
 - A sign-in with a real account and an API call with a real key at `constanto.eu`: not
-  checked in this switch.
+  checked in this switch. Both worked on 1 January 2027, with a new account.
 - Dutch versions of the taglines, which the owner approves first.
 - Developer pages on `constanto.dev`.
