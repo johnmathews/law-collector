@@ -130,7 +130,9 @@ The 28-day baseline takes over once the source has history.
 ## 5. Launch
 
 1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
-   `source.toml`: the worker schedules it with its `[schedule]` cron from then on.
+   `source.toml`: once that is merged and deployed
+   ([operations §2](../operations.md#2-deploying-and-upgrading)), the worker schedules it with its
+   `[schedule]` cron.
    - Before that, a source parsed again after a backfill (`lawc reparse`) has every
      re-read finished and published: for nl_op, runs 26 to 29; for eu_cellar, run 43, which
      read the 415 failures of run 7's window again

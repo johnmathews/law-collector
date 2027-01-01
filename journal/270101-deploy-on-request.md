@@ -19,3 +19,18 @@ the backfills in it. Decision: [ADR-0023](../docs/adr/0023-deploy-on-request.md)
 - **Who may deploy.** The owner decided the same evening that the coordinating session may start deploys:
   planned changes that passed every check, never during a long run, and telling the owner each time. Any
   other session asks first. The rule is in `CLAUDE.md`, "Shipping".
+
+## Seen the same evening
+
+- **Merges deploy nothing (confirmed).** Between 20:48 and 21:24 CET six merges built images. What's Up
+  Docker's log on the home server shows no deploy after 20:44 CET.
+- **A deploy can be refused (confirmed).** The one of 74d6a22 stopped at 20:41 CET: #166 had changed
+  `deploy/compose.prod.yml`, and the home server's copy was still the old one. Nothing restarted. The new
+  image went live at 20:43 CET, once the copy was changed. `docs/operations.md` §2 did not say that the
+  copy comes first; now it does.
+- **An audit of the docs against the workflows** found that gap, and five places that still read as if a
+  merge goes live or as if every push builds an image. They are mended.
+
+## What is deliberately not done
+
+- `deploy.yml` does not warn when a deploy file has changed: #193.
