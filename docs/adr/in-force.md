@@ -14,7 +14,7 @@
 
 Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017, and
 2026-12-28 for 0020,
-2026-12-29 for 0021, 2026-12-31 for the product's name (0013), and 2027-01-01 for 0022.
+2026-12-29 for 0021, 2026-12-31 for the product's name (0013), and 2027-01-01 for 0022 and 0023.
 
 ## 1. Toolchain and code
 
@@ -67,3 +67,9 @@ Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 00
 - **Only the agent gate may use Docker.** A small service without network or secrets, which accepts `repair` and `replay`, decides everything about the containers itself, and keeps its own count of the month's money. The worker has no access to Docker. ([0021](0021-agent-gate.md))
 
 - **In force:** 0009, 0010, 0015, 0021
+
+## 7. Deployment
+
+- **Merging builds, and a deploy is a step of its own.** `release.yml` tags each build `main` and `sha-<short sha>`. `latest`, which the home server deploys, moves on a merge only while the repository variable `AUTO_DEPLOY` is `true`; otherwise `deploy.yml` moves it on request. ([0023](0023-deploy-on-request.md))
+
+- **In force:** 0023

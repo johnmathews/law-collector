@@ -393,7 +393,7 @@ whichever path stored it:
   whose transaction failed).
 
 **After a restart** the gauges are empty until each source is judged again: the
-values live in the process. Every merge to `main` restarts the worker (What's Up Docker
+values live in the process. Every deploy restarts the worker (What's Up Docker
 rolls it), so the worker sets two of them from the database at start, for its enabled
 sources:
 

@@ -178,7 +178,8 @@ the agent on ([ADR-0021](adr/0021-agent-gate.md), [operations §7](operations.md
 The API is reached through a Cloudflare Tunnel into Traefik. Prometheus scrapes the
 metrics on the VM's LAN address, on ports of their own (the API's port answers 404 at
 `/metrics`), Alloy ships the logs to Loki, and Grafana routes
-alerts to Pushover. What's Up Docker pulls new images from `ghcr.io`, and Proxmox
+alerts to Pushover. What's Up Docker deploys the image that `latest` names on `ghcr.io`, which
+a merge moves only while `AUTO_DEPLOY` is `true` ([ADR-0023](adr/0023-deploy-on-request.md)), and Proxmox
 Backup Server backs up the VM with its Postgres and Garage volumes. The runbook is
 [operations](operations.md).
 
