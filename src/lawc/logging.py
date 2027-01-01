@@ -51,7 +51,9 @@ class JsonFormatter(logging.Formatter):
         if record.stack_info:
             payload["stack_info"] = self.formatStack(record.stack_info)
         line = json.dumps(payload, default=str, ensure_ascii=False)
-        for shown in tuple(_hidden):  # another thread may add one meanwhile
+        # `tuple`, as another thread may add one meanwhile. The longest first: a key that starts
+        # like another would else leave its end.
+        for shown in sorted(tuple(_hidden), key=lambda one: len(one.pattern), reverse=True):
             line = shown.sub(HIDDEN, line)
         return line
 

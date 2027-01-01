@@ -22,7 +22,7 @@ from lawc.blobstore import InMemoryBlobStore
 from lawc.config import PORTAL_KEYS, Settings
 from lawc.fetch import Fetcher, FetchMetrics, FetchOutcome, HostPolicy, RetryPolicy
 from lawc.fetch.errors import HostClosedError, PortalKeyError
-from lawc.fetch.keys import key_end, portal_key
+from lawc.fetch.keys import SHORTEST, PortalKey, key_end, portal_key
 from lawc.logging import configure_logging
 
 if TYPE_CHECKING:
@@ -458,6 +458,17 @@ async def test_the_log_hides_a_key_that_the_portal_sends_back(policy: MakePolicy
     assert HIDDEN in lines[-1]["exc_info"]
     assert lines[-1]["url"] == HIDDEN
     assert not holds_the_key(stream.getvalue())
+
+
+def test_a_key_that_starts_like_another_is_hidden_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The log hides the longest first. Else a shorter key leaves the end of a longer one."""
+    monkeypatch.setattr("lawc.logging._hidden", set())
+    for length in range(SHORTEST, len(KEY) + 1):
+        PortalKey.of(VARIABLE, KEY[:length]).hide_in_logs()
+    stream = io.StringIO()
+    configure_logging("INFO", stream)
+    logging.getLogger("x").info("sent %s.", KEY)
+    assert json.loads(stream.getvalue())["msg"] == f"sent {HIDDEN}."
 
 
 # --- when the key ends ---------------------------------------------------------------------- #
