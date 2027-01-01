@@ -25,7 +25,7 @@ from lawc.db.models.copies import FetchCopy
 from lawc.db.models.staging import StagedItem
 from lawc.fetch import Fetcher, ManualClock
 from lawc.runs.collect_only import CopyOutcome, collect
-from lawc.runs.copies import copies_of, last_answers
+from lawc.runs.copies import copies_of, last_answers, to_ask_again
 from lawc.runs.read_copies import CopiedAnswers, as_copied
 from lawc.runs.service import RunEnvironment
 
@@ -488,6 +488,134 @@ async def test_a_document_that_was_not_there_is_asked_while_the_list_names_it(
     quiet.answers.clear()
     assert (await collect(env, govuk)).complete
     assert quiet.asked == [MANUAL, path]
+
+
+async def next_day(env: RunEnvironment, api: GovUk) -> None:
+    """The manual changes each day, so the list does not stand still."""
+    await days_ago(env, 1)
+    for document in api.documents.values():
+        document.updated -= DAY
+        if document.listed_updated is not None:
+            document.listed_updated -= DAY
+    api.documents[MANUAL].updated = datetime.now(UTC)
+    api.asked.clear()
+
+
+@pytest.mark.parametrize("how", ["404", "redirect", "old"])
+async def test_a_document_without_a_good_answer_is_asked_again_by_the_next_copy(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk, how: str
+) -> None:
+    """A fault of one day. The list names no newer change, so nothing else would ask for them
+    before their turn of the slow pass."""
+    bad = paths_in({(todays_slice(NOW) + n) % 30 for n in range(10, 20)}, 15, "bad")
+    for path in bad:
+        quiet.add(path)
+        if how == "old":
+            quiet.documents[path].listed_updated = datetime.now(UTC) - DAY / 2
+        else:
+            quiet.answers[path] = not_there() if how == "404" else redirect(path)
+    first = await collect(env, govuk)
+    assert first.complete, first.copies["why"]
+    assert first.copies["ask_again"] == dict.fromkeys(bad, "hmrc_manual_section")
+
+    await next_day(env, quiet)
+    quiet.answers.clear()
+    for path in bad:
+        quiet.documents[path].updated = quiet.documents[path].listed_updated or LONG_AGO
+    second = await collect(env, govuk)
+    assert second.complete, second.copies["why"]
+    assert sorted(quiet.asked) == sorted([*bad, MANUAL])
+    assert "ask_again" not in second.copies
+    asked = list(quiet.asked)
+    assert await read_again(env, govuk) == asked  # a reading of that day asks the same
+
+    await next_day(env, quiet)
+    assert (await collect(env, govuk)).complete
+    assert quiet.asked == [MANUAL]
+
+
+async def test_an_answer_that_stays_old_is_asked_again_each_day_for_a_week(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    """After that the list and the document disagree, and asking brings nothing."""
+    [path] = paths_in({(todays_slice(NOW) + 15) % 30}, 1, "stale")
+    quiet.add(path, listed_updated=datetime.now(UTC) - 4.5 * DAY)
+    assert (await collect(env, govuk)).copies["ask_again"] == {path: "hmrc_manual_section"}
+    for asked in (True, True, True, False):
+        await next_day(env, quiet)
+        assert (await collect(env, govuk)).complete
+        assert (path in quiet.asked) is asked
+
+
+def with_pages(api: GovUk, count: int) -> tuple[list[str], list[str]]:
+    """Guidance with an attachment each that is a page, and those pages."""
+    parents = paths_in({(todays_slice(NOW) + n) % 30 for n in range(10, 20)}, count, "parent")
+    for path in parents:
+        api.add(path, "statutory_guidance", attachments=[html(f"{path}/page")])
+        api.add(f"{path}/page", "html_publication", listed=False)
+    return parents, [f"{path}/page" for path in parents]
+
+
+async def test_a_page_that_is_really_gone_is_asked_each_day_and_is_no_gap(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    """The search never names a page, so a copy asks for it without its parent. On such a day
+    nothing else of its type may be asked: that none is there says nothing then."""
+    _, pages = with_pages(quiet, 9)
+    gone = pages[:6]
+    quiet.answers = {path: not_there() for path in gone}
+    assert (await collect(env, govuk)).complete
+    for _ in range(2):
+        await next_day(env, quiet)
+        outcome = await collect(env, govuk)
+        assert outcome.complete, outcome.copies["why"]
+        assert sorted(quiet.asked) == sorted([MANUAL, *gone])
+        assert outcome.copies["ask_again"] == dict.fromkeys(gone, "html_publication")
+        counted = (await stats(env, outcome))["counted"]
+        assert counted["html_publication"] == {"still_not_there": 6}
+    quiet.answers.clear()
+    await next_day(env, quiet)
+    assert "ask_again" not in (await collect(env, govuk)).copies
+    assert sorted(quiet.asked) == sorted([MANUAL, *gone])
+
+
+async def test_documents_that_stay_away_add_up_to_a_gap(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A few more each day would otherwise never be too many."""
+    monkeypatch.setattr(collector, "MOST_NOT_THERE_IN_ALL", 6)
+    parents, pages = with_pages(quiet, 9)
+    quiet.answers = {path: not_there() for path in pages[:4]}
+    assert (await collect(env, govuk)).complete
+    await next_day(env, quiet)
+    quiet.answers |= {path: not_there() for path in parents[4:7]}
+    for path in parents[4:7]:
+        quiet.documents[path].updated = datetime.now(UTC)
+    outcome = await collect(env, govuk)
+    assert reasons(outcome) == "7 documents in all are not there"
+    assert "ask_again" not in outcome.copies  # of a copy that is not complete it can be all
+
+    # The next one goes by the last complete copy, and asks for the others by the list.
+    await next_day(env, quiet)
+    quiet.answers.clear()
+    assert (await collect(env, govuk)).complete
+    assert set(quiet.asked) == {MANUAL, *pages[:4], *parents[4:7], *pages[4:7]}
+
+
+async def test_what_had_no_good_answer_is_not_asked_when_its_type_is_no_longer_copied(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    path = quiet.add("/government/publications/rule", "regulation").path
+    quiet.answers[path] = redirect(path)
+    assert (await collect(env, govuk)).copies["ask_again"] == {path: "regulation"}
+    await next_day(env, quiet)
+    types = {name: n for name, n in FEWEST.items() if name != "regulation"}
+    config = govuk.config.model_copy(update={"document_types": types, "files_of": ()})
+    assert (await collect(env, replace(govuk, config=config))).complete
+    assert quiet.asked == [MANUAL]
 
 
 async def test_a_type_that_is_added_is_asked_whole_on_its_first_day(
@@ -1487,6 +1615,7 @@ async def read_again(env: RunEnvironment, source: RegisteredSource) -> list[str]
     async with Fetcher(policies, env.blobstore, transport=answers, clock=ManualClock()) as fetcher:
         made = source.create(SourceHttp(fetcher, env.blobstore))
         made.http.last_answers = partial(last_answers, env.session_factory, source, copy.runs)
+        made.http.to_ask_again = partial(to_ask_again, env.session_factory, source, copy.runs)
         refs = made.discover(copy.since)
         return [(await made.fetch(ref)).ref.native_id async for ref in refs]
 

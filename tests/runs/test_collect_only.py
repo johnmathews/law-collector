@@ -1743,17 +1743,19 @@ async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
     toy_api: "ToyApi",
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The types are in the address of the list, and the collector asks only what it never had. A
-    setting that changes later would leave every older copy without its list."""
+    """The types are in the address of the list, and the collector asks only what it never had, or
+    what had no good answer in the copy before. A setting that changes later would leave every older
+    copy without its list."""
     site = "https://toy.example.test"
     toy_api.add("A")
 
     async def discover(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
         types = ",".join(self.config.document_types)
         await self.http.get(f"{site}/changes?since=0&types={types}")
-        had = await self.http.last_answers()
+        had, again = await self.http.last_answers(), await self.http.to_ask_again()
+        self.ask_again = {} if "two" in self.config.document_types else {"A": "no good"}
         for name in ("A", *(["B"] if "two" in self.config.document_types else [])):
-            if (url := f"{site}/docs/{name}.json") not in had:
+            if (url := f"{site}/docs/{name}.json") not in had or again.get(name) == "no good":
                 yield DocRef(native_id=name, url=url)
 
     async def handle(request: httpx2.Request) -> httpx2.Response:
@@ -1774,8 +1776,9 @@ async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
         assert copied.copies["document_types"] == list(types)
     reads = [(await read_copy(run_env, asking(two=9))).outcome.run for _ in range(2)]
     assert [(read.status, read.error, read.discovered) for read in reads] == [
-        ("succeeded", None, 1)
-    ] * 2
+        ("succeeded", None, 1),
+        ("succeeded", None, 2),
+    ]
     async with run_env.session_factory() as session:
         assert set(await session.scalars(select(Work.native_id))) == {"A", "B"}
 

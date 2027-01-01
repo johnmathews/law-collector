@@ -214,6 +214,8 @@ class GovUkCollector(CollectorWithoutReader):
         self._files_not_asked = 0
         self._no_address: list[str] = []
         self._old: list[str] = []
+        self._no_good_before: frozenset[str] = frozenset()
+        """What the last complete copy had no good answer for, and this one asks for again."""
 
     def routes(self) -> Sequence[Route]:
         api = Route(name=ROUTE, description="GOV.UK's search and content API", hosts=(HOST,))
@@ -224,8 +226,9 @@ class GovUkCollector(CollectorWithoutReader):
         return (replace(api, hosts=hosts), Route(name=FILES, description=files, hosts=hosts))
 
     async def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:
-        """Each document that the list names as newer than what the copies have, the slice of all
-        others whose turn it is, and after each its attachments. Through the route `files` every
+        """What the last copy had no good answer for, each document that the list names as newer
+        than what the copies have, the slice of all others whose turn it is, and after each its
+        attachments. Through the route `files` every
         document of the types in `files_of`, whatever the copies have.
 
         The run fetches a document before it asks for the next one, so by then `fetch` has noted
@@ -242,6 +245,7 @@ class GovUkCollector(CollectorWithoutReader):
             self.knows_until = self._listed_until
             due = self._due(listing, since, await self.http.last_answers())
             everything = len(due) == len(listing.documents)
+            due = self._again(listing, due, await self.http.to_ask_again()) + due
         log.info("%d documents are listed, and %d are asked", len(listing.documents), len(due))
         del listing
         for path, listed in due:
@@ -268,14 +272,15 @@ class GovUkCollector(CollectorWithoutReader):
             ref.url, usable=lambda had: _is_document(had, path) and not _is_old(had, path, listed)
         )
         if answer.result.status in NOT_THERE:
-            self._count(kind, "not_there")
+            self._note_not_there(kind, path)
         snapshot = answer.snapshot(ref)
         item = _item(snapshot.body, path)
         if item["document_type"] in NO_DOCUMENT:
-            self._count(kind, "not_there")
+            self._note_not_there(kind, path)
             return snapshot
         self._count_what_it_holds(kind, item)
         if _is_old(answer, path, listed):
+            self.ask_again[path] = kind
             self._old.append(path)
             log.warning("an answer is older than the change that the list names: %s", path)
         if self._is_listed_wrongly(ref, item):
@@ -297,6 +302,12 @@ class GovUkCollector(CollectorWithoutReader):
         if kind in self.config.files_of:
             self._note_files(kind, item)
         return snapshot
+
+    def _note_not_there(self, kind: str, path: str) -> None:
+        """One that was not there in the last copy either is counted apart. Each day asks for it,
+        and on a quiet day for little else of its type, so it would be a gap on every one."""
+        self.ask_again[path] = kind
+        self._count(kind, "still_not_there" if path in self._no_good_before else "not_there")
 
     def _ref(self, path: str, kind: str, updated: datetime | None = None) -> DocRef | None:
         """What to ask for, unless a person left it out. The run passes over one that it had."""
@@ -346,6 +357,19 @@ class GovUkCollector(CollectorWithoutReader):
             elif slice_of(path) == turn:
                 rest.append((path, listed))
         return changed + rest
+
+    def _again(
+        self, listing: Listing, due: list[tuple[str, Listed]], before: Mapping[str, str]
+    ) -> list[tuple[str, Listed]]:
+        """What the last complete copy had no good answer for, and nothing else asks for: a page
+        that the list never names, or a document that was a redirect for one day."""
+        self._no_good_before = frozenset(before)
+        already = {path for path, _ in due}
+        return [
+            (path, listing.documents.get(path) or Listed(kind, None, withdrawn=False))
+            for path, kind in before.items()
+            if path not in already and kind in {ATTACHMENT, *self.config.document_types}
+        ]
 
     # --- files ---------------------------------------------------------------------------- #
 
@@ -589,7 +613,7 @@ class GovUkCollector(CollectorWithoutReader):
         for kind, counts in self._counted.items():
             missing, had = counts.get("not_there", 0), counts.get("documents", 0)
             asked = missing + had
-            in_all += missing
+            in_all += missing + counts.get("still_not_there", 0)
             if not had and missing >= ALL_NOT_THERE:
                 self.gaps.append(f"none of the {asked} documents of type {kind} is there")
             elif _too_many(missing, asked):

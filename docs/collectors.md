@@ -958,6 +958,10 @@ last got a file for it. With that it can ask for a document that it never got, o
 names it. `overlap_hours` is then only a second net. The answers of a copy that is not complete do
 not count. It takes about 2 seconds for a year of copies of 118,000 documents. A source that publishes gets nothing there.
 
+**What had no good answer.** An answer can be no use and no fault of the run: a 404 for a document that the list names, or a redirect with a
+200. The collector puts such a document in `BaseCollector.ask_again`, with what it needs to ask for it. A complete copy keeps that in its
+`ask_again`, and the next one gets it from `SourceHttp.to_ask_again()`. Only for a few: many are a gap.
+
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
 That holds too when the portal stayed silent ([fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)): the next

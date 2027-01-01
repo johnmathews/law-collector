@@ -51,6 +51,7 @@ from lawc.runs.copies import (
     copies_of,
     copy_key,
     last_answers,
+    to_ask_again,
 )
 from lawc.runs.reparse import NotStoredError, ReadOnlyBlobStore, VirtualClock
 from lawc.runs.service import RunEnvironment
@@ -351,6 +352,7 @@ class CopyReadingCollector(BaseCollector):
         self.plan = plan
         sessions = plan.env.session_factory
         inner.http.last_answers = partial(last_answers, sessions, plan.source, plan.copy.runs)
+        inner.http.to_ask_again = partial(to_ask_again, sessions, plan.source, plan.copy.runs)
 
     def routes(self) -> Sequence[Route]:
         return [replace(route, backfill=True) for route in self.inner.routes()]

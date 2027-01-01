@@ -612,8 +612,15 @@ stored already, and is usable if the caller says what that means. Or None to hav
 LastAnswers = Callable[[], Awaitable[Mapping[str, datetime]]]
 """Gives for each address, in the form in which it is sent, when its file last came."""
 
+ToAskAgain = Callable[[], Awaitable[Mapping[str, str]]]
+"""Gives what a collector put in `ask_again` in the last complete copy."""
+
 
 async def _no_answers() -> Mapping[str, datetime]:
+    return {}
+
+
+async def _nothing() -> Mapping[str, str]:
     return {}
 
 
@@ -651,6 +658,8 @@ class SourceHttp:
         """What the complete copies before this one have, for a source that only keeps copies: a
         collector can ask for what it never got, or what is newer. The same when the copy is read
         later. Empty for a source that publishes."""
+        self.to_ask_again: ToAskAgain = _nothing
+        """`BaseCollector.ask_again` of the last complete copy before this one, in the same way."""
 
     @classmethod
     def offline(cls) -> Self:
@@ -1003,6 +1012,11 @@ class BaseCollector(ABC):
         """The newest change that the portal's list names, from a collector that asks only for what
         changed by that list. A copy is not complete when the list stands still
         (`lawc.runs.copies.STANDS_STILL`)."""
+        self.ask_again: dict[str, str] = {}
+        """Documents that the portal answered, and not with what the collector wanted, such as a
+        404 for one that the list names: each `native_id` with what the collector needs to ask for
+        it. A complete copy keeps them in its row, and the next one gets them from
+        `SourceHttp.to_ask_again`. Keep it small: many such answers are a gap."""
         self.counted: dict[str, JsonValue] | None = None
         """What the collector counted in the documents, for the run's row (`stats.counted`): an
         answer to a question of the owner that would take a reading of every file later."""
