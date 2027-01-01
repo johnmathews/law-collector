@@ -8,7 +8,6 @@ from pydantic import AwareDatetime, BaseModel, Field
 from lawc.api.provenance import Provenance
 from lawc.api.schemas.common import VersionRef, WorkRef
 from lawc.db.models import ChangeKind, TombstoneReason
-from lawc.pipeline.classify import ChangeClass
 from lawc.product import PRODUCT
 
 EventScope = Literal["work", "expression", "provision"]
@@ -69,10 +68,11 @@ class ChangeEvent(BaseModel):
     provision: ProvisionChange | None = Field(
         description="For provision events: the provision before and after."
     )
-    change_class: ChangeClass | None = Field(
+    change_class: str | None = Field(
         description="What kind of change it is: `text`, `added`, `removed`, `repealed`, "
-        "`figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction`. Null for "
-        "an event about a whole work or version, and for events from before the classes."
+        "`figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction`. New "
+        "values can be added: treat one you do not know as `text`. Null for an event about a "
+        "whole work or version, and for events from before the classes."
     )
     correction: bool = Field(
         description="Whether the text we showed was corrected and the law did not change: the "

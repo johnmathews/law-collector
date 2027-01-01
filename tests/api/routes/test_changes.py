@@ -15,7 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from lawc.api.routes import changes as changes_route
+from lawc.api.schemas import changes as schemas
 from lawc.db.models import ChangeEvent, ChangeKind, Work
+from lawc.pipeline.classify import ChangeClass
 
 if TYPE_CHECKING:
     from tests.api.routes.conftest import ExpectProblem, Seeder
@@ -137,11 +139,21 @@ async def test_a_removed_provision_has_only_its_previous_path(
     }
 
 
-async def test_an_event_from_before_the_classes_has_none(
+@pytest.mark.parametrize(
+    ("stored", "served"),
+    [
+        ("{}", None),  # published before there were classes
+        # Written by a later release that was rolled back: an unknown word, never an error.
+        ('{"change_class": "translation"}', "translation"),
+    ],
+)
+async def test_an_event_is_served_with_the_class_it_was_stored_with(
     client: TestClient,
     headers: dict[str, str],
     seed: "Seeder",
     sessions: async_sessionmaker[AsyncSession],
+    stored: str,
+    served: str | None,
 ) -> None:
     articles = (("1", None, "De boete is € 100."),), (("1", None, "De boete is € 200."),)
     await seed.toy({"native_id": "O", "version": "O@1", "articles": articles[0]})
@@ -151,15 +163,22 @@ async def test_an_event_from_before_the_classes_has_none(
     [_, event] = client.get("/v1/changes", headers=headers).json()["data"]
     assert event["change_class"] == "figures"
     async with sessions.begin() as session:
-        # As the events that were published before the classes are stored.
         await session.execute(text("ALTER TABLE change_event DISABLE TRIGGER USER"))
         await session.execute(
-            text("UPDATE change_event SET details = details - 'change_class' WHERE id = :id"),
-            {"id": event["id"]},
+            text(
+                "UPDATE change_event SET details = details - 'change_class' "
+                "|| CAST(:stored AS jsonb) WHERE id = :id"
+            ),
+            {"id": event["id"], "stored": stored},
         )
         await session.execute(text("ALTER TABLE change_event ENABLE TRIGGER USER"))
     [_, old] = client.get("/v1/changes", headers=headers).json()["data"]
-    assert old == event | {"change_class": None}
+    assert old == event | {"change_class": served}
+
+
+def test_the_reference_names_every_class() -> None:
+    described = schemas.ChangeEvent.model_fields["change_class"].description or ""
+    assert [name for name in ChangeClass if f"`{name}`" not in described] == []
 
 
 async def test_withdrawn_works_keep_only_their_withdrawn_event(
