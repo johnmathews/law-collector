@@ -16,9 +16,9 @@ Usage, from a checkout with its full history:
     uv run python scripts/coverage_figures.py --prometheus http://HOST:9090
     uv run python scripts/coverage_figures.py --check
 
-The first counts the days since the last recorded one and today, and leaves the earlier
-days as they are. The second counts every day again from git, writes nothing, and exits 1
-when the file says something else.
+The first fetches main, counts the days since the last recorded one and today, and leaves
+the earlier days as they are. The second counts every day but the last again from git,
+writes nothing, and exits 1 when the file says something else.
 """
 
 from __future__ import annotations
@@ -62,6 +62,7 @@ DESCRIBING: Final = frozenset(
 SOURCE_TOML: Final = re.compile(r"src/lawc/collectors/([a-z]\w*)/source\.toml")
 PYTHON_TEST: Final = re.compile(r"^\s*(?:async )?def test_", re.MULTILINE)
 WEB_TEST: Final = re.compile(r"^\s*(?:it|test)(?:\.each\([^)]*\))?\(", re.MULTILINE)
+METRIC: Final = re.compile(r"lawc_source_\w+")
 MERGED: Final = re.compile(r"\(#\d+\)$", re.MULTILINE)
 
 
@@ -115,6 +116,15 @@ def _git(*args: str) -> bytes:
     ).stdout
 
 
+def prepare(ref: str, *, fetch: bool) -> None:
+    """Make sure that `ref` has its whole history, and its newest commits when `fetch`."""
+    if _git("rev-parse", "--is-shallow-repository").decode().strip() == "true":
+        raise SystemExit("This is a shallow checkout: run `git fetch --unshallow` first.")
+    remote, _, branch = ref.partition("/")
+    if fetch and remote == "origin" and branch:
+        _git("fetch", "--quiet", remote, branch)
+
+
 def _files_at(commit: str) -> dict[str, str]:
     """The counted text files of `commit`, read in one pass."""
     top = _git("ls-tree", "--name-only", commit, *COUNTED_PATHS).decode().split()
@@ -148,16 +158,22 @@ def count_git(day: date, ref: str) -> tuple[CodeCounts, int]:
 
 
 def _by_source(prometheus: str, query: str, at: datetime) -> dict[str, int]:
-    """One Prometheus query at one moment: a whole number per `source`."""
+    """One Prometheus query at one moment: a whole number per `source`. Where the metric has
+    no value then, as during a restart, its last value of the day before that moment."""
+    earlier = METRIC.sub(r"last_over_time(\g<0>[1d])", query)
+    found = _ask(prometheus, query, at) or _ask(prometheus, earlier, at)
+    if not found:
+        msg = f"Prometheus has no value in the day before {at.isoformat()} for: {query}"
+        raise SystemExit(msg)
+    return dict(sorted(found.items()))
+
+
+def _ask(prometheus: str, query: str, at: datetime) -> dict[str, int]:
     parameters = urllib.parse.urlencode({"query": query, "time": at.timestamp()})
     url = f"{prometheus.rstrip('/')}/api/v1/query?{parameters}"
     with urllib.request.urlopen(url, timeout=20) as response:  # noqa: S310  (the caller's own host)
         answer = json.load(response)
-    found = {r["metric"]["source"]: int(r["value"][1]) for r in answer["data"]["result"]}
-    if not found:
-        msg = f"Prometheus has no value at {at.isoformat()} for: {query}"
-        raise SystemExit(msg)
-    return dict(sorted(found.items()))
+    return {r["metric"]["source"]: int(r["value"][1]) for r in answer["data"]["result"]}
 
 
 def _days(first: date, last: date) -> Iterator[date]:
@@ -166,9 +182,10 @@ def _days(first: date, last: date) -> Iterator[date]:
         first += timedelta(days=1)
 
 
-def update(figures: dict[str, Any], *, prometheus: str, ref: str, now: datetime) -> None:
+def update(figures: dict[str, Any], *, prometheus: str, ref: str, now: datetime) -> frozenset[str]:
     """Count from the last recorded day up to `now`. That day was counted before it ended,
-    so it is counted again."""
+    so it is counted again. Returns the portals that are switched on now."""
+    code = CodeCounts(0, 0, 0, frozenset())
     rows: dict[str, dict[str, Any]] = {row["day"]: row for row in figures["days"]}
     for day in _days(date.fromisoformat(max(rows)), now.date()):
         code, updates = count_git(day, ref)
@@ -187,6 +204,7 @@ def update(figures: dict[str, Any], *, prometheus: str, ref: str, now: datetime)
     figures["texts"] = _by_source(prometheus, "sum by (source) (lawc_source_texts)", now)
     figures["kinds"] = _by_source(prometheus, "count by (source) (lawc_source_documents > 0)", now)
     figures["days"] = [rows[day] for day in sorted(rows)]
+    return code.enabled
 
 
 def differences(figures: Mapping[str, Any], ref: str) -> list[str]:
@@ -232,14 +250,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ref", default="origin/main", help="the branch to count")
     args = parser.parse_args(argv)
     figures: dict[str, Any] = json.loads(FIGURES.read_text(encoding="utf-8"))
+    prepare(args.ref, fetch=not args.check)
     if args.check:
         problems = differences(figures, args.ref)
         print("\n".join(problems) or f"OK: {len(figures['days']) - 1} days agree with git")
         return 1 if problems else 0
-    update(figures, prometheus=args.prometheus, ref=args.ref, now=datetime.now(ZONE))
+    enabled = update(figures, prometheus=args.prometheus, ref=args.ref, now=datetime.now(ZONE))
     FIGURES.write_text(dump(figures), encoding="utf-8")
-    last = figures["days"][-1]
-    print(f"{FIGURES.relative_to(ROOT)}: {sum(last['documents'].values()):,} documents")
+    held = figures["days"][-1]["documents"]
+    for key, documents in held.items():
+        state = "" if key in figures["live"] else ", not on the page: not switched on yet"
+        print(f"{key}: {documents:,} documents{state}")
+    for key in sorted(figures["live"].keys() - enabled):
+        print(f"WARNING: {key} is switched off, and the page still calls it live")
     return 0
 
 
