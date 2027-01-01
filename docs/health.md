@@ -896,6 +896,8 @@ for it; a stop while the open texts are compared again leaves the run published 
   their own numbers. Where they state them, the difference is `order`;
 - another number than the title has, when the article has no hidden number and its title a Roman one or more than one
   (`Article IV`, `Articles 4 and 5`, `Article IV a`);
+- a listed text in the place of an included one that is not there, in a ZIP that has wrong names and more than one
+  description sheet: then no sheet says which texts are listed;
 - a hyphen that is a minus right behind the number in an article's title (`Article 7 -5 °C`): it is taken for the dash
   between the number and the words, by the reader too. A real minus sign is compared;
 - a heading of an annex that has no title of its own, when its words stand somewhere in the annex, and a sign that is lost in it;

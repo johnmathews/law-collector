@@ -492,6 +492,26 @@ def test_a_title_with_a_very_long_gap_takes_no_time() -> None:
     assert took < 2  # every place in the gap was a new beginning of a search
 
 
+@pytest.mark.parametrize("number", ["7 (1)", "IV"])
+@pytest.mark.parametrize("word", [" bis", " and", " ter bis", " (1)", " -"])
+def test_a_title_that_says_one_word_thousands_of_times(number: str, word: str) -> None:
+    """`bis` is a word between two numbers and one behind a number: each could be either."""
+    title = f"Article {number}{word * 16_000} Oil"
+    body = consolidation(f"<ARTICLE><TI.ART>{title}</TI.ART>{alinea('Gas.')}</ARTICLE>")
+    shown = [Shown("art_7", "7", "Oil", "Gas.")]
+    assert processor_time(lambda: reading(body, shown)) < 2  # 0.1; ` bis` once took 12
+
+
+@pytest.mark.parametrize("title", ["Article vi Oil", "Sole article mix of oil"])
+def test_a_roman_number_in_a_title_has_capitals(title: str) -> None:
+    """In small letters it is a word, such as `mix`, so what stands behind it is no heading."""
+    body = consolidation(f"<ARTICLE><TI.ART>{title}</TI.ART>{alinea('Gas.')}</ARTICLE>")
+    [ours], _ = shown_by_the_reader(body)
+    assert not reading(body, [ours]).differs
+    behind = "Oil" if title.endswith("Oil") else "of oil"
+    assert reading(body, [ours._replace(heading=behind)]).extra
+
+
 @pytest.mark.parametrize("heading", ["", "Coal"])
 def test_words_behind_a_roman_number_in_a_title(heading: str) -> None:
     under = f"<STI.ART>{heading}</STI.ART>" if heading else ""
@@ -543,6 +563,13 @@ def test_a_title_that_is_a_sentence_and_loses_a_sign() -> None:
     )
     [ours], _ = shown_by_the_reader(body)
     assert ours.heading == title
+    assert not reading(body, [ours]).differs
+    assert reading(body, [ours._replace(heading="In Article 7 on oil 5:")]).kinds == {"signs": 1}
+    body = consolidation(  # its text begins with the same words, and has the sign
+        f'<ARTICLE IDENTIFIER="007"><TI.ART>{escape(title)}</TI.ART>'
+        f"{alinea(escape(f'{title} gas.'))}</ARTICLE>"
+    )
+    [ours], _ = shown_by_the_reader(body)
     assert not reading(body, [ours]).differs
     assert reading(body, [ours._replace(heading="In Article 7 on oil 5:")]).kinds == {"signs": 1}
 

@@ -276,13 +276,13 @@ _LATIN = (
 )
 _BEHIND_A_NUMBER = rf"[\s\-]*{_LATIN}\b|\s*\((?:\d{{1,3}}|(?-i:[A-Z]))\)"
 _MORE_NUMBERS = re.compile(
-    rf"(?:[\s,./\-\u2013\u2014]+{_AND}*\d+[a-z]?\b|/m\s+\d+\b|{_BEHIND_A_NUMBER})++[\s.:]*",
+    rf"(?:[\s,./\-\u2013\u2014]+{_AND}{{0,3}}\d+[a-z]?\b|/m\s+\d+\b|{_BEHIND_A_NUMBER})++[\s.:]*",
     re.IGNORECASE,
 )
 """What is left of a title such as "Articles 4, 5 and 6" or "Article 2 quinvicies" behind its first
 number."""
 _MORE_ROMAN = re.compile(
-    rf"(?:(?:\s*[,\-\u2013\u2014]\s*{_AND}?|\s+{_AND}+)(?-i:[IVXLCDM]+)\b|\s(?-i:[a-z])\b|{_BEHIND_A_NUMBER})++[\s.:]*",
+    rf"(?:(?:\s*[,\-\u2013\u2014]\s*{_AND}?|\s+{_AND}{{1,3}})(?-i:[IVXLCDM]+)\b|\s(?-i:[a-z])\b|{_BEHIND_A_NUMBER})++[\s.:]*",
     re.IGNORECASE,
 )
 """The same behind a Roman one. In "Article 7 MIX" or "Article 7 - IV" it is a word."""
@@ -499,9 +499,10 @@ class _Names:
         a name that is on no file at all, not even a picture, is of a text that is not there, and
         the next number can be that of another one: the numbers say nothing."""
         names = self.given[by]
-        own = [self.numbers.get(self._by_name(given, by) or "", ()) for given in names]
+        there = [given for given in names if posixpath.basename(given) in self._every]
+        own = [self.numbers.get(self._by_name(given, by) or "", ()) for given in there]
         parts = [one for one in own if len(one) > len(number) and one[: len(number)] == number]
-        is_there = all(posixpath.basename(given) in self._every for given in names)
+        is_there = len(there) == len(names)
         # The next numbers of an act are its annexes, so they say nothing of what it includes.
         if len(number) > 1 and is_there and len(parts) < len(names):
             places = [(*number, n) for n in range(1, len(names) + 1)]
