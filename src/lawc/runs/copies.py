@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore, BlobStoreError, StoredBlob
-from lawc.collectors.base import BaseCollector, DocRef, Fetched
+from lawc.collectors.base import BaseCollector, DocRef, Fetched, Usable
 from lawc.collectors.base import RawSnapshot as RawFile
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import FetchOutcome as DbFetchOutcome
@@ -190,11 +190,16 @@ class Copying(DbFetchState):
             collector.http.kept = None
 
     async def _kept(
-        self, url: str, request_key: str, variant: str, expected: ExpectedDigests | None
+        self,
+        url: str,
+        request_key: str,
+        variant: str,
+        expected: ExpectedDigests | None,
+        usable: Usable | None,
     ) -> Fetched | None:
         """An earlier run's answer, or None when the portal has to be asked: there is none, it is
-        of another day, or its file is missing, damaged or not the one that the source declares
-        now."""
+        of another day, its file is missing, damaged or not the one that the source declares
+        now, or the collector cannot use it."""
         key = copy_key(url, request_key, variant)
         async with self._sessions() as session:
             found = await answer_to(session, self.goes_on_from, key)
@@ -209,6 +214,9 @@ class Copying(DbFetchState):
             return None
         if had.result.integrity is Integrity.UNVERIFIED:  # the source has another file by now
             return None
+        if usable is not None and not usable(had):
+            log.info("an answer of run %d is no good and is asked for again", found.row.run_id)
+            return None
         self.taken_over.add(key)
         return had
 
@@ -222,6 +230,7 @@ class Copying(DbFetchState):
         succeeded: bool,
         failures: Mapping[str, int],
         without_file: int,
+        gaps: Sequence[str],
         late: bool,
     ) -> dict[str, Any]:
         """The `copies` entry of the run's stats: whether its copy is complete, and why not."""
@@ -253,6 +262,7 @@ class Copying(DbFetchState):
         if count := sum(failures.values()):
             stages = ", ".join(f"{stage} {n}" for stage, n in sorted(failures.items()))
             why.append(f"{count} document{'' if count == 1 else 's'} failed ({stages})")
+        why.extend(gaps)
         if not self._primary:
             why.append(OTHER_ROUTE)
         if late:

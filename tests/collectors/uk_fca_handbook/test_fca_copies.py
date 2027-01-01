@@ -162,6 +162,18 @@ async def test_a_sourcebook_that_lost_its_chapters_fails_the_run_after_the_other
     assert api.asked_for() == WHOLE
 
 
+async def test_a_block_that_lost_its_sourcebooks_fails_the_run_after_the_others(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    tree = api.tree()
+    tree["tree"].append(chapter("bs", type="blocks"))
+    api.answers[TREE] = json_answer(tree)
+    outcome = await collect(env, fca)
+    assert (outcome.complete, outcome.run.status) == (False, "failed")
+    assert "'bs x' ('bs')" in (outcome.run.error or "")
+    assert api.asked_for() == WHOLE
+
+
 @pytest.mark.parametrize(
     ("name", "answer"),
     [
@@ -191,7 +203,11 @@ async def test_a_chapter_that_cannot_be_asked_is_counted_and_named(
     api.chapters += [chapter(each, name=f"PRIN wrong {n}") for n, each in enumerate(wrong)]
     with caplog.at_level(logging.WARNING, "lawc.collectors.uk_fca_handbook"):
         outcome = await collect(env, fca)
-    assert outcome.complete
+    assert (outcome.complete, outcome.run.status) == (False, "succeeded")
+    [why] = outcome.copies["why"]
+    assert why.startswith("7 chapters cannot be asked")
+    assert "PRIN wrong 0" in why
+    assert len(why) < 500
     assert api.asked_for() == WHOLE
     assert (await stats(env, outcome))["skipped"] == {
         "no id": 2,
@@ -199,6 +215,83 @@ async def test_a_chapter_that_cannot_be_asked_is_counted_and_named(
     }
     for n in range(len(wrong)):
         assert f"PRIN wrong {n}" in caplog.text
+
+
+NOT_THERE = httpx2.Response(404, json={"detail": "No data found"})
+
+
+@pytest.mark.parametrize(
+    ("which", "name"),
+    [("chapters", "the Handbook's list"), ("standards", "the list of standards")],
+)
+async def test_a_tree_that_names_far_fewer_chapters_is_a_gap(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", which: str, name: str
+) -> None:
+    """It is whole JSON without an empty sourcebook, so nothing else would notice."""
+    assert (await collect(env, fca)).complete
+    api.day = "2027-01-02"
+    setattr(api, which, getattr(api, which)[:1])
+    outcome = await collect(env, fca)
+    assert not outcome.complete
+    assert outcome.copies["why"] == [f"{name} names 1 chapters, and at least 2 are expected"]
+
+
+async def test_a_glossary_that_is_not_there_is_a_gap(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.answers[GLOSSARY] = NOT_THERE
+    outcome = await collect(env, fca)
+    assert (outcome.complete, outcome.copies["why"]) == (False, ["the glossary is not there"])
+    assert api.asked_for() == WHOLE
+
+
+@pytest.mark.parametrize(("missing", "complete"), [(20, True), (21, False)])
+async def test_many_chapters_that_are_not_there_are_a_gap(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", missing: int, complete: bool
+) -> None:
+    """Two are known to answer 404. A fault of the API can look the same."""
+    gone = [f"gone{n}" for n in range(missing)]
+    api.chapters += [chapter(each) for each in gone[:10]]
+    api.standards += [chapter(each) for each in gone[10:]]
+    api.answers |= dict.fromkeys(gone, NOT_THERE)
+    outcome = await collect(env, fca)
+    assert outcome.complete is complete
+    whys = [] if complete else [f"{missing} chapters are not there, and at most 20 are expected"]
+    assert outcome.copies["why"] == whys
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        httpx2.Response(200, text='{"provision": [{"Id": 1'),
+        json_answer({"provision": []}),
+        NOT_THERE,
+    ],
+)
+async def test_a_bad_answer_is_asked_again_by_the_next_try(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", bad: httpx2.Response
+) -> None:
+    """Of a run that is not complete: the good answers are taken over, and a bad one is not."""
+    api.answers |= {"prin1": bad, "s1c1": httpx2.Response(400, json={"detail": "?"})}
+    first = await collect(env, fca)
+    assert not first.complete
+    api.asked, api.answers = [], {}
+    second = await collect(env, fca)
+    assert second.complete, second.copies["why"]
+    assert api.asked_for() == [TREE, "prin1", STANDARDS, "s1c1"]
+    assert second.copies["taken_over"] == 3
+    kept = {row.request_key: row for row in await rows(env, second)}
+    assert all(row.raw_sha256 is not None for row in kept.values())
+
+
+async def test_a_glossary_that_comes_back_completes_the_copy(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.answers[GLOSSARY] = NOT_THERE
+    assert not (await collect(env, fca)).complete
+    api.asked, api.answers = [], {}
+    assert (await collect(env, fca)).complete
+    assert api.asked_for() == [GLOSSARY, TREE, STANDARDS]
 
 
 async def test_a_deleted_chapter_is_asked_all_the_same(

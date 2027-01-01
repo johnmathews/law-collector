@@ -900,6 +900,8 @@ where a redirect ended.
 - has an answer to each request. An answer is the file, "not changed", or a statement that there is no file: a 404,
   410, 406 or 204. A network error, a 5xx, 401, 402, 403 or 429, a bot check and a web page in place of a document are
   none, whatever the status of the bot check;
+- has no gap that the collector itself found (`BaseCollector.gaps`), such as a list that names far fewer documents than
+  it should. Each request can have its answer all the same;
 - has no failed document: a declared hash that does not fit, a host without a policy, or a 204 in place of a
   document, also counts as failed. One that answered 404, 406 or 410 is `without_file`, not failed;
 - did not start later than it was due (`--since`).
@@ -939,6 +941,9 @@ of any day count.
 
 `lawc run <key> --reuse-run N` names a run to go on from, with the same rule for the day. One whose last answer is of an
 earlier day is refused once the source has a complete copy.
+
+**An answer that the collector cannot use** is asked for again too. `SourceHttp.post_json(..., usable=...)` says which: JSON
+that was cut off, or a 404 that may be a fault of the portal. Without `usable`, every answer is taken over.
 
 **A damaged file** in the store (its bytes do not fit its hash) is asked for again without validators, and the good bytes
 are written over it ([fetch layer §5](fetch-layer.md#5-raw-snapshot-store)). One that the store no longer has is asked

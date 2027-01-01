@@ -1312,6 +1312,7 @@ async def run_source(
                     succeeded=status is RunStatus.SUCCEEDED,
                     failures=tally.failures,
                     without_file=tally.without_file,
+                    gaps=collector.gaps if collector is not None else (),
                     late=late,
                 )
             await _finish_run(env, run_id, status, tally, stats, error)

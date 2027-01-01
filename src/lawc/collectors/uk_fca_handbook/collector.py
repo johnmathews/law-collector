@@ -18,6 +18,7 @@ from lawc.collectors.base import (
     CollectorError,
     CollectorWithoutReader,
     DocRef,
+    Fetched,
     RawSnapshot,
     Route,
     SourceHttp,
@@ -33,11 +34,17 @@ ROUTE = "api"
 GLOSSARY = "glossary"
 """The endpoint, the field that holds the terms, and the name of the one document."""
 PROVISIONS = "provision"
+NOT_THERE = frozenset({404, 410})
 
 ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 """The ids that the API takes, as its own page says."""
 CONTAINERS = frozenset({"blocks", "sourcebook"})
 """The nodes above the chapters."""
+
+MOST_NOT_THERE = 20
+"""Chapters that answer 404. Two are known (the glossary's own, in the Handbook's tree)."""
+NAMED = 3
+"""How many chapters a reason names. The log names all."""
 
 NO_ID = "no id"
 NOT_TAKEN = "an id that the API does not take"
@@ -52,17 +59,21 @@ class TreeError(CollectorError):
 
 @dataclass(frozen=True, slots=True)
 class Tree:
-    """A list of chapters: its endpoint, the field that holds it, and the endpoint that gives one
-    of its chapters."""
+    """A list of chapters: what a person calls it, its endpoint, the field that holds it, the
+    endpoint that gives one of its chapters, and the fewest chapters that it names when it is
+    whole."""
 
+    name: str
     endpoint: str
     field: str
     chapters: str
+    fewest: int
 
 
+# They named 979 and 1,357 chapters on 2027-01-01. One in twenty may go before a copy has a gap.
 TREES = (
-    Tree("handbook_tree", "tree", "handbook_chapter"),
-    Tree("standards_tree", "technical_standards", "standard"),
+    Tree("the Handbook's list", "handbook_tree", "tree", "handbook_chapter", fewest=930),
+    Tree("the list of standards", "standards_tree", "technical_standards", "standard", fewest=1290),
 )
 
 
@@ -73,6 +84,9 @@ class FcaHandbookCollector(CollectorWithoutReader):
         super().__init__(config, http)
         self._skipped: Counter[str] = Counter()
         self.skipped = self._skipped
+        self._left_out: list[str] = []
+        self._not_there = 0
+        self._no_glossary = False
 
     def routes(self) -> Sequence[Route]:
         return (Route(name=ROUTE, description="the FCA's Handbook API", hosts=(HOST,)),)
@@ -82,7 +96,8 @@ class FcaHandbookCollector(CollectorWithoutReader):
         rule is not known yet.
 
         A tree that is broken ends the run as failed, but only after all others were asked: what
-        they name today cannot be had tomorrow."""
+        they name today cannot be had tomorrow. What else a copy can lack without a failed
+        request goes in `gaps`, also at the end: by then the run has fetched every document."""
         self.route(route)  # refuses an unknown route name
         yield self._ref(GLOSSARY, GLOSSARY)
         broken: list[str] = []
@@ -94,6 +109,11 @@ class FcaHandbookCollector(CollectorWithoutReader):
             except CollectorError as error:
                 broken.append(f"{self.config.endpoint(tree.endpoint)}: {error}")
                 continue
+            if len(chapters) < tree.fewest:
+                self.gaps.append(
+                    f"{tree.name} names {len(chapters)} chapters, and at least {tree.fewest} are "
+                    "expected"
+                )
             for chapter_id in chapters:
                 yield self._ref(tree.chapters, chapter_id)
             if empty := [_name(node) for node in nodes if _has_a_gap(node)]:
@@ -101,16 +121,37 @@ class FcaHandbookCollector(CollectorWithoutReader):
                     f"{self.config.endpoint(tree.endpoint)}: nothing is listed under "
                     f"{', '.join(empty)}, and the tree does not mark it as deleted"
                 )
+        self._note_what_is_missing()
         if broken:
             raise TreeError("; ".join(broken))
+
+    def _note_what_is_missing(self) -> None:
+        if self._no_glossary:
+            self.gaps.append("the glossary is not there")
+        if self._not_there > MOST_NOT_THERE:
+            self.gaps.append(
+                f"{self._not_there} chapters are not there, and at most {MOST_NOT_THERE} are "
+                "expected"
+            )
+        if count := len(self._left_out):
+            more = f" and {count - NAMED} more" if count > NAMED else ""
+            self.gaps.append(
+                f"{count} chapter{'' if count == 1 else 's'} cannot be asked, as the id is missing "
+                f"or wrong: {', '.join(self._left_out[:NAMED])}{more}"
+            )
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         assert ref.url is not None  # noqa: S101 - `_ref` gives each one its endpoint
         whole = ref.native_id == GLOSSARY and ref.url == self.config.endpoint(GLOSSARY)
         # The metadata names the instruments behind each rule. It goes when the rule is replaced.
         asked = {} if whole else {"chapter_id": ref.native_id, "is_metadata_required": True}
-        snapshot = (await self.http.post_json(ref.url, asked)).snapshot(ref)
-        _entries(snapshot.body, GLOSSARY if whole else PROVISIONS)
+        name = GLOSSARY if whole else PROVISIONS
+        answer = await self.http.post_json(ref.url, asked, usable=lambda had: _is_good(had, name))
+        if answer.result.status in NOT_THERE:
+            self._no_glossary |= whole
+            self._not_there += not whole
+        snapshot = answer.snapshot(ref)
+        _entries(snapshot.body, name)
         return snapshot
 
     def _ref(self, endpoint: str, native_id: str) -> DocRef:
@@ -134,6 +175,8 @@ class FcaHandbookCollector(CollectorWithoutReader):
                 found[chapter_id] = None
                 continue
             self._skipped[reason] += 1
+            if reason != TWICE:
+                self._left_out.append(_name(node))
             log.warning("a chapter is left out (%s): %s", reason, _name(node))
         if not found:
             msg = "it names no chapter that can be asked"
@@ -154,6 +197,16 @@ def _entries(body: bytes, name: str) -> list[Any]:
         msg = f"the answer has no entries under {name!r}"
         raise CollectorError(msg)
     return found
+
+
+def _is_good(had: Fetched, name: str) -> bool:
+    """Whether an answer from earlier that day needs no second question. A 404 gets one too: a
+    fault of the API can look like it, and few chapters have one for good."""
+    try:
+        _entries(had.require_body(), name)
+    except CollectorError:
+        return False
+    return True
 
 
 def _walk(nodes: list[Any]) -> Iterator[Node]:

@@ -200,8 +200,9 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   - **After a 429 or a `Retry-After`:** by 20%. A rate of 60 goes to 48. A further one in that hour takes 20%
     off again: 38, then 30. It never goes below half. The owner chose this on 2027-01-01, for every portal.
   - **After server errors or no answers:** to half at once.
-- **After a change, signs count again after 10 minutes,** so one problem counts once. A refusal
-  always counts.
+- **After a change, signs count again after 10 minutes,** so one problem counts once. Two always count: a refusal, and
+  server errors while the host is slow but above half. Those take it to half at once.
+- **A 503 with a `Retry-After` is a limit, and no server error:** the host says when to come back, so it costs 20%.
 - **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
 - **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
   there, with the reason: a portal may send its visitors to a check on another host.

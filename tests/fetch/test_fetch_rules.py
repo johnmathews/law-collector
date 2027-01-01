@@ -150,6 +150,42 @@ def test_a_limit_after_server_errors_does_not_make_it_faster() -> None:
     assert rules.rate_in_force(row, POLICY, later) == 30
 
 
+@pytest.mark.parametrize("minutes", [0, 9, 10, 40])
+@pytest.mark.parametrize("limits", [1, 2])
+def test_server_errors_after_a_limit_halve_the_rate_at_once(limits: int, minutes: int) -> None:
+    """The ten minutes after a change do not hold them off while the host is above half."""
+    row = host(rate_per_minute=60, held_per_minute=60)
+    now = NOW
+    for n in range(limits):
+        now = NOW + timedelta(minutes=10 * n)
+        assert rules.go_back(row, POLICY, now, "HTTP 429", asked_for_less=True)
+    slower = rules.rate_in_force(row, POLICY, now)
+    later = now + timedelta(minutes=minutes)
+    [event] = rules.go_back(row, POLICY, later, "server errors")
+    assert (slower > 30, event.old_rate, event.new_rate) == (True, slower, 30)
+    assert row.slow_until == later + HOUR
+    # At half the ten minutes count again.
+    assert rules.go_back(row, POLICY, later + timedelta(minutes=9), "server errors") == []
+    assert row.slow_until == later + HOUR
+
+
+def test_a_second_limit_in_the_ten_minutes_after_the_first_does_not_count() -> None:
+    row = host(rate_per_minute=60, held_per_minute=60)
+    assert rules.go_back(row, POLICY, NOW, "HTTP 429", asked_for_less=True)
+    later = NOW + timedelta(minutes=9)
+    assert rules.go_back(row, POLICY, later, "HTTP 429", asked_for_less=True) == []
+    assert rules.rate_in_force(row, POLICY, later) == 48
+
+
+def test_server_errors_wait_ten_minutes_after_the_owner_sets_a_trial() -> None:
+    row = host(rate_per_minute=40, held_per_minute=40)
+    rules.go_back(row, POLICY, NOW - timedelta(minutes=20), "HTTP 429", asked_for_less=True)
+    rules.set_rate(row, POLICY, NOW, 48)
+    assert row.trial_since == NOW
+    assert rules.go_back(row, POLICY, NOW + timedelta(minutes=9), "server errors") == []
+    assert row.trial_since == NOW
+
+
 def test_a_host_that_was_slow_before_the_percentage_existed_stays_at_half() -> None:
     row = host(rate_per_minute=60, held_per_minute=60, slow_until=NOW + HOUR)
     assert rules.rate_in_force(row, POLICY, NOW) == 30

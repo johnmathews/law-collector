@@ -101,11 +101,16 @@ depends on nothing but the trees, so the requests of two days are the same while
 - **An empty or broken tree is an error,** and so is a sourcebook without chapters that is not marked as deleted. The run
   first collects all that the other lists name, and then fails. So the day is not lost, the copy is not complete, and the
   worker tries again.
-- **An answer without entries is an error** too, for that one document. The worker's next tries that day take the stored
-  answer and do not ask again.
-- **Left out, counted** in the run's `skipped` and named in the log: a chapter without an id, and one whose id does not fit
-  the pattern. An id that is listed twice is asked once.
-- **A chapter that is marked as deleted is asked all the same.** A 404 does not make a copy incomplete.
+- **An answer without entries is an error** too, for that one document. The worker's next tries that day ask for it again.
+- **The copy is not complete,** though each request had its answer, when:
+  - a tree names fewer than 930 chapters of the Handbook, or 1,290 of the standards. That is 95% of what they named
+    on 1 January 2027. When the FCA really takes that many away, a person lowers the number (`TREES` in `collector.py`);
+  - a chapter has no id, or one that does not fit the pattern. The run's `skipped` counts them, and the log names them.
+    An id that is listed twice is asked once, and is no gap;
+  - the glossary answers 404;
+  - more than 20 chapters answer 404. Two are known. The first copy tells whether the revoked standards add to them.
+- **A 404 is asked again** by the next try of the same day, like a broken answer: a fault of the API can look like it.
+- **A chapter that is marked as deleted is asked all the same.**
 
 ## 5. What a copy costs
 

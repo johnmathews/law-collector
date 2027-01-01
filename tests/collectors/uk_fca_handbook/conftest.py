@@ -7,7 +7,7 @@ the other sources' tests do.
 import importlib.util
 import json
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -21,6 +21,7 @@ from sqlalchemy.pool import NullPool
 import lawc.collectors.uk_fca_handbook
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.collectors.uk_fca_handbook import collector
 from lawc.config import PORTAL_KEYS, Settings
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
@@ -135,6 +136,9 @@ async def env(
     fresh_database_url: str, api: FcaApi, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[RunEnvironment]:
     monkeypatch.setitem(PORTAL_KEYS, SETTING, KEY_HOSTS)
+    # The made-up trees name two chapters each.
+    small = tuple(replace(tree, fewest=2) for tree in collector.TREES)
+    monkeypatch.setattr(collector, "TREES", small)
     engine = create_async_engine(fresh_database_url, poolclass=NullPool)
     try:
         yield RunEnvironment(

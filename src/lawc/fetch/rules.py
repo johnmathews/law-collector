@@ -130,8 +130,13 @@ def go_back(
     """A sign of trouble: end the trial, or lower the rate until an hour has no sign.
 
     To half. When the host itself `asked_for_less` (a 429 or a `Retry-After`), by a
-    fifth (`LESS`), and by a fifth again at each further sign, but never below half."""
-    if row.changed_at is not None and now < row.changed_at + SETTLE:
+    fifth (`LESS`), and by a fifth again at each further sign, but never below half.
+
+    A sign within `SETTLE` of a change does not count, so one problem counts once. But a host
+    that asked for less and then breaks down goes to half at once."""
+    above_half = is_slow(row, now) and slow_percent(row) > HALF and row.trial_since is None
+    settling = row.changed_at is not None and now < row.changed_at + SETTLE
+    if settling and (asked_for_less or not above_half):
         return []
     if row.trial_since is not None:
         return _end_trial(row, policy, now, why)

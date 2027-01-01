@@ -7,6 +7,7 @@ from croniter import croniter
 
 from lawc.collectors.base import CollectorWithoutReader
 from lawc.collectors.registry import RegisteredSource, Registry
+from lawc.collectors.uk_fca_handbook.collector import TREES
 from lawc.config import PORTAL_KEYS
 
 HOST = "api.handbook.fca.org.uk"
@@ -29,6 +30,20 @@ def test_only_the_api_is_asked_at_its_limit_and_with_its_key(fca: RegisteredSour
     policy = fca.config.hosts[HOST]
     assert (policy.start_per_minute, policy.ceiling, policy.max_concurrency) == (60, 60, 1)
     assert policy.bearer_setting == "uk_fca_handbook_api_key"
+    assert policy.retry.max_attempts == 3
+
+
+def test_a_tree_may_lose_one_chapter_in_twenty(fca: RegisteredSource) -> None:
+    """Of the 979 and 1,357 that they named on 2027-01-01. Fewer is a gap in the copy."""
+    assert [(tree.endpoint, tree.fewest) for tree in TREES] == [
+        ("handbook_tree", 930),
+        ("standards_tree", 1290),
+    ]
+
+
+def test_it_never_says_that_a_document_is_withdrawn(fca: RegisteredSource) -> None:
+    """A tree marks what is deleted, and nobody has read yet what that means."""
+    assert fca.collector_class.emits_withdrawals is False
 
 
 def test_the_key_goes_to_the_api_alone() -> None:

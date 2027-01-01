@@ -500,6 +500,15 @@ async def test_strain_halves_the_rate_and_one_broken_document_does_not(sessions:
     assert await ask(pace) == 30
 
 
+async def test_strain_soon_after_a_429_halves_the_rate(sessions: Sessions) -> None:
+    """A portal that says "too many" and then breaks down is in more trouble, not in less."""
+    pace = make(sessions)
+    for reply in (answer(429, reason="HTTP 429"), *([answer(500)] * 3)):
+        await ask(pace, reply)
+    assert await events(sessions) == [("slowed", 60, 48), ("slowed", 48, 30)]
+    assert await ask(pace) == 30
+
+
 async def test_errors_of_an_hour_ago_are_no_strain(sessions: Sessions) -> None:
     clock = SkippingClock()
     pace = make(sessions, clock)
