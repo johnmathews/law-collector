@@ -379,6 +379,9 @@ demo seeded under `LAWC_ENV=local`, and `ci-ok` needs it
 
 ## 12. Verification
 
+On 2027-01-01, after the dependency updates (vitest 5 and jsdom 31 among them), in CI against a freshly
+migrated database: `npx playwright test` passed 15 of 15, and `make web-check` passed with 68 unit tests.
+
 On 2027-01-01, after the updates page joined the public pages, in CI against a freshly
 migrated database: `npx playwright test` passed 15 of 15 (the sign-in flow and the public
 pages), and the full Python suite (the account tests included) and the web checks passed.
