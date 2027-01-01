@@ -22,8 +22,8 @@ from lawc.collectors.marks import FileChecks
 from lawc.db.models import Run
 
 UNKNOWN_MARK = "unknown_mark"
-"""The file has a mark without a decision, or one that is refused (`lawc.collectors.marks`), so the
-reader never saw it."""
+"""The file has a mark without a decision, or one that is refused (`lawc.collectors.marks`). What
+the reader makes of it is not used."""
 PARSE_STAGES = frozenset({"parse", "invalid_document", UNKNOWN_MARK})
 TOO_LARGE = "too_large"
 """How a run's row calls a file over the download limit: a `fetch` failure like another in its

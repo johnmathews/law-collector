@@ -14,6 +14,7 @@ import sys
 import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 from xml.sax.saxutils import escape
@@ -2179,10 +2180,10 @@ def test_a_run_can_call_it_with_what_the_collector_made(eu_cellar: RegisteredSou
     body = consolidation(article(1, alinea("Oil is a fuel.") + marked(alinea("Gas is one too."))))
     read = read_formex(body)
     texts = read.units.provisions()
-    found = reader.second_reading(body, texts, read.deleted)
+    found = reader.second_reading(body, texts, read.deleted, on=date(2026, 1, 1))
     assert found is not None and found.kinds == {}
     wrong = [text.model_copy(update={"text": f"{text.text} Gas is one too."}) for text in texts]
-    found = reader.second_reading(body, wrong, read.deleted)
+    found = reader.second_reading(body, wrong, read.deleted, on=date(2026, 1, 1))
     assert found is not None and set(found.kinds) == {"extra"}
     assert reader.unknown_names(consolidation("<OIL/>")) == {"element OIL": 1}
 

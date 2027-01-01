@@ -18,6 +18,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol, cast
 
@@ -26,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore
 from lawc.collectors.base import DELETED_KEY, NormalizedDocument, RawSnapshot
-from lawc.collectors.marks import ShownText
+from lawc.collectors.marks import ShownText, day_of
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, Source, Work
 from lawc.db.models import RawSnapshot as StoredFile
@@ -94,15 +95,26 @@ class Compared(Protocol):
         """Names in the file that nobody has seen before. They are no difference."""
 
 
+class Compares(Protocol):
+    def __call__(
+        self,
+        body: bytes,
+        shown: Iterable[ShownText],
+        deleted: Collection[str],
+        /,
+        *,
+        on: date,
+    ) -> Compared | None: ...
+
+
 class ReadsTwice(Protocol):
     """A second way of reading a source's files: its `FileChecks`, or its collector class."""
 
     @property
-    def second_reading(
-        self,
-    ) -> Callable[[bytes, Iterable[ShownText], Collection[str]], Compared | None]:
+    def second_reading(self) -> Compares:
         """What differs between the file and the text, or None for a kind of file it cannot read.
-        `deleted` names the provisions whose text is our own line."""
+        `deleted` names the provisions whose text is our own line, `on` is the day whose wording
+        the text has to show (`day_of`)."""
 
     @property
     def unknown_names(self) -> Callable[[bytes], dict[str, int]]:
@@ -114,9 +126,13 @@ class ReadsTwice(Protocol):
 
 
 def second_reader(source: RegisteredSource) -> ReadsTwice | None:
-    """The source's second way of reading, if it has one."""
+    """The source's second way of reading, if it has one. That in `checks` comes first: it is the
+    one that the contract suite breaks files for. One on the class itself is only for `eu_cellar`,
+    which has no `checks` yet; the suite refuses it of any other source."""
     cls = source.collector_class
-    return cast("ReadsTwice", cls) if hasattr(cls, "second_reading") else cls.checks
+    if cls.checks is not None:
+        return cls.checks
+    return cast("ReadsTwice", cls) if hasattr(cls, "second_reading") else None
 
 
 def _too_large(native_id: str, sha256: str, size: int) -> Finding | None:
@@ -157,9 +173,10 @@ def _finding(
     body: bytes,
     shown: Collection[ShownText],
     deleted: Collection[str],
+    on: date,
 ) -> _Seen:
     """Compare one document with its file."""
-    seen = _compare(reader, native_id, sha256, body, shown, deleted)
+    seen = _compare(reader, native_id, sha256, body, shown, deleted, on)
     return seen._replace(finding=_with_text(seen.finding, shown))
 
 
@@ -175,11 +192,12 @@ def _compare(
     body: bytes,
     shown: Collection[ShownText],
     deleted: Collection[str],
+    on: date,
 ) -> _Seen:
     if (large := _too_large(native_id, sha256, len(body))) is not None:
         return _Seen(large)
     try:
-        compared = reader.second_reading(body, shown, deleted)
+        compared = reader.second_reading(body, shown, deleted, on=on)
         if compared is None:
             why = "no second reading for this kind of file"
             return _Seen(Finding(native_id, sha256, CheckState.NOT_CHECKED, why))
@@ -231,6 +249,7 @@ class TextChecks:
             raw.body,
             document.provisions,
             deleted if isinstance(deleted, dict) else (),
+            day_of(expression.valid_from, expression.retrieved_at),
         )
         self._note_unknown(unknown, native_id)
         self.counts["signs_by_name"] += by_name > 0
@@ -358,6 +377,8 @@ async def compare_live(
                     Expression.run_id,
                     Expression.source_metadata[DELETED_KEY].label("deleted"),
                     Expression.title,
+                    Expression.valid_from,
+                    Expression.retrieved_at,
                     Expression.source_metadata["eli"].astext.label("eli"),
                     Expression.authentic_url,
                     Expression.source_metadata["celex"].astext.label("celex"),
@@ -382,8 +403,9 @@ async def compare_live(
             finding = await asyncio.to_thread(_with_text, large, shown)
         else:
             body = await blobstore.get(row.raw_sha256)
+            on = day_of(row.valid_from, row.retrieved_at)
             finding, _, by_name = await asyncio.to_thread(
-                _finding, reader, native_id, row.raw_sha256, body, shown, row.deleted or ()
+                _finding, reader, native_id, row.raw_sha256, body, shown, row.deleted or (), on
             )
         page = row.eli or row.authentic_url  # of this version, or else of the act
         number = row.celex or row.gazette_ref

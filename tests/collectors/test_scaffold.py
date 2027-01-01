@@ -10,6 +10,7 @@ from lawc.collectors.contract import (
     check_contract,
     check_country,
     check_marks,
+    check_nothing_left_to_do,
 )
 from lawc.collectors.registry import Registry, load_source_package
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
@@ -96,7 +97,9 @@ async def test_a_new_format_of_a_new_country_needs_no_change_to_shared_code(
             shutil.copy(file, target / file.relative_to(AUTHOR))
     init = target / "__init__.py"
     init.write_text(init.read_text().replace("ErewhonActsCollector", "InventedCollector"))
-    _fill_in(target / "source.toml", schema_versions='["plain-1"]', **country)
+    settings = target / "source.toml"
+    _fill_in(settings, schema_versions='["plain-1"]', **country)
+    settings.write_text(settings.read_text().replace("TODO", "Told by the portal"))
     source = load_source_package(target)
     with pytest.raises(ContractError):  # its author has not written the expected values yet
         await check_contract(source)
@@ -112,3 +115,12 @@ def test_a_scaffold_that_is_not_filled_in_fails_once_its_country_is_named(tmp_pa
         check_country(source)
     with pytest.raises(ContractError, match="a table"):
         check_marks(source)
+
+
+def test_a_scaffold_that_is_enabled_says_what_is_left_to_write(tmp_path: Path) -> None:
+    target = scaffold_source("demo", tmp_path)
+    source = load_source_package(target)
+    check_nothing_left_to_do(source)
+    _fill_in(target / "source.toml", enabled="true")
+    with pytest.raises(ContractError, match=r'demo is enabled.*holds = "TODO.*takedown = "TODO'):
+        check_nothing_left_to_do(load_source_package(target))

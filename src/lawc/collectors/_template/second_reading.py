@@ -9,6 +9,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable
+from datetime import date
 
 from lawc.collectors.marks import Decision, Example, FileChecks, HardCase, Reading, ShownText
 
@@ -31,8 +32,11 @@ def _without_deleted(text: str) -> str:
     return kept + text[at:]
 
 
-def compare(body: bytes, shown: Iterable[ShownText], deleted: Collection[str]) -> Reading:
-    """The words of the file beside our words: what is missing, too many or in another place."""
+def compare(
+    body: bytes, shown: Iterable[ShownText], deleted: Collection[str], *, on: date
+) -> Reading:
+    """The words of the file beside our words: what is missing, too many or in another place. `on`
+    is the day whose wording is the right one, for a file that has the old one beside the new."""
     in_file: list[str] = []
     for article in json.loads(body)["articles"]:
         for value in (article["number"], article.get("heading"), article["text"]):
@@ -58,6 +62,7 @@ CHECKS = FileChecks(
         HardCase.TABLE: "TODO: a fixture with a large table, or why the source has none",
         HardCase.FORMULA: "TODO: a fixture with a formula, or why the source has none",
         HardCase.ANNEX: "TODO: a fixture with an annex, or why the source has none",
+        HardCase.WORDINGS: "TODO: a fixture with an old and a new wording, or why there is none",
     },
     unknown_mark="<{name}>{passage}</{name}>",
 )

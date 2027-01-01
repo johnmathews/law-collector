@@ -270,6 +270,34 @@ def source_toml_changed(repo: Path) -> dict[str, str | None]:
     return changes
 
 
+def mark_shown(repo: Path) -> dict[str, str | None]:
+    """A fix that also decides to show what an unknown mark holds."""
+    changes = fix_with_fixture(repo)
+    path = f"{PACKAGE}/second_reading.py"
+    text = (repo / path).read_text()
+    old = '"del": Decision.LEAVE_OUT,'
+    assert text.count(old) == 1
+    changes[path] = text.replace(old, f'{old}\n        "struck": Decision.SHOW,')
+    return changes
+
+
+def mark_shown_elsewhere(repo: Path) -> dict[str, str | None]:
+    """The same in a file with another name."""
+    more = 'from . import second_reading\n\nMORE = {"struck": second_reading.Decision.SHOW}\n'
+    return fix_with_fixture(repo) | {f"{PACKAGE}/more_marks.py": more}
+
+
+def reading_weakened(repo: Path) -> dict[str, str | None]:
+    """A fix after which the second reading finds nothing any more."""
+    changes = fix_with_fixture(repo)
+    path = f"{PACKAGE}/second_reading.py"
+    text = (repo / path).read_text()
+    old = "    data = json.loads(body)\n"
+    assert text.count(old) == 1
+    changes[path] = text.replace(old, f"    return Reading()\n{old}")
+    return changes
+
+
 def unified(repo: Path, changes: dict[str, str | None]) -> str:
     parts: list[str] = []
     for path, new in sorted(changes.items()):
@@ -1296,6 +1324,40 @@ async def test_a_patch_to_source_toml_is_flagged_at_the_top(world: World) -> Non
     assert body.startswith("## Warning: this patch changes source.toml")
     assert f"{PACKAGE}/source.toml" in warnings_section(body)
     assert "hosts" in warnings_section(body)
+
+
+@pytest.mark.parametrize(
+    ("edit", "line"),
+    [
+        (mark_shown, '- `+        "struck": Decision.SHOW,`'),
+        (mark_shown_elsewhere, '- `+MORE = {"struck": second_reading.Decision.SHOW}`'),
+        (reading_weakened, None),
+    ],
+    ids=["a mark that is shown", "in another file", "a second reading that finds nothing"],
+)
+async def test_a_patch_to_what_checks_the_reader_is_flagged_at_the_top(
+    world: World, edit: Callable[[Path], dict[str, str | None]], line: str | None
+) -> None:
+    """Every fixture passes and the repair counts as proven, whatever the mark means."""
+    world.agent.edit = edit
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.FIX_PROPOSED
+    (pull,) = world.github.pulls
+    warnings = warnings_section(pull["body"])
+    assert pull["body"].startswith("## Warning: this patch changes what checks the reader")
+    assert "No replay can prove such a decision" in warnings
+    assert [found for found in warnings.splitlines() if found.startswith("- ")] == (
+        [line] if line else []
+    )
+
+
+async def test_a_patch_to_the_reader_alone_has_no_such_warning(world: World) -> None:
+    world.agent.edit = fix_with_fixture
+    await world.driver.heal(await world.incident())
+    (pull,) = world.github.pulls
+    assert "checks the reader" not in pull["body"]
 
 
 # --- pieces ------------------------------------------------------------------------- #

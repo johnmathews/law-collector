@@ -13,6 +13,7 @@ live in `lawc.collectors.contract`:
 - every work type of a fixture has an English name for the dashboards;
 - the golden replay matches every field value, with parse pure and deterministic (F24);
 - its country has a name and a time zone;
+- an enabled source has nothing left to do in its `source.toml`;
 - it has a decision for each mark, its hard cases, and a count and a second reading that notice
   files broken on purpose (`lawc.collectors.contract_marks`; three sources are exempt by name).
 """

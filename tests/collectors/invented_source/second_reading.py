@@ -4,6 +4,7 @@ of a line tell the text in force from the earlier and the coming one."""
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable
+from datetime import date
 
 from lawc.collectors.marks import Decision, Example, FileChecks, HardCase, Reading, ShownText
 
@@ -14,7 +15,9 @@ def count_marks(body: bytes) -> dict[str, int]:
     return dict(Counter(_MARK.findall(body.decode())))
 
 
-def compare(body: bytes, shown: Iterable[ShownText], deleted: Collection[str]) -> Reading:
+def compare(
+    body: bytes, shown: Iterable[ShownText], deleted: Collection[str], *, on: date
+) -> Reading:
     """Every word of the file in its order, without the lines that are not in force."""
     in_file: list[str] = []
     skip = True
@@ -54,6 +57,7 @@ CHECKS = FileChecks(
         HardCase.TABLE: Example("bees", "TABLE"),
         HardCase.FORMULA: "the portal prints each formula as a figure, which is refused",
         HardCase.ANNEX: Example("bees", "APPENDIX"),
+        HardCase.WORDINGS: "its words say which wording is in force, and no day does",
     },
     unknown_mark="\n{name}\n{passage}\n",
 )

@@ -7,11 +7,13 @@ raises `ContractError` with a readable message, or returns None.
 """
 
 import inspect
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from lawc.collectors.base import BaseCollector, NetworkDisabledError
 from lawc.collectors.contract_marks import (
+    TO_DO,
     ContractError,
     check_broken_files,
     check_country,
@@ -114,6 +116,17 @@ def check_types_are_named(source: RegisteredSource) -> None:
     require(not unnamed, f"[about.types] in source.toml has no name for {unnamed}")
 
 
+def check_nothing_left_to_do(source: RegisteredSource) -> None:
+    """An enabled source has no line in its `source.toml` that the template left to its author: a
+    licence, a publisher, how a document is withdrawn."""
+    if not source.config.enabled:
+        return
+    text = (source.path / "source.toml").read_text(encoding="utf-8")
+    left = [line.strip() for line in text.splitlines() if re.search(rf"\b{TO_DO}\b", line)]
+    msg = f"{source.key} is enabled, and its source.toml still has to be written: "
+    require(not left, msg + "; ".join(left))
+
+
 CHECKS: tuple[Callable[[RegisteredSource], None], ...] = (
     check_routes,
     check_discovery_is_streamed,
@@ -121,6 +134,7 @@ CHECKS: tuple[Callable[[RegisteredSource], None], ...] = (
     check_golden_replay,
     check_types_are_named,
     check_country,
+    check_nothing_left_to_do,
     check_marks,
     check_second_reading,
     check_broken_files,
@@ -160,6 +174,7 @@ __all__ = [
     "check_fixtures",
     "check_golden_replay",
     "check_marks",
+    "check_nothing_left_to_do",
     "check_offline_collectors_cannot_fetch",
     "check_routes",
     "check_second_reading",

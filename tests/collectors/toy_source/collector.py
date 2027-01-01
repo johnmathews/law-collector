@@ -22,6 +22,17 @@ from .second_reading import CHECKS
 
 HOST = "toy.example.test"
 _INNERMOST = re.compile(r"\{\{(\w+):((?:(?!\{\{|\}\}).)*)\}\}", re.DOTALL)
+_WORDING = re.compile(r"\{\{(before|since) ([\d-]+):((?:(?!\{\{|\}\}).)*)\}\}", re.DOTALL)
+
+
+def _of_the_day(text: str, day: str) -> str:
+    """The text with one of each two wordings: the one that holds on that day."""
+
+    def chosen(found: re.Match[str]) -> str:
+        is_old = day < found[2]  # both as YYYY-MM-DD
+        return found[3] if is_old == (found[1] == "before") else ""
+
+    return _WORDING.sub(chosen, text)
 
 
 def _without_marks(text: str) -> str:
@@ -152,7 +163,7 @@ class ToyCollector(BaseCollector):
                         "path": f"art{article['number']}",
                         "number": article["number"],
                         "heading": article.get("heading"),
-                        "text": _without_marks(article["text"]),
+                        "text": _without_marks(_of_the_day(article["text"], data["valid_from"])),
                     }
                     for article in articles
                 ],

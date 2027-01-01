@@ -13,12 +13,15 @@ is the toy source with one fault in it.
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
+from lawc.collectors import contract
 from lawc.collectors.contract import (
+    ASYNC_CHECKS,
     CHECKS,
     ContractError,
     check_broken_files,
@@ -26,10 +29,15 @@ from lawc.collectors.contract import (
     check_fixtures,
     check_golden_replay,
     check_marks,
+    check_nothing_left_to_do,
     check_second_reading,
 )
 from lawc.collectors.contract_marks import EXEMPT, PLACES, _spread
-from lawc.collectors.registry import RegisteredSource
+from lawc.collectors.marks import Example, HardCase
+from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.collectors.scaffold import scaffold_source
+from lawc.runs.replay import replay_source
+from lawc.runs.text_check import second_reader
 
 REFUSED = "toy-0"
 
@@ -112,7 +120,16 @@ type Broken = Callable[..., RegisteredSource]
 COUNT = "return dict(Counter(_BEGIN.findall(body.decode())))"
 COMPARE = "    data = json.loads(body)\n"
 KINDS = "return Reading({kind: count for kind, count in kinds.items() if count})"
+NUMBERS = "nrs = [u.get('number', u.get('nr')) for u in units]\n    "
 NO_READER = "checks = CHECKS\n"
+
+
+def _replaced(path: Path, *pairs: tuple[str, str]) -> None:
+    text = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        assert text.count(old) == 1, f"{old!r} is not once in {path.name}"
+        text = text.replace(old, new)
+    path.write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
@@ -184,6 +201,16 @@ def test_the_toy_source_itself_is_good(toy: RegisteredSource) -> None:
                 'Example("marked", "ins")',
                 "a deletion.*ins.*shown",
             ),
+            "nothing said of two wordings in one file": (
+                'HardCase.WORDINGS: Example("marked", "before"),',
+                "",
+                "two wordings",
+            ),
+            "a wording of some days that is never shown": (
+                '"before": Decision.SHOW',
+                '"before": Decision.LEAVE_OUT',
+                "before.*two wordings.*decide `show`",
+            ),
         }.items()
     ]
     + [
@@ -208,6 +235,11 @@ def test_the_toy_source_itself_is_good(toy: RegisteredSource) -> None:
                 COUNT,
                 "raise RuntimeError",
                 "basic.*RuntimeError",
+            ),
+            "a second reading that takes no day": (
+                "deleted: Collection[str], *, on: date\n",
+                "deleted: Collection[str]\n",
+                "basic.*TypeError.*'on'",
             ),
             "a count with the reader's code": (
                 COUNT,
@@ -262,6 +294,64 @@ def test_the_toy_source_itself_is_good(toy: RegisteredSource) -> None:
                 "    return Reading({'words': len(odd)} if odd else {})",
                 "in the heading",
             ),
+            "a second reading that counts the words": (
+                KINDS,
+                "return Reading({} if len(in_file) == len(ours) else {'words': 1})",
+                "with other words in the",
+            ),
+            "a second reading that does not look at the order of the words": (
+                'kinds["order"] = 1',
+                "pass",
+                "with its words turned round in the",
+            ),
+            "a second reading that does not look at the numbers": (
+                KINDS,
+                f"{NUMBERS}same = [w for w in in_file if w not in nrs] == "
+                "[w for w in ours if w not in nrs]\n"
+                "    return Reading({} if same else {'words': 1})",
+                "art1 has the number '2' in place of '1'",
+            ),
+            "a second reading that only looks which numbers there are": (
+                KINDS,
+                f"{NUMBERS}same = [w for w in in_file if w not in nrs] == "
+                "[w for w in ours if w not in nrs] and sorted(in_file) == sorted(ours)\n"
+                "    return Reading({} if same else {'words': 1})",
+                "art1 has the number '2' in place of '1'",
+            ),
+            "a second reading that fails on a wrong text and does not say what is wrong": (
+                KINDS,
+                "if in_file != ours:\n        raise ValueError('it differs')\n    return Reading()",
+                "second reading fails on .*it differs",
+            ),
+            "a second reading that calls either of two wordings right": (
+                COMPARE,
+                "    days = date(2026, 9, 30), date(2026, 10, 1)\n"
+                "    if on not in days:\n"
+                "        both = [compare(body, shown, deleted, on=day) for day in days]\n"
+                f"        return min(both, key=lambda found: len(found.kinds))\n{COMPARE}",
+                "marked is two wordings.*does not use `on`",
+            ),
+            "a second reading that takes a day of its own": (
+                COMPARE,
+                f"    on = date(2026, 4, 1)\n{COMPARE}",
+                "marked is two wordings.*does not use `on`",
+            ),
+            "two wordings in a fixture that is no document": (
+                'Example("marked", "before")',
+                'Example("challenge_page", "before")',
+                "challenge_page.*does not parse",
+            ),
+            "two wordings that are one on every day": (
+                'Example("marked", "before")',
+                'Example("basic", "before")',
+                "basic is two wordings.*does not use `on`",
+            ),
+            "a second reading that shows deleted text in the second article": (
+                'unit.get("text", unit.get("body"))',
+                'unit.get("text", unit.get("body"))'
+                '.replace("{{del:", "{{ins:" if unit in units[1:2] else "{{del:")',
+                "basic: .* does not notice 'del', a mark that is left out, put around 'Speelgoed",
+            ),
             "a second reading that looks at the beginning only": (
                 KINDS,
                 "return Reading({} if in_file[:9] == ours[:9] else {'words': 1})",
@@ -285,6 +375,14 @@ def test_the_toy_source_itself_is_good(toy: RegisteredSource) -> None:
                 "return dict.fromkeys(_BEGIN.findall(body.decode()), 1)",
                 "twice",
             ),
+            "a count that fails on a mark that nobody knows": (
+                COUNT,
+                "found = dict(Counter(_BEGIN.findall(body.decode())))\n"
+                "    if set(found) - set(CHECKS.marks):\n"
+                "        raise ValueError('a new mark')\n"
+                "    return found",
+                "count fails on an unknown mark .*a new mark",
+            ),
             "a mark that the count does not see": (
                 'unknown_mark="{{{name}:{passage}}}"',
                 'unknown_mark="[{name}:{passage}]"',
@@ -297,8 +395,35 @@ def test_the_toy_source_itself_is_good(toy: RegisteredSource) -> None:
             ),
             "a file in which the text is not found": (
                 '    unknown_mark="',
-                '    open=lambda body: {"": b""},\n    unknown_mark="',
+                '    open=lambda body: {"": body.hex().encode()},\n'
+                '    close=lambda files: bytes.fromhex(files[""].decode()),\n'
+                '    unknown_mark="',
                 "word for word",
+            ),
+            "a file that is damaged when it is closed": (
+                '    unknown_mark="',
+                '    close=lambda files: files[""][:-9],\n    unknown_mark="',
+                "basic.*fails on its own file, opened and closed",
+            ),
+            "a file that is empty when it is closed": (
+                '    unknown_mark="',
+                '    close=lambda files: b"",\n    unknown_mark="',
+                "basic.*fails on its own file, opened and closed",
+            ),
+            "a file that lost a word when it was closed": (
+                '    unknown_mark="',
+                '    close=lambda files: files[""].replace(b"deze", b"", 1),\n    unknown_mark="',
+                "basic: `close` does not give back",
+            ),
+            "another form without the passage": (
+                '    unknown_mark="',
+                '    other_forms={"del": "{{del:}}"},\n    unknown_mark="',
+                "other_forms.*passage.*'del'",
+            ),
+            "another form of a mark that is shown": (
+                '    unknown_mark="',
+                '    other_forms={"ins": "{{ins:{passage}}}"},\n    unknown_mark="',
+                "other_forms.*'ins'",
             ),
         }.items()
     ],
@@ -308,6 +433,106 @@ def test_a_source_with_this_fault_is_refused(
 ) -> None:
     with pytest.raises(ContractError, match=f"(?s){says}"):
         check(broken(old, new))
+
+
+def test_deleted_text_that_the_reader_and_the_second_reading_both_show_is_refused(
+    broken: Broken, tmp_path: Path
+) -> None:
+    """The list says that it is left out, and both make the same mistake: 47,052 texts were
+    published like that."""
+    reader = tmp_path / "toy_source" / "collector.py"
+    _replaced(reader, ('found[1] == "del"', 'found[1] == "never"'))
+    source = broken('{"table", "annex", "ins"}', '{"table", "annex", "ins", "del"}')
+    replay_source(source, update=True)
+    assert "and to tin soldiers" in (source.fixtures_dir / "marked.expected.json").read_text()
+    for check in CHECKS:
+        if check is not check_broken_files:
+            check(source)
+    with pytest.raises(ContractError, match="does not notice 'del', a mark that is left out, put"):
+        check_broken_files(source)
+
+
+OLD_MARK = """
+def count_marks(body: bytes) -> dict[str, int]:
+    found = Counter(name for end, name in _TAG.findall(body.decode()) if not end)
+    return dict(found) | {"class=old": body.count(b"<s class=old>")}
+
+
+def _without_deleted"""
+FORM = '{"class=old": "<s class=old>{passage}</s>"}'
+
+
+@pytest.mark.parametrize(
+    ("left_out", "other_forms", "says"),
+    [
+        ('{"del", "s"}', FORM, None),
+        ('{"del", "s"}', "{}", "count does not see 'class=old'.*other_forms"),
+        ('{"del"}', FORM, "does not notice 'class=old', a mark that is left out"),
+    ],
+    ids=["good", "a form that the suite does not know", "text that is shown"],
+)
+def test_a_mark_that_is_an_attribute_says_how_it_stands(
+    tmp_path: Path, left_out: str, other_forms: str, says: str | None
+) -> None:
+    """A source with `<s class=old>` around text that is not in force."""
+    target = scaffold_source("demo", tmp_path)
+    _replaced(
+        target / "second_reading.py",
+        ('if tag[2] == "del":', f"if tag[2] in {left_out}:"),
+        ("\ndef _without_deleted", OLD_MARK),
+        ('"ins": Decision.SHOW', '"ins": Decision.SHOW, **MORE'),
+        ('</{name}>",\n)', f'</{{name}}>",\n    other_forms={other_forms},\n)'),
+        ("CHECKS =", 'MORE = {"s": Decision.SHOW, "class=old": Decision.LEAVE_OUT}\n\nCHECKS ='),
+    )
+    source = load_source_package(target)
+    if says is None:
+        check_broken_files(source)
+        return
+    with pytest.raises(ContractError, match=says):
+        check_broken_files(source)
+
+
+def test_text_that_stands_in_the_tag_of_an_element_does_not_make_a_good_source_fail(
+    tmp_path: Path,
+) -> None:
+    """No mark can stand there, so the suite puts none there."""
+    target = scaffold_source("demo", tmp_path)
+    _replaced(
+        target / "fixtures" / "example.raw.json",
+        ('"Scope"', "\"<h title='The scope of it all'/>\""),
+    )
+    heading = 'article["heading"].split("\'")[1]'
+    _replaced(target / "collector.py", ('article.get("heading")', heading))
+    _replaced(
+        target / "second_reading.py",
+        ('article.get("heading")', heading),
+        ('"ins": Decision.SHOW', '"ins": Decision.SHOW, "h": Decision.SHOW'),
+    )
+    source = load_source_package(target)
+    replay_source(source, update=True)
+    for check in CHECKS:
+        check(source)
+
+
+def test_a_field_with_the_name_of_an_element_does_not_make_a_good_source_fail(
+    tmp_path: Path,
+) -> None:
+    """`{"text": "<text>..."}`: without the field of that name nothing can be read."""
+    target = scaffold_source("demo", tmp_path)
+    _replaced(target / "fixtures" / "example.raw.json", ("<ins>", "<text>"), ("</ins>", "</text>"))
+    _replaced(target / "collector.py", ("</?ins>", "</?text>"))
+    _replaced(
+        target / "second_reading.py",
+        ('"ins": Decision.SHOW', '"text": Decision.SHOW'),
+        (
+            "for end, name in _TAG.findall(body.decode())",
+            'for a in json.loads(body)["articles"] for end, name in _TAG.findall(a["text"])',
+        ),
+    )
+    source = load_source_package(target)
+    replay_source(source, update=True)
+    for check in CHECKS:
+        check(source)
 
 
 def test_a_check_and_the_reader_may_not_share_a_function_of_ours_either(
@@ -325,6 +550,83 @@ def test_a_check_and_the_reader_may_not_share_a_function_of_ours_either(
     source = broken(COMPARE, f"    {use}    data = storable(json.loads(body))\n")
     with pytest.raises(ContractError, match="code of the reader: storable"):
         check_second_reading(source)
+
+
+MEMO = """
+def memo(function):
+    seen = {}
+
+    def asked(text):
+        if text not in seen:
+            seen[text] = function(text)
+        return seen[text]
+
+    return asked
+"""
+"""A cache of another package: `asked` is no code of ours, and it does not say what it holds."""
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "call"),
+    [
+        ("functools.cache", "{0}"),
+        ("functools.lru_cache(maxsize=9)", "{0}"),
+        ("functools.cache", "functools.partial({0})"),
+        ("functools.cache", "functools.update_wrapper(functools.partial({0}), {0})"),
+        ("memo", "{0}"),
+    ],
+    ids=["cache", "lru_cache", "cache in a partial", "cache in a wrapper", "another package"],
+)
+def test_a_cache_does_not_hide_the_readers_code(
+    broken: Broken, tmp_path: Path, wrapper: str, call: str
+) -> None:
+    """What the reader asked before is not worked out again, so the function does not run."""
+    memo = f"import functools\n\nexec(compile({MEMO!r}, 'memo.py', 'exec'))\n\n\n"
+    define = "def _without_marks("
+    reader = tmp_path / "toy_source" / "collector.py"
+    _replaced(reader, (define, f"{memo}@{wrapper}\n{define}"))
+    source = broken(
+        COMPARE,
+        "    import functools\n\n    from .collector import _without_marks\n\n"
+        f"    {call.format('_without_marks')}('Speelgoed is veilig.')\n{COMPARE}",
+    )
+    with pytest.raises(ContractError, match=r"code of the reader: .*_without_marks"):
+        check_second_reading(source)
+
+
+def test_a_cache_of_its_own_does_not_make_a_second_reading_fail(broken: Broken) -> None:
+    begins = "def _is_shown("
+    check_second_reading(broken(begins, f"@__import__('functools').cache\n{begins}"))
+
+
+ON_THE_CLASS = """
+    @staticmethod
+    def second_reading(*_: object, **__: object) -> object:
+        from lawc.collectors.marks import Reading
+
+        return Reading()
+"""
+
+
+@pytest.mark.parametrize("check", [check_marks, check_second_reading, check_broken_files])
+@pytest.mark.parametrize("beside", [NO_READER, ""], ids=["beside checks", "alone"])
+def test_a_second_reading_on_the_class_is_refused(
+    broken: Broken, check: Check, beside: str
+) -> None:
+    """A run would use it, and the suite would have broken files for the other one."""
+    source = broken(NO_READER, f"{beside}{ON_THE_CLASS}", "collector.py")
+    with pytest.raises(ContractError, match="has a `second_reading` of its own"):
+        check(source)
+    if beside:
+        assert second_reader(source) is source.collector_class.checks
+
+
+def test_only_one_source_has_its_second_reading_on_the_class(broken: Broken) -> None:
+    """The others of milestone 1 get theirs in `checks`, where it is tested."""
+    source = broken(NO_READER, ON_THE_CLASS, "collector.py")
+    for name in ("nl_bwb", "nl_op"):
+        with pytest.raises(ContractError, match=f"{name} has a `second_reading` of its own"):
+            check_second_reading(replace(source, key=name))
 
 
 def test_a_second_reading_that_knows_the_fixtures_and_not_the_file_is_refused(
@@ -438,9 +740,40 @@ def test_a_country_with_its_name_and_its_zone_is_good(
 
 def test_the_exceptions_are_these_three_and_no_other() -> None:
     """No source is added here: a new one has its checks before it publishes. W87 and W93 take
-    these away."""
+    these away. What `eu_cellar` is free of does not grow either."""
     assert {name: (e.until, e.everything) for name, e in EXEMPT.items()} == {
         "nl_bwb": ("W87, W93", True),
         "nl_op": ("W87, W93", True),
         "eu_cellar": ("W93", False),
     }
+    for name in ("nl_bwb", "nl_op"):
+        assert (EXEMPT[name].unread, EXEMPT[name].hard_cases) == (frozenset(), {})
+    eu_cellar = EXEMPT["eu_cellar"]
+    assert eu_cellar.unread == {"xhtml"}
+    assert eu_cellar.unknown_mark == "<{name}>{passage}</{name}>"
+    assert eu_cellar.hard_cases == {
+        HardCase.DELETION: Example("deleted_annex_consolidation_en", 'ACTION="DELETED"'),
+        HardCase.TABLE: Example("names_moved_regulation_en", "TBL"),
+        HardCase.FORMULA: Example("deleted_annex_consolidation_en", "FORMULA"),
+        HardCase.ANNEX: Example("formex03_regulation_en", "ANNEX"),
+        HardCase.WORDINGS: "a consolidated text has one file for each date, with one wording",
+    }
+
+
+def test_every_check_is_in_the_suite() -> None:
+    """One that is left out of the list refuses nothing any more."""
+    written = {name for name in contract.__all__ if name.startswith("check_")}
+    assert written - {"check_contract"} == {check.__name__ for check in (*CHECKS, *ASYNC_CHECKS)}
+
+
+@pytest.mark.parametrize("left", ['holds = "TODO: laws"', "# TODO: ask for the rate"])
+def test_an_enabled_source_has_nothing_left_to_do_in_its_settings(
+    toy_copy: Callable[[], RegisteredSource], tmp_path: Path, left: str
+) -> None:
+    holds = 'holds = "Toy acts"'
+    new = left if left.startswith("holds") else f"{left}\n{holds}"
+    _replaced(tmp_path / "toy_source" / "source.toml", (holds, new))
+    check_nothing_left_to_do(toy_copy())
+    _settings(tmp_path / "toy_source", enabled="true")
+    with pytest.raises(ContractError, match=f"toy_source is enabled.*{left}"):
+        check_nothing_left_to_do(toy_copy())

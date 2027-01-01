@@ -135,15 +135,18 @@ source is an exception: the three of milestone 1 get their missing parts later.
 
 1. **List every mark first.** Go through a large sample of the files and write down every kind of mark: deleted,
    inserted, footnote, table, raised figure, and in plain text the words that introduce an old or a
-   coming text. Decide for each: show, leave out or refuse. *The suite fails without the list.*
+   coming text. Decide for each: show, leave out or refuse. Deleted text has more than one form at some
+   portals: an element here, an attribute there. *The suite fails without the list.*
 2. **Never skip an unknown mark silently.** *The program does this: the document fails as `unknown_mark`.*
-3. **Check with a second method** that uses none of the reader's code. *The suite breaks the fixtures on
+3. **Check with a second method** that uses none of the reader's code. When a file has an old and a new wording,
+   it gets the day that tells the right one. *The suite breaks the fixtures on
    purpose, and fails when the check calls that good.*
-4. **Compare hard cases with the official version:** a law with deletions, a large table, a formula, an annex.
-   Have a fixture of each, or write down why the source has none. Compare by hand where the
+4. **Compare hard cases with the official version:** a law with deletions, a large table, a formula, an annex,
+   and a file with two wordings. Have a fixture of each, or write down why the source has none. Compare by hand where the
    portal refuses automated readers. *The suite asks for the fixtures or the reasons, and a person compares.*
 5. **Publish a small batch first,** and the rest only after that batch passed. *Nothing enforces this yet.*
-6. **Keep checking daily.** *The program does this, with the second method, for each text of each run.*
+6. **Keep checking daily.** *The program does this, with the second method, for each text that a run reads, and
+   again after each daily run for each text that differed.*
 
 [Collectors §5.1](../collectors.md#51-the-marks-and-a-second-reading) has the code for points 1 to 4. A reviewer
 looks at what no test can judge: whether the decisions and the reasons are right.

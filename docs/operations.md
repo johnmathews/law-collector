@@ -190,7 +190,7 @@ line for each request is left out: over a long backfill it would rotate every ot
 out of the container's log. To see the documents a source's parser refused so far:
 
 ```bash
-docker logs lawc-backfill 2>&1 | grep -cE 'document failed at (parse|invalid_document)'
+docker logs lawc-backfill 2>&1 | grep -cE 'document failed at (parse|invalid_document|unknown_mark)'
 ```
 
 **Stopping a backfill.** A backfill that is told to stop while it collects closes its run as

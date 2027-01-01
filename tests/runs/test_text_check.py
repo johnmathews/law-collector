@@ -79,12 +79,15 @@ def checked(toy: RegisteredSource) -> RegisteredSource:
     make it say so, unless `right` has them."""
 
     class Checked(toy.collector_class):  # type: ignore[name-defined,misc]
+        checks: ClassVar[None] = None
         right: ClassVar[set[str]] = set()
+        days: ClassVar[list[date]] = []
 
         @staticmethod
         def second_reading(
-            body: bytes, shown: Iterable[ShownText], deleted: Collection[str]
+            body: bytes, shown: Iterable[ShownText], deleted: Collection[str], *, on: date
         ) -> Found | None:
+            Checked.days.append(on)
             data = json.loads(body)
             words = {word for a in data["articles"] for word in a["text"].split()} - Checked.right
             if "BROKEN" in words:
@@ -445,7 +448,9 @@ async def test_the_worst_finding_is_kept_when_no_row_can_be_written(
     for text in ("Is WRONG", "On PAPER", "Is BROKEN"):  # each row is written, or not, by itself
         body = json.dumps({"articles": [{"text": text}]}).encode()
         unit = SimpleNamespace(path="art_1", number="1", heading=None, text=text)
-        expression = SimpleNamespace(native_id="A", metadata={})
+        expression = SimpleNamespace(
+            native_id="A", metadata={}, valid_from=date(2026, 1, 1), retrieved_at=None
+        )
         document = SimpleNamespace(expression=expression, provisions=[unit])
         raw = SimpleNamespace(sha256=text, body=body)
         await checks.document(raw, document)  # type: ignore[arg-type]
@@ -785,7 +790,7 @@ async def test_a_word_counts_only_for_the_difference_that_was_written_down(
     said = (name("A"), "--right", "--by", "a tester", "--why", "seen")
 
     def another(kinds: dict[str, int]) -> None:
-        found = staticmethod(lambda *_: Found(kinds, dict.fromkeys(kinds, "Else")))
+        found = staticmethod(lambda *_, **__: Found(kinds, dict.fromkeys(kinds, "Else")))
         monkeypatch.setattr(checked.collector_class, "second_reading", found)
 
     another({"missing": 9})
@@ -834,11 +839,27 @@ async def test_a_word_by_hand_says_nothing_of_a_difference_found_later(
     await collect(run_env, checked)
     said = (name("A"), "--right", "--by", "a tester", "--why", "read it")
     assert (await command(*said))[0] == 0
-    found = staticmethod(lambda *_: Found({"missing": 9}, {"missing": "Else"}))
+    found = staticmethod(lambda *_, **__: Found({"missing": 9}, {"missing": "Else"}))
     monkeypatch.setattr(checked.collector_class, "second_reading", found)
     code, printed, _ = await command(name("A"))
     assert (code, "said" in printed[0]) == (1, False)
     assert await still_open(run_env) == [name("A")]
+
+
+async def test_each_comparison_is_told_which_day_counts(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi", command: Command
+) -> None:
+    """A file can have two wordings side by side. The run, the look at the open texts after a daily
+    run and `lawc check-texts` all ask for that of the first day on which the version holds."""
+    body = toy_api.document("A", text="Is WRONG")
+    toy_api.add("A", body.replace(b'"valid_from": "2026-01-01"', b'"valid_from": "2024-02-29"'))
+    days: list[date] = checked.collector_class.days  # type: ignore[attr-defined]
+
+    await collect(run_env, checked, daily=True)
+    assert days == [date(2024, 2, 29)] * 2, "in the run, and again after it"
+    await command(name("A"))
+    await command("--open")
+    assert days == [date(2024, 2, 29)] * 4
 
 
 async def test_a_known_difference_is_not_settled_while_the_comparison_fails(
@@ -851,7 +872,7 @@ async def test_a_known_difference_is_not_settled_while_the_comparison_fails(
     toy_api.add("A", toy_api.document("A", text="Is WRONG"))
     await collect(run_env, checked)
 
-    def fails(*_: object) -> None:
+    def fails(*_: object, **__: object) -> None:
         raise RecursionError
 
     monkeypatch.setattr(checked.collector_class, "second_reading", staticmethod(fails))
@@ -942,7 +963,7 @@ async def test_a_comparison_that_fails_once_leaves_a_persons_word(
     await collect(run_env, checked)
     assert (await command(name("A"), *SAID))[0] == 0
 
-    def slow(*_: object) -> None:
+    def slow(*_: object, **__: object) -> None:
         msg = "it takes more than 30 seconds"
         raise RuntimeError(msg)
 
@@ -975,9 +996,9 @@ async def test_a_word_does_not_count_for_another_text_of_ours(
 
     second = checked.collector_class.second_reading  # type: ignore[attr-defined]
 
-    def of_the_file(body: bytes, *_: object) -> Found | None:
+    def of_the_file(body: bytes, *_: object, on: date) -> Found | None:
         shown = [SimpleNamespace(text=a["text"]) for a in json.loads(body)["articles"]]
-        found: Found | None = second(body, shown, ())
+        found: Found | None = second(body, shown, (), on=on)
         return found
 
     monkeypatch.setattr(checked.collector_class, "second_reading", staticmethod(of_the_file))
@@ -1096,10 +1117,10 @@ async def test_a_word_for_one_difference_does_not_settle_another_one(
     def says(find: Callable[..., Found]) -> None:
         monkeypatch.setattr(checked.collector_class, "second_reading", staticmethod(find))
 
-    def fails(*_: object) -> Found:
+    def fails(*_: object, **__: object) -> Found:
         raise RecursionError
 
-    says(lambda *_: Found({"missing": 9}, {"missing": "Else"}))
+    says(lambda *_, **__: Found({"missing": 9}, {"missing": "Else"}))
     await collect(run_env, checked)
     says(fails)
     code, [line], _ = await command(name("A"))
@@ -1318,7 +1339,7 @@ async def test_the_command_lists_the_names_that_nobody_knows(
     known = {"unknown_name": "change NEW", "texts": 2, "first_document": name("A")}
     assert (code, printed) == (1, [known])
 
-    found = staticmethod(lambda *_: Found(unknown={"element X": 1, "element Y": 1}))
+    found = staticmethod(lambda *_, **__: Found(unknown={"element X": 1, "element Y": 1}))
     monkeypatch.setattr(checked.collector_class, "second_reading", found)
     monkeypatch.setattr(text_check, "MAX_NAMES", 1)
     outcome = await collect(run_env, checked)
@@ -1365,7 +1386,7 @@ async def test_the_comparison_leaves_the_worker_free(
 ) -> None:
     threads: list[threading.Thread] = []
 
-    def second_reading(*_: object) -> Found:
+    def second_reading(*_: object, **__: object) -> Found:
         threads.append(threading.current_thread())
         return Found({"extra": 1}, {"extra": "x"})
 

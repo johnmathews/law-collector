@@ -5,6 +5,9 @@ proves a repair, since the replay needs no network. A run that stopped on 404s, 
 list was complete, leaves no such file: the task says what is known in our own counts, and a
 patch for it is never called proven (docs/repair-agent.md §9).
 
+A fixture proves that a file can be read again, and not that a mark in it was decided about in the
+right way. So a patch that decides about one says so first (`lawc.healer.driver`).
+
 No text of a portal gets into the task from here, only numbers and our own words.
 """
 

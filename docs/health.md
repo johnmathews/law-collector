@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§7: [figures](../tests/runs/test_source_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py); §9: [the comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 ([machine](../tests/runs/test_machine_metrics.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§7: [figures](../tests/runs/test_source_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py); §9: [the comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 ([machine](../tests/runs/test_machine_metrics.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -789,8 +789,8 @@ at 36 hours: never commit a shorter threshold.
 A file can be read without an error and still be misunderstood, for example when the source adds a mark
 that the reader does not know, or leaves a cell of a table empty. No check above sees that. So a source can have a second
 way of reading its files, which **shares no code with its reader**
-([`lawc.runs.text_check`](../src/lawc/runs/text_check.py)). Every new source must have one, and a file with a mark
-that is not decided does not get to its reader at all ([collectors §5.1](collectors.md#51-the-marks-and-a-second-reading)). Of the sources of milestone 1 only `eu_cellar` has one
+([`lawc.runs.text_check`](../src/lawc/runs/text_check.py)). Every new source must have one, and nothing
+that its reader makes of a file with an undecided mark is used ([collectors §5.1](collectors.md#51-the-marks-and-a-second-reading)). Of the sources of milestone 1 only `eu_cellar` has one
 ([`second_reading.py`](../src/lawc/collectors/eu_cellar/second_reading.py)), and the rest of this section is about it. Every run of it, also a
 backfill or a correction, compares each text that it read with the file.
 

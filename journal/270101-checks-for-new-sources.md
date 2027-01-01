@@ -19,6 +19,27 @@ correction. W7 makes that impossible for a new source ([collectors §5.1](../doc
 - **The name and the zone of a country come from its source,** so a new country changes no shared code. The time
   zone database says which zone belongs to which code, and `UK` has none.
 
+- **The second reading gets a day, `on`.** Finland and Sweden print the old and the coming wording in one file. Without
+  a day, a check can only accept both.
+
+## After the review
+
+The review made second readings that are worth nothing, and the suite called them good. The suite has these changes:
+
+- **Each mark that is left out is put around text that we show.** Before, a reader and a second reading that both
+  showed deleted text passed everything, which was the fault of the EU files again.
+- **Three more breaks of our text:** other words, two words that change places, two articles that change numbers. A check
+  that only counted words had passed.
+- **An error is no answer.** A check that failed on each broken file had counted as one that noticed.
+- **A page "under maintenance" is not an unknown mark.** Of a portal with HTML files it had become one, so the run did not
+  see that the portal was down. The reader is now asked, and only its `WebPageError` counts.
+- **A second reading on the class hid the tested one,** and a cache around the reader's code hid that it was shared. Both are refused.
+- **A repair that changes a decision starts with a warning.** Each fixture of such a repair passes, also when the decision is wrong.
+- **An enabled source with a `TODO` in `source.toml` fails.** The documents had said so, and a source with ten of them passed.
+
+A mark that never holds text, such as `<br>`, and one whose text is shown on some days only are now `SHOW`: with `LEAVE_OUT` the
+suite puts them around text and expects that it goes. The contract tests of `eu_cellar` take about a fifth longer.
+
 ## Found on the way
 
 - A mended list did not bring a refused document back in a look-back: the refusal held while the portal described it

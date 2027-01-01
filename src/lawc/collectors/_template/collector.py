@@ -32,7 +32,7 @@ _INSERTED = re.compile(r"</?ins>")
 
 
 class TemplateSourceCollector(BaseCollector):
-    checks = CHECKS  # a file with a mark that is not in its list never comes to `parse`
+    checks = CHECKS  # a file with a mark that is not in its list is not published
 
     def routes(self) -> Sequence[Route]:
         # Primary route first. Add the fallbacks the source offers (an SRU query, a

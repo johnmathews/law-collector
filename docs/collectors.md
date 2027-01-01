@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§5: [bad sources](../tests/collectors/test_contract_refused.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [bad sources](../tests/collectors/test_contract_refused.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -300,16 +300,19 @@ on every source package, the template, and a toy source that lives in
 7. every type that a fixture parses to has a name in `[about.types]`;
 8. its jurisdiction is a country with a name and a time zone: a code of ISO 3166-1 (`GB`, not `UK`) or `EU`,
    its name in `[about].country`, and its own zone in `[schedule].timezone`. The API takes "today" from
-   them. A code that ISO leaves free, such as `XX`, is for examples and cannot be enabled;
-9. it has its list of marks, its second reading and its hard cases, and both notice a broken file
-   (section 5.1).
+   them. A code that ISO leaves free, such as `XX`, is for examples and cannot be enabled. For `NL`, `EU`,
+   `DE` and `GB`, whose zones the API has itself, only the name is checked and not the zone;
+9. it has its list of marks, its second reading and its hard cases, and the count of the marks and the
+   second reading notice a broken file (section 5.1);
+10. once it is enabled, the word `TODO` is nowhere in its `source.toml`, not in a comment either.
 
 Checks 4, 5, 7 and 9 need a reader, so a source with `collect_only = true` passes without them until it has
-`read_copies = true`. The others stay. A source with `enabled = false` is not free of them: a run by hand publishes too.
+`read_copies = true`. The others stay. A source with `enabled = false` is free of check 10 only: a run by hand publishes too.
 
-`lawc new-source <key>` copies `_template` into a new package that passes them all. Once its jurisdiction
-is a real country, it fails until everything that says `TODO` there is written. Replace its endpoints,
-marks, parser and fixtures with the source's own, keeping the suite green.
+`lawc new-source <key>` copies `_template` into a new package that passes them all. Each `TODO` in it is for
+the author. Once its jurisdiction is a real country, the suite asks for the country's name and zone and for
+the reasons for missing hard cases. Once it is enabled, it asks for the rest of `source.toml`. Replace its
+endpoints, marks, parser and fixtures with the source's own, keeping the suite green.
 
 ### 5.1 The marks, and a second reading
 
@@ -321,7 +324,7 @@ source that publishes has `checks`, a `FileChecks` (`lawc.collectors.marks`). Th
 ```python
 def count_marks(body: bytes) -> dict[str, int]: ...  # {"del": 2, "ins": 1}, also names nobody knows
 def compare(
-    body: bytes, shown: Iterable[ShownText], deleted: Collection[str]
+    body: bytes, shown: Iterable[ShownText], deleted: Collection[str], *, on: date
 ) -> Reading | None: ...
 
 
@@ -334,6 +337,7 @@ CHECKS = FileChecks(
         HardCase.TABLE: "the portal gives each table as a picture, without text",
         HardCase.FORMULA: Example("act_with_formula", "math"),
         HardCase.ANNEX: "its acts have schedules, which are ordinary sections",
+        HardCase.WORDINGS: "the portal has one file for each version, with one wording",
     },
     unknown_mark="<{name}>{passage}</{name}>",
 )
@@ -342,18 +346,39 @@ CHECKS = FileChecks(
 - **A mark** is whatever tells how to read a piece of text: an element, the value of an attribute, or words
   ("Earlier wording") in a format that has nothing else. Its name is written as the file writes it. The
   format does not matter: XML, HTML inside JSON, plain text.
-- **`second_reading`** returns a `Reading`. Its `kinds` are empty when our text is right; `sample` has a piece
-  of text for each kind. `deleted` has the paths of the provisions whose text is our own line.
+- **A decision** is `LEAVE_OUT` only when the text is never shown, on no day. Text that is shown on some days is
+  `SHOW`, and so is a mark that never holds text, such as `<br>`.
+- **`second_reading`** is the function `compare` above. The first three arguments are given by position and `on`
+  by name. It returns a `Reading`. Its `kinds` are empty when our text is right; `sample` has a piece
+  of text for each kind. Only `kinds` is a difference. `deleted` has the paths of the provisions whose text is our own line.
+- **`on`** is the day whose wording is the right one: the version's `valid_from`, or the day (UTC) on which its file
+  was retrieved when it has none. A file can have two wordings side by side, as in Finland ("Aiempi sanamuoto
+  kuuluu:") and Sweden (`U:` and `I:`). Then the one in force on that day is right and the other one is a
+  difference. Take the day from `on` only: a run, the look after it and `lawc check-texts` all give the same one.
 - **Both functions are pure, stand in `second_reading.py`, and use none of the reader's code,** nor shared
-  code that the reader calls. Otherwise a fault of the reader is in the check as well.
+  code that the reader calls. Otherwise a fault of the reader is in the check as well. A cache or another wrapper
+  around the reader's code does not hide it.
+- **They never raise an error for a wrong text or an unknown mark.** An error is no answer. Return the difference.
+- **The second reading stands in `checks`,** never on the class itself: only that in `checks` is tested. The suite refuses the
+  other one of every source but `eu_cellar`.
 - **`unknown_mark`** says how a mark stands around a passage in the file. Inside JSON, write a quotation mark as `\"`.
-- **`open` and `close`** are only for files that hold their text packed in another way than a ZIP.
+- **`other_forms`** is for a mark that is left out and stands in another form, such as the value of an
+  attribute: `{'class="old"': '<p class="old">{passage}</p>'}`. The suite says so when it needs one.
+- **`open` and `close`** are only for files that hold their text packed in another way than a ZIP. Nothing can write
+  a PDF again. So for a PDF `open` gives the extracted text, `close` gives that text as it is, and both
+  functions also take the extracted text in place of the PDF.
 
-**In a run,** `read_decided` counts the marks before the reader sees the file. An unknown or refused mark
-fails that document alone, as `unknown_mark`, with the names and how often each occurs. When the count
-itself fails, the reader says whether it is a document at all, and its text is not used. Replay and the repair agent
-have the same gate. The second reading then compares each published text, every day
-([health §9](health.md#9-does-our-text-say-the-same-as-the-file)).
+**In a run,** `read_decided` counts the marks first. An unknown or refused mark
+fails that document alone, as `unknown_mark`, with the names and how often each occurs, and no text of the reader is used.
+The reader is still asked one thing: whether the file is a page for people, such as "the portal is being
+maintained". If it raises `WebPageError`, the stage is `web_page`, so the run sees that the portal is down. **So
+a reader of HTML files must raise `WebPageError` for a page that is no document.** When the count
+itself fails, the reader's own error is the reason, if it has one. Replay and the repair agent
+have the same gate.
+
+**The second reading compares a text each time that a run reads its file,** and a text that differed again after each
+daily run until it is right ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). A text that was right is compared
+again only when a run reads its file again.
 
 **After the list is mended,** the stored file is read again, without a change at the portal:
 
@@ -363,17 +388,30 @@ have the same gate. The second reading then compares each published text, every 
 
 The alert about the name ends with the decision, not when the document came. So look at `failed_documents`.
 
-**The suite breaks the source's own fixtures.** It removes and doubles passages, in our text and in the
-file, puts marks with invented names around them, and gives each known mark an invented name. It chooses
-the places itself, evenly from the first to the last. The check fails when the second reading or the count calls that good,
-and when a fixture is not clean unbroken. Three passages at least must stand in the files word for word.
+**The suite breaks the source's own fixtures** and chooses the places itself, evenly from the first to the last:
 
-**What it cannot see,** and a reviewer must: whether a decision is right, whether the reason for a missing hard case is true, and whether the
-second reading is a copy of the reader. A mark that no fixture has is never broken either.
+| Broken | Who has to notice |
+| --- | --- |
+| in our text: a passage or a whole article gone or doubled, other words, two words that changed places, two articles that changed numbers | the second reading |
+| in the file: a passage gone or doubled | the second reading |
+| in the file: each mark that is left out, put around text that we show | the count, and the second reading: that text may no longer be shown |
+| in the file: marks with invented names around a passage, and each known mark with an invented name | the count |
+| the day: long ago and far ahead, for the fixture with two wordings | the second reading, on one of the two |
+
+The check fails when one of them calls that good or raises an error, and when a fixture is not clean unbroken or not
+clean after `open` and `close`. Three passages at least must stand in the files word for word.
+
+**What it cannot see,** and a reviewer must:
+
+- whether a decision is right, and whether the reason for a missing hard case is true;
+- whether the second reading has the reader's fault in code of its own;
+- a mark that no fixture has, when it is no `LEAVE_OUT`. A mark of signs only, such as `***`, is never renamed;
+- a mark in a form that neither `unknown_mark` nor `other_forms` shows.
 
 **The exceptions** are the sources of milestone 1, by name, in `EXEMPT` (`contract_marks.py`): `nl_bwb` and
 `nl_op` have none of this (W87 and W93 add it), `eu_cellar` has no decision for each mark (W93). Its second reading
-is checked, without the XHTML files, which it cannot read. A test pins the three, so no source is added.
+is checked, without the XHTML files, which it cannot read, and is the only one on a class. A test pins the three with all
+that each is free of, so no source and no exception is added.
 
 ## 6. Runs
 
@@ -513,8 +551,8 @@ checks and the hold) and published only if publishable.
 1. **Refusals.** It reads run N's row and refuses, with exit `2` and nothing written:
    an unknown run, a run of another source, a run that has not finished or did not
    succeed (its discovery broke off, so it cannot be replayed), a run with no
-   window (a daily run: its discovery depends on the day it ran), a run with no `parse`
-   or `invalid_document` failure and no stored `web_page` (without `--all`, section 6.2), and a re-parse
+   window (a daily run: its discovery depends on the day it ran), a run with no `parse`,
+   `invalid_document` or `unknown_mark` failure and no stored `web_page` (without `--all`, section 6.2), and a re-parse
    (`stats.reparse_of` set; re-parse the original run instead). Both modes also refuse
    on withdrawals (below). A backfill started without `--route` records the source's
    primary route; when that route cannot backfill, the re-parse uses the collector's
@@ -555,7 +593,7 @@ checks and the hold) and published only if publishable.
    requests takes seconds. Real runs keep their pacing.
 3. **Only run N's parse failures.** The source's collector is wrapped
    (`StoredDocuments`), and its backfill skips withdrawals and yields only run N's
-   `parse` and `invalid_document` failures, and the stored files that a reader took for a
+   `parse`, `invalid_document` and `unknown_mark` failures, and the stored files that a reader took for a
    web page, so a new format is read once the reader knows it (`stats.reparse.selection`):
    - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
      failure, under the 10,000 cap), exactly those expressions; the rest count as
@@ -704,7 +742,7 @@ itself is not touched and stays quarantined (`lawc release` still refuses it).
   replay no longer lists it. A run with no parse failure does **no replay** at all.
 - **Run N's other failures are carried.** A document run N could not fetch, or that
   failed an integrity check (`fetch`, `hash_mismatch`, `host_not_allowed`: every stage
-  of `stats.failures` other than `parse`, `invalid_document` and a stored `web_page`), has nothing staged to
+  of `stats.failures` other than `parse`, `invalid_document`, `unknown_mark` and a stored `web_page`), has nothing staged to
   re-read. Each one comes back as a reference whose fetch fails at its original stage,
   so the new run counts it in `failures`, names it in `failed_documents` (with the work
   and expression ids, URL and reason run N named, for its first 50; a placeholder id

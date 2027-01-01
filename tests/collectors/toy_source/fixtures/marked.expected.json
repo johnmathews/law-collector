@@ -21,7 +21,7 @@
     "authentic_url": null,
     "source_url": "https://toy.example.test/docs/TOY-5.json",
     "retrieved_at": "2026-12-14T03:30:04Z",
-    "raw_sha256": "1037660ca80605382dc0a6b0c1a67bfc3b01b2a4fa9e164e874bb2266f9862ad",
+    "raw_sha256": "d177adf3eb6eddccc47683c684633c32711bd59d739b5b65fbba16ba799cc21d",
     "source_format": "toy-json",
     "schema_version": "toy-1",
     "metadata": {}
@@ -38,6 +38,12 @@
       "number": "2",
       "heading": "Fees",
       "text": "The maker pays a yearly fee. small workshop | 12 euros\nlarge factory | 250 euros"
+    },
+    {
+      "path": "art3",
+      "number": "3",
+      "heading": "Inspection",
+      "text": "An inspector visits each maker every second year."
     },
     {
       "path": "artA",

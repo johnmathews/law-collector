@@ -910,8 +910,9 @@ class EuCellarCollector(BaseCollector):
 
     @staticmethod
     def second_reading(
-        body: bytes, shown: Iterable[second_reading.Text], deleted: Collection[str]
+        body: bytes, shown: Iterable[second_reading.Text], deleted: Collection[str], *, on: date
     ) -> second_reading.Reading | None:
+        del on  # each file has the text of one day, so nothing in it depends on the day
         return second_reading.read_again(body, shown, deleted)
 
     @staticmethod

@@ -8,19 +8,21 @@ skips a mark it does not know gives a wrong text without a word. So each source 
   are made without the reader's code, or a fault of the reader would be in them too;
 - which fixtures are its hard cases, and what a mark looks like in its files.
 
-`read_decided` is the gate: a file with a mark that is not decided, or refused, never gets to the
-reader. The contract suite breaks the source's own fixtures to see that the count and the second
-reading notice (`lawc.collectors.contract_marks`). docs/collectors.md §5.1 has an example.
+`read_decided` is the gate: what a reader makes of a file with a mark that is not decided, or that
+is refused, is never used. The contract suite breaks the source's own fixtures to see that the count
+and the second reading notice (`lawc.collectors.contract_marks`). docs/collectors.md §5.1 has an
+example.
 """
 
 import io
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Protocol
 
-from lawc.collectors.base import ParseError
+from lawc.collectors.base import ParseError, WebPageError
 
 MAX_NAMED = 10
 """So many marks the reason of a refused file names. It is cut at 500 characters anyway."""
@@ -30,8 +32,8 @@ MAX_NAME = 80
 class Decision(StrEnum):
     """What we do with the text that a mark holds, or that follows it."""
 
-    SHOW = "show"
-    LEAVE_OUT = "leave out"
+    SHOW = "show"  # also when it is shown on some days only, and when the mark never has text
+    LEAVE_OUT = "leave out"  # on every day
     REFUSE = "refuse"  # the document is not published: nobody has worked out how to read it
 
 
@@ -42,6 +44,7 @@ class HardCase(StrEnum):
     TABLE = "a table"
     FORMULA = "a formula"
     ANNEX = "an annex"
+    WORDINGS = "two wordings in one file, of which the day tells the right one"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +83,27 @@ class Reading:
     unknown: dict[str, int] = field(default_factory=dict)
 
 
+class SecondReading(Protocol):
+    """The type of `FileChecks.second_reading`. docs/collectors.md §5.1 has it in full."""
+
+    def __call__(
+        self,
+        body: bytes,
+        shown: Iterable[ShownText],
+        deleted: Collection[str],
+        /,
+        *,
+        on: date,
+    ) -> Reading | None: ...
+
+
+def day_of(valid_from: date | None, retrieved_at: datetime) -> date:
+    """The day whose wording a version has to show, which a second reading gets as `on`: the first
+    day on which the version holds, or the day (UTC) on which its file was retrieved if the version
+    has none. Every caller takes it from here, so that a run and a later look ask the same."""
+    return valid_from or retrieved_at.astimezone(UTC).date()
+
+
 class UnknownMarkError(ParseError):
     """A file has marks that are not decided, or decided as refused, or that cannot be counted."""
 
@@ -109,7 +133,7 @@ def close_file(files: Mapping[str, bytes]) -> bytes:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FileChecks:
-    """Set it as `checks` on the collector's class. Every field but the last two is needed.
+    """Set it as `checks` on the collector's class. Every field but the last three is needed.
 
     `count_marks` and `second_reading` are pure, as `parse` is, and stand in a file of their own
     that shares nothing with the reader (the contract suite looks at which code runs).
@@ -121,15 +145,20 @@ class FileChecks:
     or a coming text."""
     count_marks: Callable[[bytes], Mapping[str, int]]
     """How often each mark is in a file, also one that nobody has seen before, by its name."""
-    second_reading: Callable[[bytes, Iterable[ShownText], Collection[str]], Reading | None]
-    """What differs between the file and the text we show. The last argument has the paths of the
-    provisions whose text is a line of our own ("Deleted by ..."). None for a kind of file that it
-    cannot read, which the contract suite refuses."""
+    second_reading: SecondReading
+    """What differs between the file and the text we show. `deleted` has the paths of the provisions
+    whose text is a line of our own ("Deleted by ..."). `on` is the day whose wording is the right
+    one (`day_of`): a file can have the old and the coming wording side by side. None for a kind of
+    file that it cannot read, which the contract suite refuses."""
     hard_cases: Mapping[HardCase, Example | str]
     """For each `HardCase` the fixture that is one, or the reason why the source has none."""
     unknown_mark: str
     """How a mark stands around a passage in the file, with `{name}` and `{passage}`, such as
-    `<{name}>{passage}</{name}>`. The contract suite puts marks with an invented name in with it."""
+    `<{name}>{passage}</{name}>`. The contract suite puts marks with an invented name in with it,
+    and each mark that is left out."""
+    other_forms: Mapping[str, str] = field(default_factory=dict)
+    """Only for a mark that is left out and does not stand as `unknown_mark` says, by its name, with
+    `{passage}`: `{'class="old"': '<p class="old">{passage}</p>'}`."""
     open: Callable[[bytes], Mapping[str, bytes]] = open_file
     close: Callable[[Mapping[str, bytes]], bytes] = close_file
     """Only for files that hold their text packed in another way than a ZIP: the files inside, in
@@ -169,10 +198,12 @@ def _named(marks: Mapping[str, int]) -> str:
 
 
 def read_decided[T](checks: FileChecks | None, body: bytes, read: Callable[[], T]) -> T:
-    """`read()`, when every mark in the file is decided; else UnknownMarkError, without reading.
+    """`read()`, when every mark in the file is decided; else UnknownMarkError.
 
-    A file whose marks cannot be counted may be no document at all, such as a page for people. Then
-    the reader says what it is, and what it makes of it is not used."""
+    A file with a wrong mark, or whose marks cannot be counted, may be no document at all, such as
+    a page for people that says that the portal is down. So the reader is asked what it is. Only its
+    WebPageError counts then, and any error of it when the marks could not be counted. **What it
+    makes of the file is not used.**"""
     if checks is None:
         return read()
     try:
@@ -181,5 +212,18 @@ def read_decided[T](checks: FileChecks | None, body: bytes, read: Callable[[], T
         read()
         msg = f"its marks could not be counted: {type(error).__name__}: {error}"
         raise UnknownMarkError(msg) from error
-    checks.check(counted)
+    try:
+        checks.check(counted)
+    except UnknownMarkError:
+        _raise_if_it_is_a_web_page(read)
+        raise
     return read()
+
+
+def _raise_if_it_is_a_web_page(read: Callable[[], object]) -> None:
+    try:
+        read()
+    except WebPageError:
+        raise
+    except Exception:  # the reader fails on the mark as well, which says nothing new
+        return
