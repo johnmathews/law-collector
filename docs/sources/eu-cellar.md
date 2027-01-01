@@ -891,7 +891,8 @@ itself (`BIB.INSTANCE`, `FAM.COMP`, `INFO.CONSLEG` and their like) is never text
 are taken out of the running text and follow the provision's text as `note <n>: <text>`:
 first those of its heading, then those of its text, its table cells and its notes (W57).
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
-header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
+header, the disclaimer) are left out. The heading of a table's column (`hd-column`) is text, though its
+class begins as those of the header do (W94). A file with no text is refused (`ParseError`).
 
 **Formulas (W60).** Formex gives a formula as a tree (`FORMULA`), with its signs as codes.
 The reader writes it as one line that keeps the order of calculation:

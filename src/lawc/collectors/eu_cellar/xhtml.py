@@ -16,7 +16,7 @@ that holds the same documents. The files' order comes from their names alone, wh
 OJ page each starts on, and a ZIP that leaves the order or a file's text in doubt is refused.
 
 Page furniture is left out: the OJ header table (`oj-hd-*`, `hd-*` on pages of before
-about 2013), a consolidation's reference line
+about 2013, but not `hd-column`, the heading of a table's column), a consolidation's reference line
 and disclaimer, and the amendment markers (`►B`, `►M1`, `◄`). The plain DOCTYPE is
 allowed; an ENTITY is not (`_xml.read_xml`).
 
@@ -49,6 +49,8 @@ _UNIT_ID = re.compile(r"^(art|rct|anx)_([^.]+)$")
 _MARKERS = re.compile(r"[►▼◄](?:[A-Z]+\d*)?")
 _SKIP_TAGS = frozenset({"head", "script", "style", "img", "hr", "col", "colgroup"})
 _SKIP_CLASSES = ("oj-hd-", "hd-", "reference", "disclaimer", "arrow", "separator", "modref")
+_COLUMN = "hd-column"
+"""The heading of a table's column: text, unlike the other `hd-` classes, the page header's."""
 _INLINE = frozenset(
     {"span", "a", "em", "strong", "i", "b", "u", "sup", "sub", "abbr", "q", "code", "br"}
 )
@@ -111,7 +113,7 @@ def _skipped(element: ET.Element) -> bool:
     if local(element.tag) in _SKIP_TAGS:
         return True
     classes = _classes(element).split()
-    return any(c.startswith(_SKIP_CLASSES) for c in classes)
+    return any(c.startswith(_SKIP_CLASSES) and c != _COLUMN for c in classes)
 
 
 def _lines(element: ET.Element) -> list[str]:
