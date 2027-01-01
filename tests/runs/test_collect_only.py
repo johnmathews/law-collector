@@ -1564,6 +1564,36 @@ async def test_the_copies_of_two_days_become_two_versions_without_a_request(
         await read_copy(run_env, source)
 
 
+async def test_a_copy_is_read_with_the_files_of_types_that_it_was_made_with(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The setting can name more types by then, and the copy does not have their files."""
+
+    def naming(*types: str) -> RegisteredSource:
+        return replace(source, config=source.config.model_copy(update={"files_of": types}))
+
+    toy_api.add("A")
+    for named in ((), ("act",), ("act", "notice")):
+        outcome = await collect(run_env, naming(*named))
+        assert outcome.copies.get("files_of") == (list(named) or None)
+    read: list[tuple[str, ...]] = []
+    toy_discover = source.collector_class.discover
+
+    def discover(
+        self: BaseCollector, since: datetime, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]:
+        read.append(self.config.files_of)
+        return toy_discover(self, since, route=route)
+
+    monkeypatch.setattr(source.collector_class, "discover", discover)
+    for _ in range(3):
+        await read_copy(run_env, naming("act", "notice", "order"))
+    assert read == [(), ("act",), ("act", "notice")]
+
+
 async def test_day_two_is_not_read_before_day_one(
     run_env: RunEnvironment, source: RegisteredSource, two_days: tuple[int, int]
 ) -> None:

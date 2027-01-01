@@ -1,6 +1,6 @@
 # The daily email
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([its tests](../tests/digest/), against Postgres 17; the first scheduled email, sent on 2027-01-01 at 11:01 CET, and the same email made again from the home server's own rows). **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([its tests](../tests/digest/), against Postgres 17; the first scheduled email, sent on 2027-01-01 at 11:01 CET, and the same email made again from the home server's own rows). **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
 
 > Purpose
 >

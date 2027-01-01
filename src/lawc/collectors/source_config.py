@@ -10,6 +10,7 @@ refuses (`refused_schema_versions`). docs/collectors.md has an annotated example
 """
 
 import tomllib
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Self
@@ -217,6 +218,9 @@ class SourceConfig(BaseModel):
     document_types: dict[_Text, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     """The portal's own types to ask for, for a collector that chooses by type, each with the
     fewest documents that a whole list names."""
+    files_of: tuple[_Text, ...] = ()
+    """Those of `document_types` whose files (PDF, Word) are copied too. Only for a collector that
+    reads it."""
     leave_out: tuple[LeftOut, ...] = ()
     """Only for a collector that reads it."""
     about: About
@@ -276,6 +280,17 @@ class SourceConfig(BaseModel):
                 "schema versions both declared and refused (schema_versions and "
                 f"refused_schema_versions): {', '.join(both)}"
             )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _files_are_of_types_that_are_asked_for(self) -> Self:
+        twice = sorted(name for name, n in Counter(self.files_of).items() if n > 1)
+        if twice:
+            msg = f"files_of names a type twice: {', '.join(twice)}"
+            raise ValueError(msg)
+        if unknown := sorted(set(self.files_of) - self.document_types.keys()):
+            msg = f"files_of names types that [document_types] does not: {', '.join(unknown)}"
             raise ValueError(msg)
         return self
 

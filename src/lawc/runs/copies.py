@@ -138,6 +138,8 @@ class Copying(DbFetchState):
         self.stats = {"goes_on_from": list(self.goes_on_from), "began": self.began.isoformat()}
         if self._source.config.document_types:  # the requests can hold them, in this order
             self.stats["document_types"] = list(self._source.config.document_types)
+        if files_of := self._source.config.files_of:
+            self.stats["files_of"] = list(files_of)
         run.stats = {**run.stats, COPIES: self.stats}
 
     async def _write(self, session: AsyncSession, result: FetchResult) -> None:
@@ -319,6 +321,8 @@ class Copy:
     """Whether the run ended because its portal gave no answer (`lawc.fetch.silence`)."""
     document_types: tuple[str, ...]
     """The types that it asked for, in the order of its requests. Empty when it chose by none."""
+    files_of: tuple[str, ...]
+    """The source's `files_of` when the run was made: a reading asks for the same files."""
 
     @property
     def runs(self) -> tuple[int, ...]:
@@ -364,6 +368,7 @@ async def copies_of(session: AsyncSession, source: RegisteredSource) -> list[Cop
             goes_on_from=tuple(row.copies.get("goes_on_from") or ()),
             silent=row.stopped == NO_ANSWER,
             document_types=tuple(row.copies.get("document_types") or ()),
+            files_of=tuple(row.copies.get("files_of") or ()),
         )
         for row in found
     ]

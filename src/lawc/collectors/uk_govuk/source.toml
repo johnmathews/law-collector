@@ -12,6 +12,13 @@ description = "Tax manuals, guidance, regulations, consultations and competition
 # None yet: there is no reader.
 schema_versions = []
 
+# The types of [document_types] whose files (PDF, Word) are copied too. Most documents of these two
+# are little but a file. After adding a type, run `lawc run uk_govuk --route files` once: §7.
+files_of = [
+    "statutory_guidance",
+    "regulation",
+]
+
 # GOV.UK's own types to ask for, and the fewest of each that a whole list names, withdrawn ones
 # included: 95% of what it named on 2027-01-01. A line taken away ends the copies of that type.
 [document_types]
@@ -68,6 +75,7 @@ html_publication = "Attachment that is a page of its own"
 [endpoints]
 search = "https://www.gov.uk/api/search.json"
 content = "https://www.gov.uk/api/content"
+files = "https://assets.publishing.service.gov.uk"
 
 # The search and the documents are on one host, so they share this rate.
 [hosts."www.gov.uk"]
@@ -79,6 +87,18 @@ only_paths = ["/api/search.json", "/api/content/"]
 rate_per_second = 10.0
 ceiling_per_minute = 600
 max_concurrency = 1
+
+# The files. It publishes no limit, and gets the same rate as the site: the owner's choice of
+# 2027-01-01.
+[hosts."assets.publishing.service.gov.uk"]
+# No text/html, so that the fetch layer refuses a web page in place of a file.
+accept = "application/*, image/*, text/csv, text/plain"
+rate_per_second = 10.0
+ceiling_per_minute = 600
+max_concurrency = 1
+# 128 MiB. A run can need three times as much memory for a moment, and the worker has 1 GB. The
+# largest file seen is 810 kB.
+max_body_bytes = 134217728
 
 [schedule]
 # 08:15 in Amsterdam, all year: after the sources that run there from 06:30 to 07:15, and before

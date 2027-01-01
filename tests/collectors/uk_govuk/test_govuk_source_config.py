@@ -27,7 +27,7 @@ def test_it_only_keeps_copies_and_is_not_switched_on(govuk: RegisteredSource) ->
     assert govuk.key not in {source.key for source in Registry.discover().public()}
     assert config.jurisdiction == "GB"
     assert govuk.collector_class.emits_withdrawals is False
-    assert [route.name for route in govuk.create().routes()] == ["api"]
+    assert [route.name for route in govuk.create().routes()] == ["api", "files"]
 
 
 def test_the_types_and_the_fewest_documents_of_each(govuk: RegisteredSource) -> None:
@@ -51,19 +51,41 @@ def test_the_types_and_the_fewest_documents_of_each(govuk: RegisteredSource) -> 
     assert collector.ATTACHMENT in govuk.config.document_types
 
 
+def test_the_types_whose_files_are_copied(govuk: RegisteredSource) -> None:
+    """The owner asked for these on 2027-01-01: most of their documents are little but a file."""
+    assert govuk.config.files_of == ("statutory_guidance", "regulation")
+
+
 def test_nobody_left_a_document_out(govuk: RegisteredSource) -> None:
     assert govuk.config.leave_out == ()
 
 
-def test_one_host_at_its_published_limit_with_one_request_at_a_time(
-    govuk: RegisteredSource,
+SITE, FILES = "www.gov.uk", "assets.publishing.service.gov.uk"
+
+
+@pytest.mark.parametrize("host", [SITE, FILES])
+def test_each_host_at_600_a_minute_with_one_request_at_a_time(
+    govuk: RegisteredSource, host: str
 ) -> None:
-    assert list(govuk.config.hosts) == ["www.gov.uk"]
-    assert {urlsplit(url).hostname for url in govuk.config.endpoints.values()} == {"www.gov.uk"}
-    policy = govuk.config.hosts["www.gov.uk"]
+    """The site publishes that limit. The file server publishes none, and gets the same."""
+    assert list(govuk.config.hosts) == [SITE, FILES]
+    policy = govuk.config.hosts[host]
     assert (policy.start_per_minute, policy.ceiling, policy.max_concurrency) == (600, 600, 1)
     assert policy.bearer_setting is None
-    assert policy.accept == "application/json"
+
+
+def test_what_each_host_is_asked_for(govuk: RegisteredSource) -> None:
+    hosts = {name: urlsplit(url).hostname for name, url in govuk.config.endpoints.items()}
+    assert hosts == {"search": SITE, "content": SITE, "files": FILES}
+    assert govuk.config.hosts[SITE].accept == "application/json"
+    # No web page: the fetch layer then refuses one (docs/fetch-layer.md section 4.2).
+    accept = govuk.config.hosts[FILES].accept
+    assert accept == "application/*, image/*, text/csv, text/plain"
+
+
+def test_the_largest_file_fits_in_the_workers_memory(govuk: RegisteredSource) -> None:
+    """The worker has 1 GB, and a run can need three times the file: docs/sources/uk-govuk.md §7."""
+    assert govuk.config.hosts[FILES].max_body_bytes == 128 * 1024 * 1024
 
 
 def test_how_the_list_is_read_and_when_a_copy_has_a_gap() -> None:
@@ -74,6 +96,7 @@ def test_how_the_list_is_read_and_when_a_copy_has_a_gap() -> None:
     assert (collector.MOST_NOT_THERE_IN_ALL, collector.ALL_NOT_THERE) == (200, 5)
     assert (collector.MOST_WITHOUT_TEXT, collector.MOST_NOT_ASKED) == (20, 20)
     assert collector.MOST_FALLEN == 50
+    assert collector.MOST_FAILED_FILES == 10
 
 
 def test_it_runs_between_the_other_sources_and_the_fcas(govuk: RegisteredSource) -> None:
