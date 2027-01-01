@@ -81,17 +81,21 @@ _KINDS: Final = frozenset(
 # -- repealed -- #
 
 _REPEALED: Final = re.compile(
-    r"""[\[(]?(?:vervallen|geschrapt|deleted|repealed|aufgehoben|weggefallen|gestrichen
+    r"""[\[(]?(?i:vervallen|geschrapt|deleted|repealed|aufgehoben|weggefallen|gestrichen
         |abrogée?|supprimée?)[\])]?\.?
     |(?:Deleted\ by|Geschrapt\ bij|Gestrichen\ durch|Supprimé\ par)\ (?:
-        (?:[^\d:;,()\n]|\([^\d()\n]{1,60}\)){3,80}\ \d{1,5}/\d{1,5}
-            (?:/[^\W\d_]{1,12}(?:,\ ?[^\W\d_]{1,12}){0,3})?
+        (?=[^\d\n]*(?i:regulation|decision|directive|guideline|verordening|richtlijn|besluit
+            |richtsnoer|verordnung|richtlinie|beschluss|leitlinie|règlement|décision|orientation))
+        (?:(?:[A-Z]\w*|\([A-Z]\w*(?:,\ ?[A-Z]\w*){0,5}\)|of|the|to|van|de|het|der|des|du|la|n[or]\.?
+            |verordening|richtlijn|besluit|règlement|directive|décision|déléguée?|d['\u2019]exécution
+            |orientation|rectificatif|au|à)\ ){1,15}
+        \d{1,5}/\d{1,5}(?:/[A-Z]\w{1,11}(?:,\ ?[A-Z]\w{1,11}){0,3})?
         |\d{5}[A-Z]{1,2}[\d/A-Z()]{3,20})""",
-    re.IGNORECASE | re.VERBOSE,
+    re.VERBOSE,
 )
 """All that a provision says once it is repealed: the publisher's word, or the line that
-`eu_cellar` puts in its place (`changes.Acts`): the name of an act up to its number, or its
-CELEX number, and nothing after it."""
+`eu_cellar` puts in its place (`changes.Acts`). That line has the name of an act up to its
+number, in words that such names have, or a CELEX number. Nothing may follow."""
 
 
 def _is_repealed(text: str) -> bool:
@@ -108,8 +112,9 @@ _STYLE: Final = str.maketrans(
         **dict.fromkeys("\u2018\u2019\u201a\u201b\u2039\u203a\u00b4`", "'"),
     }
 )
-"""One sign for each dash and each quotation mark. The minus sign and the primes (feet,
-minutes) are not among them."""
+"""One sign for each dash, each double and each single quotation mark. A single one never equals
+a double one: it can also be the prime of 5', a' or f'(x). The minus sign and the real primes are
+not among them."""
 _BULLET: Final = re.compile(r"([:;,.]\n)[\u2022\u25aa\u25e6\u2023] ")
 """A bullet that starts a line, after the end of another. The middle dot is no bullet here: it
 also multiplies, and so can the line before end in a formula."""
@@ -150,7 +155,7 @@ def _gap_change(
     """What changed between two words, when it cannot change a rule."""
     previous = olds[at - 1] if at else ""
     following = olds[at + 1] if at + 1 < len(olds) else ""
-    old, new = (_styled(gap, previous, following) for gap in (olds[at], news[at]))
+    old, new = (_styled(gap, following) for gap in (olds[at], news[at]))
     if old == new or _only_spaces(old, new, previous, following):
         return ChangeClass.FORMATTING
     if heading and {old, new} == {" ", ": "}:
@@ -182,8 +187,9 @@ def _marks_item(parts: Sequence[str], at: int) -> bool:
     mark, after = parts[at + 1], parts[at + 2]
     if re.fullmatch(r"[0-9]{1,3}|[a-z]{1,2}", mark) is None:
         return False
-    if after.startswith((".", ")", "°")):
-        return True
+    # Not "2.5 Jahre" and not "2° C".
+    if after.startswith((". ", ") ", "° ")):
+        return "".join(parts[at + 3 : at + 4]) not in ("C", "F", "K")
     return mark.isdecimal() and after == " " and "".join(parts[at + 3 : at + 4])[:1].isupper()
 
 
@@ -199,27 +205,13 @@ def _mark_before(mark: str) -> str | None:
     return last * len(mark) if len(set(mark)) == 1 else f"{mark[0]}{last}"
 
 
-def _styled(gap: str, previous: str, following: str) -> str:
+def _styled(gap: str, following: str) -> str:
     """`gap` with one style of dash, bullet and quotation mark."""
     gap = gap.translate(_STYLE)
     # "- 5", "- ½" and "- x" can be a minus.
     if len(following) > 1 and not following[0].isnumeric():
         gap = _BULLET.sub(r"\1- ", gap)
-    if "'" not in gap:
-        return gap
-    around = f"{previous[-1:] or ' '}{gap}{following[:1] or ' '}"
-    return "".join(
-        '"' if sign == "'" and _quotes(around[i], around[i + 2], previous) else sign
-        for i, sign in enumerate(gap)
-    )
-
-
-def _quotes(left: str, right: str, previous: str) -> bool:
-    """Whether a `'` between these is a quotation mark: no apostrophe, and no prime as in 5',
-    (a') and f'(x)."""
-    if left.isalnum():  # a closing mark, after the word `previous`
-        return len(previous) > 2 and previous.isalpha() and not right.isalnum() and right != "("
-    return right.isalnum()
+    return gap
 
 
 def _only_spaces(old: str, new: str, previous: str, following: str) -> bool:
@@ -239,8 +231,8 @@ def _only_spaces(old: str, new: str, previous: str, following: str) -> bool:
     for at in moved:
         if "\n" in (befores[at][0], afters[at][0]) or not _space_is_free(signs, at):
             return False
-        if signs[at] == '"' and at - 1 in moved:
-            return False  # a quotation mark that changed sides: what it quotes is another text
+        if at - 1 in moved:
+            return False  # the sign changed sides: a quotation mark then quotes another text
     return True
 
 
@@ -271,34 +263,32 @@ _MONTHS: Final = frozenset(
 )
 
 _ENDS: Final = r"""(?=\Z|\n|[.;:,)\]"'\u201d\u2019\u00bb](?!\d)|[ ](?:
-    van|der|des|du|de|het|lid|onder|onderdeel|aanhef|bis|ter|quater|is|zijn|wordt|worden|geldt|gelden
+    van|der|des|du|de|het|lid|onder|onderdeel|aanhef|is|zijn|wordt|worden|geldt|gelden
     |bedoelde|genoemde|Absatz|Abs|Unterabsatz|Satz|paragraph|subparagraph|point|section|alinéa
     |shall|applies|apply|of[ ](?:the|this|that|[A-Z]\w+))\b)"""
-"""What can follow a reference. A word that is not here can be what the number counts, as in
-"Article 5, 30 working days"."""
-_NUMBER: Final = r"(?>[1-9]\w*(?:[./]\d\w*)*(?:/[A-Z]\w{1,11})?)"
+"""What can follow a reference. A word that is not here can be what the number counts."""
 _REFERENCE: Final = re.compile(
     rf"""
-    (?:\b(?i:artikel(?:en|s|n)?|articles?|onderde(?:el|len)|paragra(?:af|fen|phs?|phes?)|abs(?:atz|ätze)
-        |lid|unterabsatz|subparagraph|alinéas?|point|punt|nummer|sections?|regulations?|schedules?
-        |hoofdstuk(?:ken)?|chapters?|kapitel|chapitre|afdeling|tit(?:el|le|re)|bijlagen?|annex(?:es|e)?
-        |anhang|tabel(?:le)?|table|tableau|verordening(?:en)?|richtlijn(?:en)?|besluit|directives?
-        |decision|règlements?|décision|verordnung|richtlinie|beschluss)
-      |\b(?:[Aa]rt|[Nn]rs?|[Aa]bs|Stb|Stcrt|Trb|ABl)\.
-      |\b(?:PB|PbEU|PbEG|OJ|JO|NEN|NPR|ISO|DIN))
-    (?:[ ]\([A-Z][\w, ]{{1,20}}\))?(?:[ ][Nn](?:os?|rs?|°)\.?)?[ ](?:[LC][ ])?
-    (?P<numbers>{_NUMBER}(?:[ ]?\((?:\d{{1,3}}|[a-z]{{1,4}})\))*
-        (?:(?:,[ ]|[-\u2013]
-            |,?[ ](?:en|of|and|or|to|und|oder|bis|et|ou|à|tot|tot[ ]en[ ]met|t/m)[ ])
-            (?:[LC][ ])?{_NUMBER}(?:[ ]?\((?:\d{{1,3}}|[a-z]{{1,4}})\))*){{0,40}})
-    {_ENDS}
-    |\b(?:[A-Z]\w*(?:wet|wetboek|besluit|regeling|gesetz)|Act|Order|Regulations|Rules)[ ]
-    (?P<year>(?:1[89]|2[01])\d\d){_ENDS}
-    |,[ ]onder[ ](?P<item>\d{{1,3}})°{_ENDS}""",
+    (?:\b(?i:artikel(?:en|s|n)?|articles?|onderde(?:el|len)|paragra(?:af|fen|phs?|phes?)
+        |absatz|lid|unterabsatz|subparagraph|alinéas?|nummer|sections?|regulations?|schedules?
+        |hoofdstuk|chapter|kapitel|chapitre|afdeling|tit(?:el|le|re)|bijlage|annex|annexe|anhang
+        |tabel(?:le)?|table|tableau)
+      |\b(?:[Aa]rt|[Nn]r|[Aa]bs)\.)[ ]
+    (?P<number>(?>[1-9]\d*[a-z]{{0,2}}(?:[.:]\d+[a-z]{{0,2}})?)(?:\((?:\d{{1,3}}|[a-z]{{1,4}})\))*){_ENDS}
+    |\b(?i:regulation|directive|decision|verordening|richtlijn|besluit|verordnung|richtlinie|beschluss
+        |règlement|décision)(?:[ ]\([A-Z][\w, ]{{1,20}}\))?(?:[ ][Nn](?:o|r|°)\.?)?[ ]
+    (?P<act>(?>\d{{1,5}}/(?:19|20)\d\d|(?:19|20)\d\d/\d{{1,5}})(?:/[A-Z]\w{{1,11}})?){_ENDS}
+    |\b(?:Stb|Stcrt|Trb)\.[ ](?P<gazette>(?:19|20)\d\d(?:,[ ]\d{{1,6}})?)(?=\Z|\n|[.;,)\]](?!\d))
+    |\b(?:PB|PbEU|PbEG|OJ|ABl\.|JO)[ ](?P<journal>(?:(?:19|20)\d\d,[ ])?[LC][ ]\d{{1,5}}){_ENDS}
+    |\b(?:NEN|NPR|ISO|DIN)[ ](?P<standard>\d{{3,5}}:(?:19|20)\d\d){_ENDS}
+    |\b[A-Z]\w*(?:wet|wetboek|besluit|regeling|gesetz)[ ]
+    (?P<year>(?:1[89]|2[01])\d\d)(?=\Z|\n|[.;,)\]](?!\d))
+    |\b[Oo]nder[ ][a-z],[ ]onder[ ](?P<item>\d{{1,3}})°(?=,)""",
     re.VERBOSE,
 )
-"""A reference from the word that refers to what comes after it. Its numbers follow the word at
-once, or each other in a list: "artikelen 3, 4 en 5 van". Everything else is called figures."""
+"""A number that stands directly after the word that refers, or the whole number of an act, a
+gazette or a standard. A later number of a list is not one: in "artikel 5, 10 van de leden" it
+counts something, and a reference that is called figures does no harm."""
 
 
 def _numbers_changed(old: ProvisionItem, new: ProvisionItem) -> ChangeClass | None:

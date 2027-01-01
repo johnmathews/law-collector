@@ -709,7 +709,7 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
 | `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
-| `change_class` | what kind of change it is: `text`, `added`, `removed`, `repealed`, `figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction` ([the rules](pipeline.md#61-the-class-of-a-change)). Null for an event about a whole work or version, for a kind without rules, and for events from before the classes. It filters nothing |
+| `change_class` | what kind of change it is: `text`, `added`, `removed`, `repealed`, `figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction` ([the rules](pipeline.md#61-the-class-of-a-change)). Null for an event about a whole work or version, for a kind without rules, when no class could be given, and for events from before the classes. It filters nothing |
 | `correction` | the text was corrected and the law did not change: the source changed a version in place, or we read the same file better. The second can also come with a new version, for what was in the version before already |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |

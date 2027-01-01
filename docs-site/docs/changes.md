@@ -62,7 +62,7 @@ quotation mark later. The feed and webhooks carry every class.
 | `correction` | our text was corrected, and the law did not change |
 
 A comma inside a sentence, a capital or a single letter can change what a law says, so those are `text`.
-`change_class` is null for an event about a whole work or version, and for older events. New classes can be added: treat one you do not know as `text`.
+`change_class` is null for an event about a whole work or version, for older events, and when no class could be given. New classes can be added: treat one you do not know as `text`.
 
 ## 2. Reading the feed with a cursor
 

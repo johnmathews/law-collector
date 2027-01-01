@@ -127,6 +127,12 @@ def test_an_article_that_only_says_it_is_gone_is_repealed(new: str) -> None:
         ("The rule.", "Deleted by the controller, data shall be restored within 5 days."),
         ("Die Regel.", "Gestrichen durch Verordnung 5/2020, ausgenommen Absatz 2"),
         ("De regel.", "Vervallen, behalve het tweede lid."),
+        ("The rule.", "Deleted by the operator no later than 12/2030"),
+        ("The rule.", "Deleted by Regulation but still applicable to ships until 12/2030"),
+        ("The rule.", "Deleted by Regulation (except for paragraph two) 5/2020"),
+        ("The rule.", "Deleted by Regulation 5/2020/except"),
+        ("Die Regel.", "Gestrichen durch Verordnung, gilt weiter bis 12/2030"),
+        ("La règle.", "Supprimé par l'exploitant avant 12/2030"),
     ],
 )
 def test_other_texts_about_an_end_are_not_repealed(old: str, new: str) -> None:
@@ -209,6 +215,19 @@ def test_a_heading_that_changes_with_it_can_say_what_still_applies() -> None:
         ("lead (Pb) 10 ppm", "lead (Pb) 90 ppm"),
         ("bestaat uit leden, 5 in getal", "bestaat uit leden, 3 in getal"),
         ("a total of points 50", "a total of points 90"),
+        ("a flash point 60.", "a flash point 23."),
+        # a second number after a reference, also where it is one of a list
+        ("Under Article 5, 2/3 of the votes", "Under Article 5, 3/4 of the votes"),
+        ("for decisions under Article 5(2), 2/3 of", "for decisions under Article 5(2), 3/4 of"),
+        ("op grond van artikel 5, 10 van de leden", "op grond van artikel 5, 3 van de leden"),
+        ("gemäß Artikel 5, 10 bis 20 Tage", "gemäß Artikel 5, 5 bis 20 Tage"),
+        ("under Article 5, 30, 60 or 90 days", "under Article 5, 20, 60 or 90 days"),
+        ("volgens artikel 3, 10mg.", "volgens artikel 3, 50mg."),
+        ("nach Artikel 5, 31.12.2027.", "nach Artikel 5, 31.12.2029."),
+        ("artikel 5, 18 onder toezicht", "artikel 5, 16 onder toezicht"),
+        ("de artikelen 3 t/m 5 gelden", "de artikelen 3 t/m 6 gelden"),
+        ("Articles 3 and 5 of the Regulation", "Articles 3 and 6 of the Regulation"),
+        ("visé à l'article 5, point 2", "visé à l'article 5, point 3"),
     ],
 )
 def test_only_numbers_changed(old: str, new: str) -> None:
@@ -224,11 +243,6 @@ def test_only_numbers_changed(old: str, new: str) -> None:
             id="BWBR0031558",
         ),
         pytest.param(
-            "bedoeld in de artikelen 4.1346 tot en met 4.1350, gelden niet",
-            "bedoeld in de artikelen 4.1346 tot en met 4.1349a, gelden niet",
-            id="BWBR0041330",
-        ),
-        pytest.param(
             "als bedoeld in artikel 8b.9 van de Regeling houders van dieren",
             "als bedoeld in artikel 5b.73k van de Regeling houders van dieren",
             id="BWBR0035238",
@@ -241,11 +255,11 @@ def test_only_numbers_changed(old: str, new: str) -> None:
         ("pursuant to Article 9(2)", "pursuant to Article 9(3)"),
         ("Regulation (EU) No 1224/2009", "Regulation (EU) No 1005/2008"),
         ("gemäß Art. 5 Abs. 2", "gemäß Art. 6 Abs. 3"),
-        ("visé à l'article 5, point 2", "visé à l'article 6, point 3"),
+        ("visé à l'article 5, point 2", "visé à l'article 6, point 2"),
+        ("Article 5a.", "Article 5b."),
+        ("volgens de NEN 1010:2015.", "volgens de NEN 1010:2020."),
+        ("Besluit 2013/760/GBVB", "Besluit 2014/801/GBVB"),
         ("(Stb. 2012, 432)", "(Stb. 2013, 15)"),
-        ("de artikelen 3 t/m 5 gelden", "de artikelen 3 t/m 6 gelden"),
-        ("de artikelen 3, 4 en 5, eerste lid", "de artikelen 3, 4 en 6, eerste lid"),
-        ("Articles 3 and 5 of the Regulation", "Articles 3 and 6 of the Regulation"),
         ("Artikel 5 der Verordnung", "Artikel 6 der Verordnung"),
         ("(PB 2016, L 119, blz. 1)", "(PB 2017, L 120, blz. 1)"),
     ],
@@ -260,11 +274,6 @@ def test_only_references_changed(old: str, new: str) -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        pytest.param(
-            "beschouwd als „klein gevaarlijk afval” als bedoeld",
-            "beschouwd als 'klein gevaarlijk afval' als bedoeld",
-            id="BWBV0001441",
-        ),
         ("the “controller”", 'the "controller"'),
         ("les « données »", "les “données”"),
         ("die „Daten“", "die »Daten«"),
@@ -400,12 +409,18 @@ NEVER_SMALL = [
     ("f'(x)", 'f"(x)'),
     ("punt A' en", 'punt A" en'),
     ('het "schip', 'het" schip'),
+    ("een hoogte 5 €10", "een hoogte 5€ 10"),
+    ("sin' x", 'sin" x'),
+    ("zone ABC' en", 'zone ABC" en'),
+    ("als „klein gevaarlijk afval” bedoeld", "als 'klein gevaarlijk afval' bedoeld"),  # BWBV0001441
     # a line that only looks like the next item of a list
     ("Het is verboden\naa) te varen", "Het is verboden.\naa) te varen"),
     ("Het is verboden\n0. te varen", "Het is verboden.\n0. te varen"),
     ("Het is verboden\nb. te varen", "Het is verboden.\nb. te varen"),
     ("De wijziging geldt niet\n2 Jahre danach", "De wijziging geldt niet.\n2 Jahre danach"),
     ("1 Die Frist ist\n2 Jahre", "1 Die Frist ist.\n2 Jahre"),
+    ("1. Die Erlaubnis gilt nicht\n2.5 Jahre", "1. Die Erlaubnis gilt nicht.\n2.5 Jahre"),
+    ("1. De temperatuur is niet\n2° C", "1. De temperatuur is niet.\n2° C"),
     ("bedoeld in\nnr. 5", "bedoeld in.\nnr. 5"),
 ]
 
@@ -426,6 +441,11 @@ def test_what_can_matter_is_text_or_figures(old: str, new: str) -> None:
         ("artikelen 4.403 en 4.1026", "artikelen 4.403, 4.555 en 4.1026"),  # BWBR0044923
         ("een dosis van 5mg", "een dosis van 5kg"),
         ("5 5 2027", "5 mei 2027"),
+        ("artikel 3, 10mg.", "artikel 3, 10kg."),
+        (  # BWBR0041330
+            "bedoeld in de artikelen 4.1346 tot en met 4.1350, gelden niet",
+            "bedoeld in de artikelen 4.1346 tot en met 4.1349a, gelden niet",
+        ),
     ],
 )
 def test_a_number_that_is_more_than_a_changed_figure_is_text(old: str, new: str) -> None:
