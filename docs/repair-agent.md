@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3.1: [the bundle](../tests/healer/test_bundle.py); §5: [the sandbox](../tests/healer/test_sandbox.py); §7.1: [the record](../tests/healer/test_record.py); §9, §10.1: [the driver](../tests/healer/test_driver.py), [the jobs](../tests/runs/test_run_jobs.py)); 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2027-01-01 ([the agent's instructions](../agent/runner/agent_runner/main.py)); 2026-12-31 (§3.1: [the bundle](../tests/healer/test_bundle.py); §5: [the sandbox](../tests/healer/test_sandbox.py); §7.1: [the record](../tests/healer/test_record.py); §9, §10.1: [the driver](../tests/healer/test_driver.py), [the jobs](../tests/runs/test_run_jobs.py)); 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
