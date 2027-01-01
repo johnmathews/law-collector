@@ -609,6 +609,12 @@ KeptAnswers = Callable[
 ]
 """Gives the answer to a request (its address, key and variant, and the declared hashes) that is
 stored already, and is usable if the caller says what that means. Or None to have it sent."""
+LastAnswers = Callable[[], Awaitable[Mapping[str, datetime]]]
+"""Gives for each address, in the form in which it is sent, when its file last came."""
+
+
+async def _no_answers() -> Mapping[str, datetime]:
+    return {}
 
 
 class SourceHttp:
@@ -641,6 +647,10 @@ class SourceHttp:
         self.kept: KeptAnswers | None = None
         """What an earlier run was answered. Such a request is not sent, and counts in no outcome.
         Only `lawc.runs.copies` sets it."""
+        self.last_answers: LastAnswers = _no_answers
+        """What the complete copies before this one have, for a source that only keeps copies: a
+        collector can ask for what it never got, or what is newer. The same when the copy is read
+        later. Empty for a source that publishes."""
 
     @classmethod
     def offline(cls) -> Self:
@@ -989,6 +999,10 @@ class BaseCollector(ABC):
         """What the collector knows to be missing from a daily copy, though each request had its
         answer: each makes the copy incomplete, and is a reason in `stats.copies.why`. The daily
         email puts it after "Today's copy is not complete:". For `collect_only` runs alone."""
+        self.knows_until: datetime | None = None
+        """The newest change that the portal's list names, from a collector that asks only for what
+        changed by that list. A copy is not complete when the list stands still
+        (`lawc.runs.copies.STANDS_STILL`)."""
         self.counted: dict[str, JsonValue] | None = None
         """What the collector counted in the documents, for the run's row (`stats.counted`): an
         answer to a question of the owner that would take a reading of every file later."""

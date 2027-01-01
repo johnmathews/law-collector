@@ -1,7 +1,9 @@
 """Per-host politeness settings. W5's `source.toml` maps each API host onto a HostPolicy."""
 
 import math
+import re
 from typing import Self
+from urllib.parse import unquote
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -53,6 +55,14 @@ class RetryPolicy(BaseModel):
         return self
 
 
+def has_a_step(path: str) -> bool:
+    """Whether a path has a part `.` or `..`, also when it is encoded, more than once, or stands
+    between backslashes. A server can take such a part for a step to another page."""
+    while (decoded := unquote(path)) != path:
+        path = decoded
+    return not {".", ".."}.isdisjoint(re.split(r"[/\\]", path))
+
+
 class HostPolicy(BaseModel):
     """How law-collector treats one API host: pace, headers, retries and what counts as success.
 
@@ -67,6 +77,8 @@ class HostPolicy(BaseModel):
       real content. Empty by default: any other status is never success.
     - `bearer_setting` names the setting that holds the host's key, never the key
       (`lawc.fetch.keys`). Without it the host gets no `Authorization` header.
+    - `only_paths` names the only paths that may be asked, for a host whose `robots.txt` forbids
+      others. One that ends in `/` stands for all below it. Redirects included.
     - The User-Agent is the fetch layer's own and cannot be set here.
     """
 
@@ -81,6 +93,7 @@ class HostPolicy(BaseModel):
     default_headers: dict[str, str] = Field(default_factory=dict)
     bearer_setting: str | None = None
     accept_statuses: frozenset[int] = frozenset()
+    only_paths: tuple[str, ...] = ()
     max_body_bytes: int = Field(default=512 * 1024 * 1024, ge=1)
     timeouts: Timeouts = Timeouts()
     retry: RetryPolicy = RetryPolicy()
@@ -120,6 +133,17 @@ class HostPolicy(BaseModel):
             msg = f"accept_statuses lists statuses other than 200 and 304 (100-599): got {bad}"
             raise ValueError(msg)
         return statuses
+
+    def may_ask(self, url: httpx2.URL) -> bool:
+        """Whether `only_paths` lets this address be asked."""
+        path = url.raw_path.decode("ascii").partition("?")[0]
+        return not self.only_paths or (
+            not has_a_step(path)
+            and any(
+                path == only or (only.endswith("/") and path.startswith(only))
+                for only in self.only_paths
+            )
+        )
 
     @model_validator(mode="after")
     def _rates_in_order(self) -> Self:

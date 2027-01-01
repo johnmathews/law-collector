@@ -29,6 +29,9 @@ cma_case = 2470              # 2,603
 detailed_guide = 10130       # 10,665
 manual = 165                 # 176
 manual_section = 2530        # 2,669
+# Attachments that are pages of their own. Only their parents name them, so the search is not asked
+# for them. A copy of everything has at least so many; the estimate is 5,000 to 6,000.
+html_publication = 2000
 
 # Documents that fail every day, left out by a person. Each run counts and names them:
 # [[leave_out]]
@@ -69,6 +72,8 @@ content = "https://www.gov.uk/api/content"
 # The search and the documents are on one host, so they share this rate.
 [hosts."www.gov.uk"]
 accept = "application/json"
+# robots.txt forbids some pages of the site. Nothing else is asked, not even after a redirect.
+only_paths = ["/api/search.json", "/api/content/"]
 # The limit that the content API publishes, 10 requests a second. The search publishes none, and
 # its pages are so slow that one at a time stays far below this. One request at a time.
 rate_per_second = 10.0
@@ -80,8 +85,9 @@ max_concurrency = 1
 # the FCA Handbook at 08:30 London time.
 cron = "15 7 * * *"
 timezone = "Europe/London"
-# The search can run half an hour behind the documents, and a run takes hours on some days.
-overlap_hours = 48
+# A document is asked again when it is listed as newer than our last answer, however late that
+# is, so this only has to cover the usual delay of the search: 26 minutes at most were seen.
+overlap_hours = 6
 # Before GOV.UK existed, so the first copy is whole without a --since.
 initial_lookback_days = 10000
 

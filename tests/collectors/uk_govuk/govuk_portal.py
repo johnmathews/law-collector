@@ -10,6 +10,8 @@ import httpx2
 NOW = datetime.now(UTC)
 LONG_AGO = NOW - timedelta(days=400)
 TYPE = "content_store_document_type"
+WITH_LIST = {"statutory_guidance", "regulation", "consultation", "detailed_guide"}
+"""These have a list of attachments also when it is empty."""
 
 
 def html(path: str) -> dict[str, Any]:
@@ -38,6 +40,8 @@ class Document:
     listed_updated: datetime | None = None
     """What the search says, when it is not what the document says."""
     translations: int = 0
+    details: dict[str, Any] = field(default_factory=dict)
+    """Over the usual ones."""
 
     def row(self, fields: list[str]) -> dict[str, Any]:
         """As the search lists it: the fields that were asked for, and some that always come."""
@@ -52,12 +56,14 @@ class Document:
         return {name: known[name] for name in fields} | always
 
     def item(self) -> dict[str, Any]:
-        details: dict[str, Any] = {"body": self.body, "attachments": self.attachments}
+        details: dict[str, Any] = {"body": self.body}
+        if self.attachments or self.type in WITH_LIST:
+            details["attachments"] = self.attachments
         languages = ["en", *["cy", "fr"][: self.translations]]
         return {
             "base_path": self.path,
             "content_id": "00000000-0000-0000-0000-000000000000",
-            "details": details if self.attachments else {"body": self.body},
+            "details": details | self.details,
             "document_type": self.type,
             "links": {"available_translations": [{"locale": each} for each in languages]},
             "locale": "en",

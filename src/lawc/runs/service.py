@@ -149,8 +149,8 @@ SHORT = "short"
 """The `run.stats` key of a run that got too little (`lawc.health.known_again`): what it found
 is published, and the next run reads its days again."""
 STARTS_LATE = "starts_late"
-"""The `run.stats` key of a run whose given `since` is later than its start would have been. A
-source's first run is never late: there is no run to go on from."""
+"""The `run.stats` key of a run whose given `since` is later than its start would have been. The
+first run of a source that publishes is never late: there is no run to go on from."""
 AGAIN_AFTER = "again_after"
 """The `run.stats` key of a daily run made once more: the id of the run that got too little."""
 MAX_FAILED_DOCUMENTS = 50
@@ -879,6 +879,8 @@ async def _after_earlier_runs(
     that got too little, or that a person gave a later start (`lawc.health.known_again`).
 
     Without such a run, the days that the source's first run read, on any route, are read again.
+    A source that only keeps copies then starts `initial_lookback_days` ago at the latest: a person
+    who tried it with a later `--since` made no first copy.
 
     A complete daily copy counts as well (`start_after_copies`): for a source that publishes only
     one that was read. The later of the two is the start.
@@ -903,6 +905,9 @@ async def _after_earlier_runs(
         if first[1] is not None:
             return datetime.fromisoformat(first[1])
         anchors = [first[0]]
+    if not anchors and source.config.collect_only:
+        first_start = _first_start(source)
+        return min(copied_from or first_start, first_start)
     if not anchors:
         return copied_from
     return max(anchors) - timedelta(hours=source.config.schedule.overlap_hours)
@@ -1295,6 +1300,8 @@ async def run_source(
                     or DbFetchState(env.session_factory, source_id)
                 )
                 http = SourceHttp(fetcher, env.blobstore, state)
+                if env.copies is not None:
+                    http.last_answers = env.copies.last_answers
                 collector = source.create(http)
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
@@ -1327,6 +1334,7 @@ async def run_source(
                     failures=tally.failures,
                     without_file=tally.without_file,
                     gaps=collector.gaps if collector is not None else (),
+                    knows_until=collector.knows_until if collector is not None else None,
                     late=late,
                 )
             await _finish_run(env, run_id, status, tally, stats, error)

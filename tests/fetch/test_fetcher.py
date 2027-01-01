@@ -939,6 +939,51 @@ async def test_a_redirect_to_a_host_without_a_policy_is_not_followed() -> None:
     assert len(h.calls) == 1
 
 
+ONLY = {"portal.example.org": fast("application/json", only_paths=("/api/list", "/api/content/"))}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/search/all",
+        "/api/content",
+        "/api/lists",
+        "/api/list/more",
+        "/API/content/a",
+        "/api/content/../../search/all",
+        "/api/content/%2e%2e/%2E%2E/search/all",
+        "/api/content/%252e%252e/search",
+        "/api/content/a%2f..%2f..%2fsearch",
+        "/api/content/a%5C..%5C..%5Csearch",
+        "/api/content/a\\..\\search",
+        "/api/content/%2e/a",
+        "//api/content/a",
+        "?a=/api/content/a",
+    ],
+)
+async def test_a_host_with_only_some_paths_is_asked_for_no_other(path: str) -> None:
+    site = "https://portal.example.org"
+    h = Harness(respond(302, b"", {"location": site + path}), ONLY)
+    async with h.fetcher:
+        with pytest.raises(ValueError, match="only_paths"):
+            await h.fetcher.fetch(site + path)
+        assert h.calls == []
+        result = await h.fetcher.fetch(f"{site}/api/list?start=0")
+    assert result.outcome is FetchOutcome.ERROR
+    assert "only_paths" in result.reason
+    assert len(h.calls) == 1
+
+
+async def test_a_host_with_only_some_paths_is_asked_for_those() -> None:
+    site = "https://portal.example.org"
+    moved = httpx2.Response(301, headers={"location": "/api/content/new%20name/..a?x=../b"})
+    h = Harness(sequence(moved, httpx2.Response(200, content=b"{}")), ONLY)
+    async with h.fetcher:
+        result = await h.fetcher.fetch(f"{site}/api/content/old")
+    assert result.outcome is FetchOutcome.OK
+    assert len(h.calls) == 2
+
+
 async def test_a_redirect_without_location_is_an_error() -> None:
     h = Harness(respond(301))
     async with h.fetcher:

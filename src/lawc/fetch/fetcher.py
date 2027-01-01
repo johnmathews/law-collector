@@ -219,7 +219,10 @@ class Fetcher:
         if target.scheme not in {"http", "https"}:
             msg = f"only http and https URLs can be fetched, got {url!r}"
             raise ValueError(msg)
-        host, _ = self._policy(target)
+        host, policy = self._policy(target)
+        if not policy.may_ask(target):
+            msg = f"only_paths of {host} does not name this address, so it is not asked: {url!r}"
+            raise ValueError(msg)
         if host in self._keys and target.scheme != "https" and host not in _THIS_MACHINE:
             msg = f"{host} gets a key, which goes out over https only, got {url!r}"
             raise ValueError(msg)
@@ -380,8 +383,11 @@ class Fetcher:
                 "is not sent on. If the portal has moved, correct the address in source.toml"
             )
             return
-        if following.host.lower() in self._policies:
+        policy = self._policies.get(following.host.lower())
+        if policy is not None and policy.may_ask(following):
             response.following = following
+        elif policy is not None:
+            response.reason = f"redirect to an address that only_paths does not name: {following}"
         else:
             response.reason = (
                 f"redirect to {following.host}, which has no fetch policy: {following}"

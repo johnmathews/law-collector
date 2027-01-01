@@ -22,12 +22,32 @@ types and the rate of 600 requests a minute on 1 January. The source is not swit
   and how large, without a second pass over the files.
 - **In shared code:** `[document_types]`, `[[leave_out]]`, `usable` for a GET, and `counted`. Each is optional.
 
+## After the review
+
+The review found eight ways in which a first copy could miss text and call itself complete. The rules are in §4. The choices:
+
+- **Ask by what the copies have, not by the start of the run.** The search can stand still, or name one change late while newer ones are
+  listed. An earlier start would mend the first only, and would ask a day of 86,000 documents again on each following day. So a
+  document is asked when the list names it as newer than our last answer in a complete copy. That mends both, and `overlap_hours` went from
+  48 to 6.
+- **A list that stands still is a gap after 7 days, not after hours.** In 9,402 saved rows nothing changed on the weekend of 19 December, and
+  the longest recent pause was 5 days, in November. A shorter limit would spoil most Monday copies. The run compares with its own `began`,
+  so a later reading finds the same.
+- **One wrong address is a warning.** As a gap it made every copy incomplete for good, and each day asked for all 119,000 again.
+- **An unknown type of attachment, and a missing list of them, count as one that cannot be asked:** there can be a page. An error would
+  spoil every copy if one of the 10,665 detailed guides has no list. In a sample of 30, 22 had an empty list and none lacked it. `file` and `external` are known to be none. `external`
+  was not in the saved answers.
+- **`only_paths` in the fetch layer.** The collector refuses an address that leads out of the content API. But a redirect of the portal to
+  `/search/all` would still have been followed, which `robots.txt` forbids.
+- **The copy's row keeps `document_types` and `knows_until`,** in `stats.copies`, without a migration. The types are in the address of the list, so
+  a reading needs those of that day.
+
 ## Found on the way
 
 - A file behind a 304 was used even when the collector would refuse it. A broken answer with an `ETag` would then have
   stayed for good. Such a file is now downloaded again.
-- A first run that a person gives a late `--since` still counts as complete. It is written down in §7 and not mended here: the
-  rule is in shared code, and the FCA's copies use it too.
+- A first run that a person gave a late `--since` counted as complete, and the next one went on from it (#192). Before the first complete
+  copy, every run now starts `initial_lookback_days` ago at the latest. This holds for the FCA's copies too.
 
 ## Open
 

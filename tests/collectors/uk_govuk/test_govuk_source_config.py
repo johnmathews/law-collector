@@ -45,9 +45,10 @@ def test_the_types_and_the_fewest_documents_of_each(govuk: RegisteredSource) -> 
         "detailed_guide": 10130,
         "manual": 165,
         "manual_section": 2530,
+        "html_publication": 2000,
     }
-    named = govuk.config.about.types.keys()
-    assert named == {*govuk.config.document_types, collector.ATTACHMENT}
+    assert govuk.config.about.types.keys() == govuk.config.document_types.keys()
+    assert collector.ATTACHMENT in govuk.config.document_types
 
 
 def test_nobody_left_a_document_out(govuk: RegisteredSource) -> None:
@@ -70,6 +71,9 @@ def test_how_the_list_is_read_and_when_a_copy_has_a_gap() -> None:
     assert collector.PAGE_SIZES == (1500, 1490, 1480)
     assert (collector.OVERLAP, collector.MOST_BROKEN, collector.SLICES) == (50, 3, 30)
     assert (collector.MOST_NOT_THERE, collector.ONE_IN, collector.JUDGED_FROM) == (20, 50, 20)
+    assert (collector.MOST_NOT_THERE_IN_ALL, collector.ALL_NOT_THERE) == (200, 5)
+    assert (collector.MOST_WITHOUT_TEXT, collector.MOST_NOT_ASKED) == (20, 20)
+    assert collector.MOST_FALLEN == 50
 
 
 def test_it_runs_between_the_other_sources_and_the_fcas(govuk: RegisteredSource) -> None:
@@ -94,7 +98,7 @@ def test_a_first_copy_starts_before_there_was_a_gov_uk(govuk: RegisteredSource) 
     schedule = govuk.config.schedule
     back = timedelta(days=schedule.initial_lookback_days)
     assert datetime.now(UTC) - back < datetime(2012, 1, 1, tzinfo=UTC)
-    assert schedule.overlap_hours == 48
+    assert schedule.overlap_hours == 6
 
 
 def test_the_source_is_named_as_the_licence_asks(govuk: RegisteredSource) -> None:

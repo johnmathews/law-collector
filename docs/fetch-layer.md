@@ -147,6 +147,7 @@ the project's page, `https://github.com/johnmathews/law-collector`.
 | `burst` | 1 | How many requests may start at once after a quiet spell. Counts only for a pace in memory. |
 | `default_headers` | none | Extra headers. `User-Agent`, `Accept` and `Authorization` are refused here. |
 | `bearer_setting` | none | The setting that holds the host's key ([§2.2](#22-a-key-for-a-portal)). |
+| `only_paths` | all | The only paths that may be asked, for a host whose `robots.txt` forbids others. One that ends in `/` stands for all below it. An address outside them raises `ValueError`, a redirect to one is an `error`, and nothing is sent. An address with a part `.` or `..` is refused too, however it is encoded. |
 | `accept_statuses` | none | Statuses other than 200 that this host's API uses for real content. |
 | `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored ([§3.4](#34-large-bodies)). |
 | `timeouts` | 10 / 60 / 30 / 30 s | Connect, read, write and pool timeouts. |
@@ -333,6 +334,9 @@ worker makes one run at a time, so all other sources wait. So a run gives a host
 - **Known limits:**
   - **A copying run** stops when its first 30 or so slow documents are all broken, before any document came. Its next
     try asks the same ones first and can stop at the same place.
+  - **Good documents behind a row of more than about 6 hours of broken ones** are never asked, wherever the row stands:
+    each try stops in it. At the FCA that would be 108 broken chapters next to each other.
+  - **The extra question gets one try.** At a portal that answers only some of the time, a run can therefore end early more often.
   - **While one document still answers,** a copying run goes on for 6 to 7 hours, also when a cache gives that one and
     all others are dead. The other sources wait that long.
   - **A portal that sends a few bytes at a time** never reaches the read timeout, so it is not seen.
@@ -354,7 +358,7 @@ worker makes one run at a time, so all other sources wait. So a run gives a host
 | `not_found`, `gone` | 404, 410 | no |
 | `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose `Retry-After` is longer than the caller waits ([§3.3](#33-pauses)) | no |
 | `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
-| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy, any redirect of a POST, too many redirects, an answer that holds our key | no |
+| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy or to a path outside `only_paths`, any redirect of a POST, too many redirects, an answer that holds our key | no |
 
 Only `ok` and `not_modified` are successes (`FetchOutcome.is_success`). Three rules come
 from the sources' behaviour:

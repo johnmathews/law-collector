@@ -11,12 +11,14 @@ import json
 import logging
 import re
 from collections import Counter, deque
-from collections.abc import AsyncIterator, Collection, Iterator, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
+
+import httpx2
 
 from lawc.collectors.base import (
     CollectorError,
@@ -28,6 +30,7 @@ from lawc.collectors.base import (
     Route,
     SourceHttp,
 )
+from lawc.fetch.policy import has_a_step
 
 if TYPE_CHECKING:
     from lawc.collectors.source_config import SourceConfig
@@ -48,14 +51,40 @@ OVERLAP = 50
 its end, and all behind it move up."""
 MOST_BROKEN = 3
 """After so many broken pages in a row the search is not asked any more."""
+MOST_FALLEN = 50
+"""When the number that the search counts falls by more during a reading, it lost documents."""
 SLICES = 30
-"""Each document is asked at least once in so many days, whatever the search says of it."""
+"""Each document is asked once in so many days, whatever the search says of it."""
+ANSWER_LAG = timedelta(hours=1)
+"""An answer can be this much older than the moment it came. GOV.UK keeps answers for 5 minutes."""
 
 TYPE = "content_store_document_type"
 FIELDS = ("link", "updated_at", TYPE, "is_withdrawn")
 """Never `attachments`: one page of them was 74 MB."""
 ATTACHMENT = "html_publication"
-"""The type of an attachment that is a page of its own. The search does not list them."""
+"""The type of an attachment that is a page of its own. The search does not list them, so it is not
+asked for them; `[document_types]` names how many a copy of everything has at least."""
+PAGE_KIND = "html"
+NO_PAGE = frozenset({"file", "external"})
+"""Attachments that are no page of GOV.UK: a file, or a page of another site. Any other kind but
+`PAGE_KIND` is unknown, and could be one."""
+WITH_LIST = frozenset(
+    {
+        "statutory_guidance",
+        "regulation",
+        "consultation",
+        "open_consultation",
+        "closed_consultation",
+        "consultation_outcome",
+        "detailed_guide",
+        "manual_section",
+    }
+)
+"""Types whose documents all have a list of attachments, if only an empty one: so it was for all
+that were looked at on 2027-01-01. Without it nobody knows whether pages are missing. Manuals and
+HMRC's sections have none, and of a case without attachments nothing is known."""
+TEXT_NOT_EXPECTED = frozenset({"hmrc_manual", "manual"})
+"""Their text is in their sections."""
 NOT_THERE = frozenset({404, 410})
 NO_DOCUMENT = frozenset({"redirect", "gone", "placeholder"})
 """The types of a content item that says where a document went, or that there is none."""
@@ -63,6 +92,15 @@ NO_DOCUMENT = frozenset({"redirect", "gone", "placeholder"})
 MOST_NOT_THERE = 20
 ONE_IN = 50
 """More documents of a type that are not there are a gap, when they are also more than one in 50."""
+MOST_NOT_THERE_IN_ALL = 200
+"""More are a gap whatever their types: 2% of the HMRC sections would be 1,724 documents."""
+ALL_NOT_THERE = 5
+"""A type of which nothing is there is a gap from so many on. A day asks for few of a small type."""
+MOST_WITHOUT_TEXT = 20
+"""More of a type are a gap, when they are also more than half of it."""
+MOST_NOT_ASKED = 20
+"""More documents and attachments that cannot be asked are a gap. Fewer are only named: one wrong
+address would otherwise keep every copy incomplete, and each day would ask for everything."""
 JUDGED_FROM = 20
 """A type with fewer documents may be mostly withdrawn."""
 LISTED_LATER = timedelta(hours=1)
@@ -100,6 +138,10 @@ class Listing:
 
     total: int = 0
     """How many documents the search counts, by the last good page."""
+    highest: int = 0
+    """The most that any page counted."""
+    cut: bool = False
+    """Whether the last reading ended sooner than the highest number of its pages asks for."""
     documents: dict[str, Listed] = field(default_factory=dict)
     wrong: dict[str, None] = field(default_factory=dict)
     """The addresses that cannot be asked, as the log shows them."""
@@ -109,8 +151,12 @@ class Listing:
         return len(self.documents) + len(self.wrong)
 
     @property
+    def has_fallen(self) -> bool:
+        return self.highest - self.total > MOST_FALLEN
+
+    @property
     def is_whole(self) -> bool:
-        return 0 < self.total <= self.named
+        return 0 < self.total <= self.named and not self.cut and not self.has_fallen
 
 
 class GovUkCollector(CollectorWithoutReader):
@@ -122,8 +168,8 @@ class GovUkCollector(CollectorWithoutReader):
         self.skipped = self._skipped
         self._counted: dict[str, Any] = {}
         self.counted = self._counted
-        self._left_out = {one.address for one in config.leave_out}
-        self._listed_until: datetime | None = None
+        self._left_out = {str(httpx2.URL(one.address)): one.address for one in config.leave_out}
+        self._matched: set[str] = set()
         self._attachments: deque[str] = deque()
         """Named by the document that was fetched last, and not yet asked for."""
         self._no_address: list[str] = []
@@ -132,8 +178,8 @@ class GovUkCollector(CollectorWithoutReader):
         return (Route(name=ROUTE, description="GOV.UK's search and content API", hosts=(HOST,)),)
 
     async def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:
-        """Each document that was published since `since`, the slice of all others whose turn it
-        is, and after each its attachments.
+        """Each document that the list names as newer than what the copies have, the slice of all
+        others whose turn it is, and after each its attachments.
 
         The run fetches a document before it asks for the next one, so by then `fetch` has noted
         the attachments, also those in an answer that an earlier run got. What a copy can lack
@@ -141,8 +187,9 @@ class GovUkCollector(CollectorWithoutReader):
         self.route(route)  # refuses an unknown route name
         self._name_what_is_left_out()
         listing = await self._read_the_list()
-        self._check_the_list(listing, since)
-        due = list(_due(listing, since))
+        self._check_the_list(listing)
+        due = self._due(listing, since, await self.http.last_answers())
+        everything = len(due) == len(listing.documents)
         log.info("%d documents are listed, and %d are asked", len(listing.documents), len(due))
         del listing
         for path, listed in due:
@@ -152,6 +199,8 @@ class GovUkCollector(CollectorWithoutReader):
                 if (ref := self._ref(self._attachments.popleft(), ATTACHMENT)) is not None:
                     yield ref
         self._check_the_answers()
+        if everything:
+            self._check_the_whole()
         log.info("what the documents hold: %s", json.dumps(self._counted, sort_keys=True))
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
@@ -168,22 +217,65 @@ class GovUkCollector(CollectorWithoutReader):
         self._count_what_it_holds(kind, item)
         if self._is_listed_wrongly(ref, item):
             self._count(kind, "listed_with_another_date")
-        for each in _attachments(item, "html"):
-            address = _path(each.get("url"))
-            if address is None:
-                self._cannot_ask(f"{each.get('url')!r} in {path}")
-            else:
+        if item["document_type"] in WITH_LIST and "attachments" not in item["details"]:
+            self._cannot_ask(f"the attachments of {path}, which names none")
+        for each in _attachments(item):
+            attachment = each if isinstance(each, dict) else {}
+            if (what := attachment.get("attachment_type")) in NO_PAGE:
+                continue
+            address = _path(attachment.get("url")) if what == PAGE_KIND else None
+            if address is not None:
                 self._attachments.append(address)
+            elif what == PAGE_KIND:
+                self._cannot_ask(f"{attachment.get('url')!r} in {path}")
+            else:
+                self._cannot_ask(f"an attachment of the unknown type {what!r} in {path}")
         return snapshot
 
     def _ref(self, path: str, kind: str, updated: datetime | None = None) -> DocRef | None:
         """What to ask for, unless a person left it out. The run passes over one that it had."""
-        url = self.config.endpoint("content") + path
+        url = self._address(path)
+        if url is None:
+            self._cannot_ask(repr(path))
+            return None
         if url in self._left_out:
+            self._matched.add(url)
             return None
         return DocRef(
             native_id=path, url=url, route=ROUTE, source_modified=updated, hints={"type": kind}
         )
+
+    def _address(self, path: str) -> str | None:
+        """The address of a document, as it is sent, or None when it would lead elsewhere. An
+        answer of the portal names the path, and `robots.txt` forbids some of its pages, so what
+        is sent is looked at once more, after everything that changes an address."""
+        inside = self.config.endpoint("content") + "/"
+        try:
+            url = str(httpx2.URL(self.config.endpoint("content") + path))
+        except httpx2.InvalidURL:
+            return None
+        return url if url.startswith(inside) else None
+
+    def _due(
+        self, listing: Listing, since: datetime, had: Mapping[str, datetime]
+    ) -> list[tuple[str, Listed]]:
+        """What the copies lack, or have in an older form than the list names. `had` tells when
+        each answer came, so it does not matter how late the list names a change, and a document
+        of a new type is asked at once. What changed comes first: a run that breaks off then lacks
+        the least."""
+        turn = due_slice(since)
+        changed, rest = [], []
+        for path, listed in listing.documents.items():
+            last = had.get(self._address(path) or "")
+            if (
+                last is None
+                or listed.updated is None
+                or listed.updated >= min(since, last - ANSWER_LAG)
+            ):
+                changed.append((path, listed))
+            elif slice_of(path) == turn:
+                rest.append((path, listed))
+        return changed + rest
 
     # --- the list ------------------------------------------------------------------------- #
 
@@ -191,10 +283,11 @@ class GovUkCollector(CollectorWithoutReader):
         """The whole list, before any document: that takes a minute, so little moves meanwhile."""
         listing, broken, why = Listing(), 0, ""
         for size in PAGE_SIZES:
-            start = 0
+            start = most = 0
             while start == 0 or start + OVERLAP < listing.total:
                 try:
                     self._add_page(listing, await self._page(start, size))
+                    most = max(most, listing.total)
                     broken = 0
                 except CollectorError as error:
                     why = error.result.reason if isinstance(error, FetchFailedError) else str(error)
@@ -203,9 +296,15 @@ class GovUkCollector(CollectorWithoutReader):
                     if broken == MOST_BROKEN:
                         break
                 start += size - OVERLAP
+            listing.cut = start + OVERLAP < most
             if listing.is_whole or broken == MOST_BROKEN:
                 break
-            log.warning("the list names %d of %d documents", listing.named, listing.total)
+            log.warning(
+                "the list names %d of %d documents, and the search counted up to %d",
+                listing.named,
+                listing.total,
+                listing.highest,
+            )
         if not listing.documents:
             msg = f"the search names no document: {why}"
             raise ListError(msg)
@@ -215,7 +314,7 @@ class GovUkCollector(CollectorWithoutReader):
         asked = [
             ("count", str(size)),
             ("start", str(start)),
-            *((f"filter_{TYPE}[]", name) for name in self.config.document_types),
+            *((f"filter_{TYPE}[]", name) for name in self._listed_types()),
             ("order", "public_timestamp"),
             ("debug", "include_withdrawn"),
             ("fields", ",".join(FIELDS)),
@@ -223,9 +322,13 @@ class GovUkCollector(CollectorWithoutReader):
         url = f"{self.config.endpoint('search')}?{urlencode(asked, safe='[],')}"
         return (await self.http.get(url)).require_body()
 
+    def _listed_types(self) -> list[str]:
+        """The types that the search knows, in the order of the setting."""
+        return [name for name in self.config.document_types if name != ATTACHMENT]
+
     def _add_page(self, listing: Listing, body: bytes) -> None:
-        total, rows = _rows(body, self.config.document_types)
-        listing.total = total
+        total, rows = _rows(body, self._listed_types())
+        listing.total, listing.highest = total, max(listing.highest, total)
         for row in rows:
             path = _path(row.get("link"))
             if path is None:
@@ -234,17 +337,23 @@ class GovUkCollector(CollectorWithoutReader):
             updated = _time(row.get("updated_at"))
             listing.documents[path] = Listed(row[TYPE], updated, row.get("is_withdrawn") is True)
 
-    def _check_the_list(self, listing: Listing, since: datetime) -> None:
+    def _check_the_list(self, listing: Listing) -> None:
         """What a list lacks though the search answered, by its own count or by ours."""
         for address in listing.wrong:
             self._cannot_ask(address)
-        if not listing.is_whole:
+        if listing.named < listing.total:
             self.gaps.append(
                 f"the list names {listing.named} of the {listing.total} documents that it counts"
             )
+        elif not listing.is_whole:
+            self.gaps.append(
+                "the number of documents that the search counts fell from "
+                f"{listing.highest} to {listing.total}"
+            )
         found = Counter(listed.type for listed in listing.documents.values())
         withdrawn = Counter(each.type for each in listing.documents.values() if each.withdrawn)
-        for name, fewest in self.config.document_types.items():
+        for name in self._listed_types():
+            fewest = self.config.document_types[name]
             if found[name] < fewest:
                 self.gaps.append(
                     f"the list names {found[name]} documents of type {name}, and at least "
@@ -263,9 +372,9 @@ class GovUkCollector(CollectorWithoutReader):
                 undated,
                 "" if undated == 1 else "s",
             )
-        self._listed_until = max(times, default=None)
-        if self._listed_until is None or self._listed_until < since:
-            self.gaps.append(f"the list names no change since {since:%Y-%m-%d %H:%M %Z}")
+        self.knows_until = max(times, default=None)
+        if self.knows_until is None:
+            self.gaps.append("the list gives no document a date")
 
     # --- what the documents hold ------------------------------------------------------------ #
 
@@ -281,9 +390,13 @@ class GovUkCollector(CollectorWithoutReader):
         links = item.get("links")
         languages = links.get("available_translations") if isinstance(links, dict) else None
         self._count(kind, "translations", max(0, len(languages or ()) - 1))
-        pages = len(list(_attachments(item, "html")))
-        self._count(kind, "with_pages", pages > 0)
-        files = list(_attachments(item, "file"))
+        body = item["details"].get("body")
+        text = body.strip() if isinstance(body, str) else ""
+        self._count(kind, "without_text", not text)
+        listed = [each for each in _attachments(item) if isinstance(each, dict)]
+        pages = any(each.get("attachment_type") == PAGE_KIND for each in listed)
+        self._count(kind, "with_pages", pages)
+        files = [each for each in listed if each.get("attachment_type") == "file"]
         sizes = [size for each in files if isinstance(size := each.get("file_size"), int)]
         self._count(kind, "files", len(files))
         self._count(kind, "files_without_size", len(files) - len(sizes))
@@ -293,20 +406,19 @@ class GovUkCollector(CollectorWithoutReader):
             name = str(each.get("content_type"))
             formats[name] = formats.get(name, 0) + 1
         if files and not pages:
-            body = item["details"].get("body")
             self._count(kind, "only_files")
             self._count(kind, "only_files_files", len(files))
             self._count(kind, "only_files_without_size", len(files) - len(sizes))
             self._count(kind, "only_files_bytes", sum(sizes))
-            self._count(kind, "only_files_text", len(body) if isinstance(body, str) else 0)
+            self._count(kind, "only_files_text", len(text))
 
     def _is_listed_wrongly(self, ref: DocRef, item: dict[str, Any]) -> bool:
         """Whether the document has another time than the list said, and the list had later ones:
         then it knew less than it seemed to. No change after the list was read."""
         listed, updated = ref.source_modified, _time(item.get("updated_at"))
-        if listed is None or updated is None or self._listed_until is None:
+        if listed is None or updated is None or self.knows_until is None:
             return False
-        return updated <= self._listed_until and abs(updated - listed) > LISTED_LATER
+        return updated <= self.knows_until and abs(updated - listed) > LISTED_LATER
 
     # --- what is missing ------------------------------------------------------------------- #
 
@@ -319,22 +431,41 @@ class GovUkCollector(CollectorWithoutReader):
     def _cannot_ask(self, address: str) -> None:
         self._skipped[NO_ADDRESS] += 1
         self._no_address.append(address[:120])
-        log.warning("a document is left out, as its address cannot be asked: %s", address[:500])
+        log.warning("a document or an attachment cannot be asked: %s", address[:500])
 
     def _check_the_answers(self) -> None:
+        in_all = 0
         for kind, counts in self._counted.items():
-            missing = counts.get("not_there", 0)
-            asked = missing + counts.get("documents", 0)
-            if missing > MOST_NOT_THERE and missing * ONE_IN > asked:
+            missing, had = counts.get("not_there", 0), counts.get("documents", 0)
+            asked = missing + had
+            in_all += missing
+            if not had and missing >= ALL_NOT_THERE:
+                self.gaps.append(f"none of the {asked} documents of type {kind} is there")
+            elif missing > MOST_NOT_THERE and missing * ONE_IN > asked:
                 self.gaps.append(f"{missing} of {asked} documents of type {kind} are not there")
-        if count := len(self._no_address):
-            more = f" and {count - NAMED} more" if count > NAMED else ""
-            one = count == 1
+            bare = counts.get("without_text", 0)
+            if kind not in TEXT_NOT_EXPECTED and bare > MOST_WITHOUT_TEXT and bare * 2 > had:
+                self.gaps.append(f"{bare} of {had} documents of type {kind} have no text")
+        if in_all > MOST_NOT_THERE_IN_ALL:
+            self.gaps.append(f"{in_all} documents in all are not there")
+        if (count := len(self._no_address)) > MOST_NOT_ASKED:
             self.gaps.append(
-                f"{count} document{'' if one else 's'} cannot be asked, as "
-                f"{'its' if one else 'their'} address is missing or wrong: "
-                f"{', '.join(self._no_address[:NAMED])}{more}"
+                f"{count} documents or attachments cannot be asked: "
+                f"{', '.join(self._no_address[:NAMED])} and {count - NAMED} more"
             )
+
+    def _check_the_whole(self) -> None:
+        """What only a copy of everything can tell."""
+        pages = self._counted.get(ATTACHMENT, {}).get("documents", 0)
+        fewest = self.config.document_types.get(ATTACHMENT, 0)
+        if pages < fewest:
+            self.gaps.append(
+                f"the copy has {pages} documents of type {ATTACHMENT}, and at least {fewest} are "
+                "expected"
+            )
+        for url, address in self._left_out.items():
+            if url not in self._matched:
+                log.warning("nothing was left out for %s", address)
 
 
 # --- which documents are due -------------------------------------------------------------- #
@@ -350,18 +481,6 @@ def due_slice(since: datetime) -> int:
     """Whose turn it is in a run from `since` on, by the day in London. Never by the clock: a later
     reading of the copy has to ask the same."""
     return since.astimezone(LONDON).date().toordinal() % SLICES
-
-
-def _due(listing: Listing, since: datetime) -> Iterator[tuple[str, Listed]]:
-    """What changed first: a run that breaks off then lacks the least."""
-    turn = due_slice(since)
-    rest = []
-    for path, listed in listing.documents.items():
-        if listed.updated is None or listed.updated >= since:
-            yield path, listed
-        elif slice_of(path) == turn:
-            rest.append((path, listed))
-    yield from rest
 
 
 # --- reading the answers ------------------------------------------------------------------- #
@@ -405,6 +524,9 @@ def _item(body: bytes, path: str) -> dict[str, Any]:
     if kind not in NO_DOCUMENT and not (isinstance(details, dict) and details):
         msg = f"the answer for {path} holds no document"
         raise NotTheDocumentError(msg)
+    if isinstance(details, dict) and not isinstance(details.get("attachments", []), list):
+        msg = f"the attachments in the answer for {path} are no list"
+        raise NotTheDocumentError(msg)
     return item
 
 
@@ -417,20 +539,18 @@ def _is_document(had: Fetched, path: str) -> bool:
         return False
 
 
-def _attachments(item: dict[str, Any], kind: str) -> Iterator[dict[str, Any]]:
-    """Its attachments of one kind: `html` is a page of its own, `file` a file to download."""
-    listed = item["details"].get("attachments")
-    for each in listed if isinstance(listed, list) else ():
-        if isinstance(each, dict) and each.get("attachment_type") == kind:
-            yield each
+def _attachments(item: dict[str, Any]) -> list[Any]:
+    listed: list[Any] = item["details"].get("attachments", [])
+    return listed
 
 
 def _path(address: object) -> str | None:
-    """The path of a page of GOV.UK, or None for an address that cannot be asked."""
+    """The path of a page of GOV.UK, or None for an address that cannot be asked. One with a step
+    up in it, encoded or not, could lead to a page that `robots.txt` forbids."""
     if not isinstance(address, str):
         return None
     path = re.split(r"[?#]", address.removeprefix(SITE), maxsplit=1)[0]
-    return path if PATH.fullmatch(path) else None
+    return path if PATH.fullmatch(path) and not has_a_step(path) else None
 
 
 def _time(value: object) -> datetime | None:
