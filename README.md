@@ -74,7 +74,8 @@ Government portals break often, so the system tries to fix itself
 3. **Triage.** A transient error is retried. A `blocked` source backs off and alerts. Drift
    quarantines the run, tries a fallback and opens an incident.
 4. **Fallback.** Try the source's next API route, for example SRU when the Dutch event
-   files fail. It never falls back to scraping.
+   files fail. Only a person adds a route that reads web
+   pages ([ADR-0022](docs/adr/0022-web-pages-as-a-fallback.md)).
 5. **Investigation.** The repair agent gets a bundle: the failing raw file, the last good
    one, the collector's code, its fixtures and the logs.
 6. **Patch.** The agent replays the fixtures offline and proposes a patch with an evidence
