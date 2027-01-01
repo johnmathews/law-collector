@@ -1,0 +1,198 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-33728",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-33728"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "ruimtelijk plan of omgevingsdocument"
+      },
+      "creator": "Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-33728",
+    "language": "nl",
+    "title": "Wijziging van het Aanwijzingsbesluit Natura 2000-gebied Friese Front",
+    "valid_from": "2026-09-21",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-09-21",
+    "gazette_ref": "stcrt-2026-33728",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-33728.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-33728/1/xml/stcrt-2026-33728.xml",
+    "retrieved_at": "2026-12-22T11:07:20.022960Z",
+    "raw_sha256": "bfa21720917f22c246df47a3b2da2828b514b4cae4da625a9839d9a3569d90aa",
+    "source_format": "stop-xml",
+    "schema_version": "stop-uitlevering/1.2.0/BesluitCompact-1.3.0",
+    "metadata": {
+      "available": "2026-09-21",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Wijziging van het Aanwijzingsbesluit Natura 2000-gebied Friese Front"
+        ],
+        [
+          "DCTERMS.alternative",
+          "",
+          "Wijziging van het Aanwijzingsbesluit Natura 2000-gebied Friese Front"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-09-21"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "33728"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-33728"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEIDop.datumOndertekening",
+          "DCTERMS.W3CDTF",
+          "2026-09-15"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Natuur en milieu"
+        ],
+        [
+          "OVERHEIDop.steltVast",
+          "",
+          "/join/id/regdata/mnre1153/2026/N2000_FrieseFront_VR/nld@2026-06-30"
+        ],
+        [
+          "OVERHEIDop.steltVast",
+          "",
+          "/join/id/regdata/mnre1153/2026/N2000_FrieseFront_N2000/nld@2026-06-30"
+        ],
+        [
+          "OVERHEIDop.betreftProefversie",
+          "",
+          "/akn/nl/act/mnre1153/2026/FrieseFront/nld@2026-05-29;1"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.23/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Wijziging aanwijzingsbesluit Natura 2000-gebied Friese Front\nDe Minister van Landbouw, Visserij, Voedselzekerheid en Natuur,\nGelet op artikel 4, eerste en tweede lid, van Richtlijn 2009/147/EG van het Europees Parlement en de Raad van de Europese Unie van 30 november 2009 inzake het behoud van de vogelstand (PbEU 2010, L 20);\nGelet op artikelen 2.44, eerste lid, van de Omgevingswet;\nBesluit:"
+    },
+    {
+      "path": "artikel-I",
+      "number": "I",
+      "heading": null,
+      "text": "Het besluit van de Staatssecretaris van Economische Zaken van 27 mei 2016 (Stcrt. 2016, 31360), houdende aanwijzing van het Natura 2000-gebied Friese Front, wordt gewijzigd door de begrenzingen van het Vogelrichtlijngebied Friese Front en het Natura 2000-gebied Friese Front te vervangen door de geometrische begrenzing als aangegeven in de “Bijlage Gebiedsbegrenzingen” en de nota van toelichting te vervangen door de nota van toelichting van de geconsolideerde versie van het aanwijzingsbesluit voor Natura 2000-gebied Friese Front zoals opgenomen in de bijlage “Bijlage bij de artikelen I en II van het wijzigingsbesluit”."
+    },
+    {
+      "path": "artikel-II",
+      "number": "II",
+      "heading": null,
+      "text": "Het aanwijzingsbesluit voor het Vogelrichtlijngebied Friese Front en het Natura 2000-gebied Friese Front zoals gewijzigd door dit wijzigingsbesluit wordt geconsolideerd en de nieuwe tekst vastgesteld zoals weergegeven in de bijlage “Bijlage bij de artikelen I en II van het wijzigingsbesluit”."
+    },
+    {
+      "path": "artikel-III",
+      "number": "III",
+      "heading": null,
+      "text": "Dit besluit treedt in werking een dag na publicatie."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "De Minister van Landbouw, Visserij, Voedselzekerheid en Natuur,\nNamens deze,\nw.g. de directeur Visserij en Grote Wateren, drs. X. Voorbeeld\nPlaats: ’s-Gravenhage\nDatum: 16 september 2026\nTegen dit besluit kan degene wiens belang daarbij rechtstreeks is betrokken, binnen zes weken na de dag waarop dit besluit is gepubliceerd in de Staatscourant een gemotiveerd bezwaarschrift indienen bij de Minister van Landbouw, Visserij, Voedselzekerheid en Natuur, t.a.v. Rijksdienst voor Ondernemend Nederland, t.a.v. de afdeling Juridische Zaken, Postbus 40219, 8004 DE, Zwolle.\nHet bezwaarschrift dient te zijn ondertekend en moet ten minste de volgende elementen bevatten:\na) de naam en het adres van de indiener;\nb) de dagtekening;\nc) een omschrijving van het besluit waartegen het bezwaar gericht is, en\nd) de gronden van bezwaar.\nMeer informatie over Natura 2000 en gerelateerde onderwerpen vindt u op de website https://www.rijksoverheid.nl/natura2000. Voor vragen over Natura 2000 kunt u op werkdagen van 8.30 uur tot 16.30 uur contact opnemen met het klantcontactcentrum van RVO, telefoon 088 - 042 42 42 (lokaal tarief).\nBijlage bij artikel I en II van het wijzigingsbesluit\nAanwijzingsbesluit Natura 2000-gebied Friese Front"
+    },
+    {
+      "path": "artikel-1",
+      "number": "1",
+      "heading": "Aanwijzing Friese Front - Vogelrichtlijngebied",
+      "text": "1 Als speciale beschermingszone als bedoeld in artikel 4, tweede lid, van Richtlijn 2009/147/EG van het Europees Parlement en de Raad van de Europese Unie van 30 november 2009 inzake het behoud van de vogelstand (PbEU L 20) wordt aangewezen, overeenkomstig de in de bijlage Gebiedsbegrenzingen aangegeven geometrische begrenzing, het Vogelrichtlijngebied Friese Front.\n2 De speciale beschermingszone wordt aangewezen voor de volgende trekkende vogelsoort, welke wordt beschermd op grond van artikel 4, tweede lid, van Richtlijn 2009/147/EG:\nA199 | Zeekoet (Uria aalge)\nnoot 1: Dit betreft een geconsolideerde versie van Richtlijn 79/409/EEG van de Raad van 2 april 1979, inclusief wijzigingen die sindsdien op de richtlijn van toepassing zijn. Met uitzondering van de bijlagen en verwijzingen is de tekst van de richtlijn inhoudelijk niet gewijzigd."
+    },
+    {
+      "path": "artikel-2",
+      "number": "2",
+      "heading": "Aanwijzing Natura 2000-gebied Friese Front",
+      "text": "1. Deze aanwijzing gaat vergezeld van een nota van toelichting met bijlagen, die integraal deel uitmaakt van deze aanwijzing.\n2. De in de artikel 1 genoemde speciale beschermingszone vormt het Natura 2000-gebied Friese Front."
+    },
+    {
+      "path": "artikel-4",
+      "number": "4",
+      "heading": "Instandhoudingsdoelstellingen Vogelrichtlijn: niet-broedvogels",
+      "text": "1 De instandhoudingsdoelstellingen voor niet-broedvogels van de soorten, bedoeld in artikel 3.58, eerste lid, van het Besluit kwaliteit leefomgeving, worden vastgesteld in paragraaf 5.3 van de nota van toelichting."
+    },
+    {
+      "path": "tekst-3",
+      "number": null,
+      "heading": null,
+      "text": "Bijlage\nNota van toelichting\nToelichting bij het wijzigingsbesluit\n2. Vaststelling nieuwe tekst\nDit besluit betreft de vaststelling van een nieuwe tekst van het geldende aanwijzingsbesluit voor het Habitatrichtlijngebied Friese Front en het Natura 2000-gebied Friese Front, maar nu gepubliceerd met behulp van de nieuwe digitale standaard voor officiële publicaties: de Standaard Officiële Publicaties (STOP). De vaststelling van de geconsolideerde tekst is en brengt geen wijziging met enig rechtsgevolg met zich ten opzichte van het oorspronkelijke besluit. De reden voor de vaststelling van deze nieuwe tekst van het geldende aanwijzingsbesluit is, dat in het kader van de Omgevingswet wordt overgegaan op nieuwe digitale standaarden voor de vormgeving van besluiten.\nDe Minister van Landbouw, Visserij, Voedselzekerheid en Natuur,\nNamens deze,\nw.g. de directeur Visserij en Grote Wateren, drs. X. Voorbeeld\nPlaats: ’s-Gravenhage\nDatum: 16 september 2026"
+    }
+  ]
+}

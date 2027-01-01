@@ -1,6 +1,6 @@
 # ADR-0005: httpx behind an in-house fetch layer, official APIs only
 
-**Status:** Accepted. **Date:** 2026-12-14. **Deciders:** the owner.
+**Status:** Accepted, superseded in part: the HTTP client by [ADR-0014](0014-httpx2-http-client.md), the rule on web pages by [ADR-0022](0022-web-pages-as-a-fallback.md). **Date:** 2026-12-14. **Deciders:** the owner.
 
 > Purpose
 >

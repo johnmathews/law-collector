@@ -7,6 +7,9 @@ race gets `412` instead of overwriting, which counts as "already stored". Garage
 ignores the header (probed 2026-12-14), so there two racing writers can both PUT, and
 since the key is the content's hash the second PUT writes identical bytes. Nothing here
 deletes.
+
+An object that is known to be damaged is written over, without the condition: one that `get`
+found damaged, or whose size in the HEAD is another one. That costs the other writes no call.
 """
 
 import asyncio
@@ -49,6 +52,8 @@ class S3BlobStore:
         self.client = client
         self.bucket = bucket
         self.prefix = prefix
+        self._damaged: set[str] = set()
+        """What `get` found damaged, until it is written again."""
 
     @classmethod
     def from_settings(cls, settings: Settings, *, prefix: str = "") -> Self:
@@ -79,16 +84,19 @@ class S3BlobStore:
     async def put(self, data: bytes, *, content_type: str | None = None) -> StoredBlob:
         digest = sha256_hex(data)
         key = self.key_for(digest)
-        if await self.head(digest) is not None:
+        had = await self.head(digest)
+        damaged = had is not None and (digest in self._damaged or had.size != len(data))
+        if had is not None and not damaged:
             return StoredBlob(sha256=digest, key=key, size=len(data), created=False)
-        extra: dict[str, Any] = {"ContentType": content_type} if content_type else {}
+        extra: dict[str, Any] = {} if damaged else {"IfNoneMatch": "*"}
+        if content_type:
+            extra["ContentType"] = content_type
         try:
             await asyncio.to_thread(
                 self.client.put_object,
                 Bucket=self.bucket,
                 Key=key,
                 Body=data,
-                IfNoneMatch="*",
                 Metadata={"sha256": digest},
                 **extra,
             )
@@ -100,6 +108,7 @@ class S3BlobStore:
         except BotoCoreError as error:
             msg = f"put {key} in {self.bucket} failed: {error}"
             raise BlobStoreError(msg) from error
+        self._damaged.discard(digest)
         return StoredBlob(sha256=digest, key=key, size=len(data), created=True)
 
     async def head(self, sha256: str) -> StoredBlob | None:
@@ -130,6 +139,7 @@ class S3BlobStore:
             msg = f"get {key} from {self.bucket} failed: {error}"
             raise BlobStoreError(msg) from error
         if sha256_hex(data) != sha256:
+            self._damaged.add(sha256)
             msg = f"bytes stored under {key} do not hash to {sha256}"
             raise BlobIntegrityError(msg)
         return data

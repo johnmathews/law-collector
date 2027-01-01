@@ -20,6 +20,7 @@ class InMemoryBlobStore:
         self.prefix = prefix
         self.writes = 0
         self._objects: dict[str, _Entry] = {}
+        self._damaged: set[str] = set()
 
     def __len__(self) -> int:
         return len(self._objects)
@@ -30,9 +31,11 @@ class InMemoryBlobStore:
     async def put(self, data: bytes, *, content_type: str | None = None) -> StoredBlob:
         digest = sha256_hex(data)
         key = self.key_for(digest)
-        if key in self._objects:
+        had = self._objects.get(key)
+        if had is not None and digest not in self._damaged and len(had.data) == len(data):
             return StoredBlob(sha256=digest, key=key, size=len(data), created=False)
         self._objects[key] = _Entry(data=bytes(data), content_type=content_type)
+        self._damaged.discard(digest)
         self.writes += 1
         return StoredBlob(sha256=digest, key=key, size=len(data), created=True)
 
@@ -49,6 +52,7 @@ class InMemoryBlobStore:
             msg = f"no blob stored for sha256 {sha256}"
             raise BlobNotFoundError(msg)
         if sha256_hex(entry.data) != sha256:
+            self._damaged.add(sha256)
             msg = f"stored bytes do not match sha256 {sha256}"
             raise BlobIntegrityError(msg)
         return entry.data

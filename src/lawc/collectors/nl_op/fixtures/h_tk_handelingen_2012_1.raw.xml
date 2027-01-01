@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?><officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://technische-documentatie.oep.overheid.nl/schema/op-xsd-2012-1">
+  <metadata>
+    <meta content="Tweede Kamer der Staten-Generaal" name="DC.creator" scheme="OVERHEID.StatenGeneraal" />
+    <meta content="h-tk-20192020-28-6" name="DC.identifier" scheme="OVERHEIDop.ParlID" />
+    <meta content="Regeling van werkzaamheden (stemmingen)" name="DC.title" scheme="" />
+    <meta content="officiële publicatie" name="DC.type" scheme="OVERHEID.Informatietype" />
+    <meta content="Handeling" name="DC.type" scheme="OVERHEIDop.Parlementair" />
+    <meta content="Regeling van werkzaamheden" name="DC.type" scheme="OVERHEIDop.HandelingTypen" />
+    <meta content="2020-01-16" name="DCTERMS.available" scheme="DCTERMS.W3CDTF" />
+    <meta content="2019-11-26" name="DCTERMS.issued" scheme="DCTERMS.W3CDTF" />
+    <meta content="nl" name="DCTERMS.language" scheme="DCTERMS.RFC4646" />
+    <meta content="Bestuur | Parlement" name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" />
+    <meta content="staten generaal" name="OVERHEID.organisationType" scheme="OVERHEID.Organisatietype" />
+    <meta content="35300-XIII;70" name="OVERHEIDop.behandeldDossier" scheme="" />
+    <meta content="35300-XIII;72" name="OVERHEIDop.behandeldDossier" scheme="" />
+    <meta content="35300-XIII;73" name="OVERHEIDop.behandeldDossier" scheme="" />
+    <meta content="2019-11-26" name="OVERHEIDop.datumVergadering" scheme="DCTERMS.W3CDTF" />
+    <meta content="6" name="OVERHEIDop.handelingenItemNummer" scheme="" />
+    <meta content="28" name="OVERHEIDop.publicationIssue" scheme="" />
+    <meta content="Handelingen" name="OVERHEIDop.publicationName" scheme="" />
+    <meta content="2019-2020" name="OVERHEIDop.vergaderjaar" scheme="" />
+  </metadata>
+  <handelingen>
+    <agendapunt>
+      <nr>6</nr>
+      <item-titel>Regeling van werkzaamheden (stemmingen)</item-titel>
+      <onderwerp>
+        <al />
+      </onderwerp>
+      <spreekbeurt nieuw="nee">
+        <spreker>
+          <voorvoegsels>De</voorvoegsels>
+          <naam>
+            <achternaam>voorzitter</achternaam>
+          </naam>:</spreker>
+        <tekst status="goed">
+          <al-groep>
+            <al>Voordat we gaan stemmen, geef ik het woord aan de heer Van Raan namens de Partij voor de Dieren.</al>
+          </al-groep>
+        </tekst>
+      </spreekbeurt>
+      <spreekbeurt nieuw="nee">
+        <spreker>
+          <voorvoegsels>De heer</voorvoegsels> <naam><achternaam>Van Raan</achternaam></naam> (<politiek>PvdD</politiek>):</spreker>
+        <tekst status="goed">
+          <al-groep>
+            <al>Voorzitter, dank u wel. Bij agendapunt 8, de stemmingen over de moties ingediend bij de Vaststelling van de begrotingsstaten van het ministerie van Economische Zaken en Klimaat (XIII) voor het jaar 2020, zouden wij graag de moties op de stukken nrs. 70, 72 en 73 (35300-XIII) willen aanhouden.</al>
+          </al-groep>
+        </tekst>
+      </spreekbeurt>
+      <spreekbeurt nieuw="nee">
+        <spreker>
+          <voorvoegsels>De</voorvoegsels>
+          <naam>
+            <achternaam>voorzitter</achternaam>
+          </naam>:</spreker>
+        <tekst status="goed">
+          <al-groep>
+            <al>Op verzoek van de heer Van Raan stel ik voor zijn moties (35300-XIII, nrs. 70, 72 en 73) aan te houden.</al>
+          </al-groep>
+          <al-groep>
+            <al>Daartoe wordt besloten.</al>
+          </al-groep>
+        </tekst>
+      </spreekbeurt>
+    </agendapunt>
+  </handelingen>
+</officiele-publicatie>

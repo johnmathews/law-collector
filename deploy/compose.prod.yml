@@ -2,7 +2,8 @@
 #
 # The home server's `law_collector_vm` role puts this file, ./garage/ (garage.toml and
 # init.py, unchanged from the repository) and two env files in one directory on the VM,
-# then runs `docker compose -f compose.prod.yml up -d` there:
+# then runs `docker compose -f compose.prod.yml -f compose.agent-gate.yml up -d` there (the
+# second file is the repair agent's; this one alone is the stack without it):
 #   .env      every ${...} below, secrets included. Compose reads it to fill this file in;
 #             no container gets it whole, so each sees only the values written for it.
 #   lawc.env  optional: other LAWC_* settings for the API and the worker (src/lawc/config.py).
@@ -20,7 +21,7 @@ x-app: &app
   env_file:
     - path: lawc.env
       required: false
-  environment:
+  environment: &app-environment
     # Never defaulted: production refuses the local stack's credentials.
     LAWC_ENV: production
     LAWC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
@@ -35,8 +36,8 @@ x-app: &app
     # them all). Empty parts leave empty entries, which the setting skips.
     LAWC_WEBHOOK_REFUSED_HOSTS: ${LAWC_PUBLIC_HOSTNAME:?set LAWC_PUBLIC_HOSTNAME in .env},${LAWC_HOME_PUBLIC_IP:-},${LAWC_EXTRA_REFUSED_HOSTS:-}
     LAWC_API_ACCESS_CONTACT: ${LAWC_API_ACCESS_CONTACT:?set LAWC_API_ACCESS_CONTACT in .env}
-    # The repair agent stays off: this file gives the worker no Docker access, and
-    # switching it on is a change to this file (docs/operations.md section 7).
+    # Off in this file, which gives no service access to Docker. compose.agent-gate.yml adds the
+    # repair agent, and its switch for the worker and the gate (docs/operations.md section 7).
     LAWC_HEALER_ENABLED: "false"
   security_opt:
     - no-new-privileges:true
@@ -132,6 +133,18 @@ services:
   worker:
     <<: *app
     command: ["worker"]
+    environment:
+      <<: *app-environment
+      # The daily email to the owner (docs/daily-email.md). The worker's only: the API answers
+      # the internet and needs no mail key. Off while one of the first three is empty.
+      LAWC_DIGEST_RESEND_API_KEY: ${LAWC_DIGEST_RESEND_API_KEY:-}
+      LAWC_DIGEST_FROM: ${LAWC_DIGEST_FROM:-}
+      LAWC_DIGEST_TO: ${LAWC_DIGEST_TO:-}
+      LAWC_DIGEST_GRAFANA_URL: ${LAWC_DIGEST_GRAFANA_URL:-}
+      # What the portals get (docs/operations.md §2.3): the contact in our requests, and the key
+      # of a portal that asks for one. Without its key, only that portal's source fails.
+      LAWC_FETCH_CONTACT: ${LAWC_FETCH_CONTACT:-}
+      LAWC_UK_FCA_HANDBOOK_API_KEY: ${LAWC_UK_FCA_HANDBOOK_API_KEY:-}
     ports:
       # /metrics for Prometheus, on the VM's LAN address only; nothing routes it publicly.
       - name: metrics
@@ -199,9 +212,9 @@ services:
         condition: service_completed_successfully
 
   # The repair agent's images (docs/repair-agent.md section 3), as the settings name them
-  # by default. The worker starts one egress proxy and one runner per session with
-  # `docker run`, which pulls an image only when it is missing, never a newer `latest`;
-  # these two exist only so `docker compose --profile healer pull` keeps both current.
+  # by default. The agent gate (compose.agent-gate.yml) starts one egress proxy and one runner
+  # per session, and never pulls an image; these two exist only so
+  # `docker compose --profile healer pull` keeps both current.
   # The profile keeps them out of every `up` without it; they have no network and exit.
   agent-egress-proxy:
     profiles: [healer]

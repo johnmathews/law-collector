@@ -1,0 +1,194 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "kst-37020-M-1",
+    "type": "kamerstuk",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "kst-37020-M-1"
+      },
+      {
+        "scheme": "kamerstuk",
+        "value": "37020-M-1"
+      }
+    ],
+    "metadata": {
+      "collection": "kst",
+      "publication_name": "Kamerstuk",
+      "document_types": {
+        "OVERHEIDop.KamerstukTypen": "Voorstel van wet",
+        "OVERHEIDop.Parlementair": "Kamerstuk"
+      },
+      "dossier": "37020-M",
+      "dossier_title": "Vaststelling van de begrotingsstaat van het Klimaat- en Energiefonds voor het jaar 2027",
+      "vergaderjaar": "2026-2027",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "kst-37020-M-1",
+    "language": "nl",
+    "title": "Vaststelling van de begrotingsstaat van het Klimaat- en Energiefonds voor het jaar 2027; Voorstel van wet; Voorstel van wet",
+    "valid_from": "2026-09-15",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-09-15",
+    "gazette_ref": "kst-37020-M-1",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/kst-37020-M-1.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/37020-M/kst-37020-M-1/1/xml/kst-37020-M-1.xml",
+    "retrieved_at": "2026-12-22T10:56:35.279998Z",
+    "raw_sha256": "5414a141c71f48bb6d0e469209cc051ddabcbabbbfa3be7646e6e61fe96394e2",
+    "source_format": "op-xml",
+    "schema_version": "OP/2012-04-13",
+    "metadata": {
+      "issued": "2026-09-15",
+      "available": "2026-09-15",
+      "group": "37020-M",
+      "version": "1",
+      "document_status": "Onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Vaststelling van de begrotingsstaat van het Klimaat- en Energiefonds voor het jaar 2027; Voorstel van wet; Voorstel van wet"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-Kstkstkio-Web/1.9/xml/MC-OEP-Kstkstkio-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.documenttitel",
+          "",
+          "Voorstel van wet"
+        ],
+        [
+          "OVERHEIDop.dossiernummer",
+          "",
+          "37020-M"
+        ],
+        [
+          "OVERHEIDop.dossiertitel",
+          "",
+          "Vaststelling van de begrotingsstaat van het Klimaat- en Energiefonds voor het jaar 2027"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "S. van Veldhoven-van der Meer"
+        ],
+        [
+          "OVERHEIDop.ondernummer",
+          "",
+          "1"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamerstuk"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-09-15"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-09-15"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Financiën | Begroting"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.KamerstukTypen",
+          "Voorstel van wet"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Kamerstuk"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "kst-37020-M-1"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Vergaderjaar 2026–2027\nTweede Kamer der Staten-Generaal\n2\nKamerstukken\n37 020\nM\nVaststelling van de begrotingsstaat van het Klimaat- en energiefonds (M) voor het jaar 2027\nNr. 1\nVOORSTEL VAN WET\nOntvangen 15 september 2026\nWij Willem-Alexander, bij de gratie Gods, Koning der Nederlanden, Prins van Oranje-Nassau, enz. enz. enz.\nAllen, die deze zullen zien of horen lezen, saluut! doen te weten:\nAlzo Wij in overweging genomen hebben, dat ingevolge artikel 105 van de Grondwet de begroting van de uitgaven en de ontvangsten van het Rijk bij de wet moet worden vastgesteld en dat artikel 2.1 van de Comptabiliteitswet 2016 bepaalt welke begrotingen tot de rijksbegroting behoren;\nZo is het, dat Wij, de Afdeling advisering van de Raad van State gehoord, en met gemeen overleg der Staten-Generaal, hebben goedgevonden en verstaan, gelijk Wij goedvinden en verstaan bij deze:"
+    },
+    {
+      "path": "artikel-1",
+      "number": "1",
+      "heading": null,
+      "text": "De bij deze wet behorende begrotingsstaat inzake het begrotingsfonds voor het jaar 2027 wordt vastgesteld."
+    },
+    {
+      "path": "artikel-2",
+      "number": "2",
+      "heading": null,
+      "text": "De vaststelling van de begrotingsstaat geschiedt in duizenden euro's."
+    },
+    {
+      "path": "artikel-3",
+      "number": "3",
+      "heading": null,
+      "text": "Deze wet treedt in werking met ingang van 1 januari van het onderhavige begrotingsjaar. Indien het Staatsblad waarin deze wet wordt geplaatst, wordt uitgegeven op of na deze datum van 1 januari, treedt zij in werking met ingang van de dag na de datum van uitgifte van dat Staatsblad en werkt zij terug tot en met 1 januari."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Lasten en bevelen dat deze in het Staatsblad zal worden geplaatst en dat alle ministeries, autoriteiten, colleges en ambtenaren die zulks aangaat, aan de nauwkeurige uitvoering de hand zullen houden.\nGegeven\nDe Minister van Klimaat en Groene Groei,\nBegrotingsstaat\nVastgestelde begrotingsstaat van het Klimaat- en energiefonds (M) voor het jaar 2027 (bedragen x € 1.000)\nArt. | Omschrijving | Vastgestelde begroting\nVerplichtingen | Uitgaven | Ontvangsten\nBeleidsartikelen | 772.177 | 772.177 | 0\n1 | Kernenergie | 616 | 616 | 0\n2 | CO2-vrije gascentrales | 0 | 0 | 0\n3 | Energie-infrastructuur | 228.595 | 228.595 | 0\n4 | Vroege fase opschaling | 60.130 | 60.130 | 0\n5 | Verduurzaming industrie en innovatie mkb | 482.836 | 482.836 | 0\n6 | Verduurzaming gebouwde omgeving | 0 | 0 | 0\n7 | Onverdeeld | 0 | 0 | 0"
+    }
+  ]
+}

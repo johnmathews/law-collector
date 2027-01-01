@@ -1,4 +1,4 @@
-"""law-collector (working name): collects law documents from official portals."""
+"""Constanto (the law-collector project): collects law documents from official portals."""
 
 from importlib.metadata import PackageNotFoundError, version
 

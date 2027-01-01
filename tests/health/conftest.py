@@ -110,8 +110,9 @@ def make_review(toy: RegisteredSource) -> MakeReview:
 
     Keyword arguments: `volume` (discovered documents, default 100), `parsed`,
     `fetched`, `failed` (default: all of `volume`, and 0 failed), `status`, `error`,
-    `kind`, `stats` (default `run_stats(documents=parsed)`), `config`, and the change
-    summary's `changed` (works changed) and `published_works`.
+    `kind`, `stats` (default `run_stats(documents=parsed)`), `config`, `volume_min` (the
+    source's floor, in place of the toy source's 0), and the change summary's `changed`
+    (works changed) and `published_works`.
     """
 
     def build(
@@ -125,11 +126,16 @@ def make_review(toy: RegisteredSource) -> MakeReview:
         kind: RunKind = RunKind.SCHEDULED,
         stats: dict[str, Any] | None = None,
         config: SourceConfig | None = None,
+        volume_min: int | None = None,
         changed: int = 0,
         published_works: int = 1000,
     ) -> RunReview:
         parsed = volume if parsed is None else parsed
         fetched = parsed if fetched is None else fetched
+        config = config or toy.config
+        if volume_min is not None:
+            health = config.health.model_copy(update={"volume_min": volume_min})
+            config = config.model_copy(update={"health": health})
         run = RunFacts(
             id=42,
             source_id=1,
@@ -148,7 +154,7 @@ def make_review(toy: RegisteredSource) -> MakeReview:
             changes.mark_changed(work_id)
         return RunReview(
             run=run,
-            config=config or toy.config,
+            config=config,
             changes=changes,
             session=cast(AsyncSession, None),
         )

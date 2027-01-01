@@ -479,7 +479,7 @@ async def test_a_version_withdrawn_after_the_copy_was_retrieved_blocks_the_resto
 async def test_once_staging_is_pruned_the_withdrawal_time_is_the_tombstones(
     harness: "PipelineHarness",
 ) -> None:
-    # The retention job deletes a run's staged rows after 14 days. Then the withdrawal's
+    # The retention job deletes a run's staged rows after the retention. Then the withdrawal's
     # time is when it was published (`withdrawn_at`), which is never earlier.
     await harness.publish_items(harness.document("A"))
     withdrawal = await harness.publish_items(harness.withdrawal("A"))

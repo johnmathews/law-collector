@@ -25,14 +25,20 @@ backfill route, F12), and one backfill-only route per part of `sparql.SCOPE` (W3
 pages its part by key as the sweep pages, through the same metadata, classification and
 references, and is a run of its own. All need SPARQL for the metadata. Every request
 goes to publications.europa.eu; no policy exists for EUR-Lex.
+
+`lawc reparse` (W38) pairs a stored Formex ZIP with a reference by the Official Journal
+key both carry (`stored_snapshot_key`, `ref_snapshot_key`; docs/sources/eu-cellar.md §4.2).
 """
 
+import io
 import logging
+import re
+import zipfile
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 from zoneinfo import ZoneInfo
 
 from prometheus_client import Counter as PrometheusCounter
@@ -44,25 +50,43 @@ from lawc.collectors.base import (
     DocRef,
     Fetched,
     FetchFailedError,
+    KnownVersion,
+    Listed,
+    ListedWork,
+    LookBackBatch,
     NormalizedDocument,
+    NormalizedProvision,
     ParseError,
     RawSnapshot,
     Route,
+    SourceHttp,
 )
+from lawc.collectors.eu_cellar import second_reading
 from lawc.collectors.eu_cellar.classify import (
+    ACT_CONSOLIDATED,
     DELETE_NOTIFICATION,
     LANGUAGES,
     NO_BASE_ACT,
     NO_METADATA,
+    NO_START_DATE,
     OUT_OF_SCOPE,
     SCOPE_HINTS,
     bucket,
     classify,
     work_native_id,
 )
-from lawc.collectors.eu_cellar.document import declared_schema, parse_document
+from lawc.collectors.eu_cellar.compare import on_part, why_gone
+from lawc.collectors.eu_cellar.document import (
+    declared_schema,
+    known_version,
+    parse_document,
+    stored_provisions,
+    version_from,
+)
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
+from lawc.collectors.eu_cellar.formex import ZIP_MAGIC
 from lawc.collectors.eu_cellar.sparql import (
+    CELLAR_URI,
     METADATA_ROW_CAP,
     PAGE_SIZE,
     SCOPE,
@@ -70,13 +94,18 @@ from lawc.collectors.eu_cellar.sparql import (
     group_metadata,
     metadata_query,
     modified_query,
+    parse_modified,
     parse_select,
     parse_work_list,
     scope_count_query,
     scoped_query,
+    standing_query,
 )
 from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
+from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip
 from lawc.collectors.metrics import SKIPPED
+from lawc.collectors.source_config import SourceConfig
+from lawc.fetch import FetchOutcome
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -92,17 +121,37 @@ SWEEP_WARN_PAGES = 100
 MAX_SWEEP_PAGES = 2000
 DOCUMENTS_PER_WORK = 3.9
 """References (one a language) a work averages: docs/sources/eu-cellar.md §7."""
-SECONDS_PER_DOCUMENT = 2.3
-"""A document's fetch, parse and staging, measured in run 2 on the home server (§7)."""
+SECONDS_PER_DOCUMENT = 3.1
+"""A document's fetch, parse and staging at one request every 1.5 seconds. An estimate until
+a run measures it: 4.1 s at 2 seconds a request (production run 15, 517 s for 125 documents),
+less half a second for each of its two requests (docs/sources/eu-cellar.md §4.1)."""
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
+LISTS_FAILED_IN_A_ROW = 3  # the look-back's lists: then the portal is away
+LIST_ERROR_LENGTH = 100  # of the last one's error, for the run's row: the log has it whole
+MAX_NAMED_UNDATED = 50
+UNDATED_ACTS, UNDATED_SHARE = 10, 0.25
+"""Discovery fails with more acts without a date than this number and this share of them. The
+most seen in the three days that a daily run reads is 7, among 189 laws (December 2026)."""
 METADATA_BATCH = 40
+MAX_NAMED_WORKS = 100  # one run of named works; about 400 documents, 20 minutes
 MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml+xml"}
+XHTML_ZIP = "application/zip;mtype=xhtml"
+"""All the XHTML files of a language in one ZIP: the end-user manual's "content stream
+collection" (docs/sources/eu-cellar.md §5)."""
 ATOM = "application/atom+xml"
 SPARQL_JSON = "application/sparql-results+json"
 SQL_STATE = "x-sql-state"
 """Virtuoso's mark of a partial ("anytime") answer: HTTP 200 with the rows found so far."""
 _FALLBACK_STATUSES = frozenset({404, 406})
+_SEVERAL_FILES = 300
+"""CELLAR's answer when a language's XHTML is several files: a page that lists them."""
+_FORMEX_MEMBER = re.compile(r"^([A-Z]+)_(\d{4})(\d{5})([A-Z]{2})\.")
+"""A Formex member name of an OJ act since 2023: series, year, number, language."""
+_OJ_REFERENCE = re.compile(r"^(?:([A-Z]+)/)?(\d{4})/(\d+)$")
+OJ_COLLECTION_PREFIX = "OJ-"
+_QUERIED_WORK = re.compile(r"cellar:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
+"""A work named in a SPARQL query, as `metadata_query` names it."""
 
 METADATA_HALVINGS = PrometheusCounter(
     "lawc_collector_metadata_batch_halvings",
@@ -112,8 +161,19 @@ METADATA_HALVINGS = PrometheusCounter(
 
 
 class EuCellarCollector(BaseCollector):
+    emits_withdrawals = False  # CELLAR's `delete` notifications are skipped (F4)
+    named_works_route = SPARQL  # with the next one: ComparesWorks
+    named_works_max = MAX_NAMED_WORKS
     documents_per_work = DOCUMENTS_PER_WORK  # with the next three: CountsWorks
     seconds_per_document = SECONDS_PER_DOCUMENT
+    stored_snapshot_media_type = "application/zip"  # with the next three: PairsStoredSnapshots
+
+    def __init__(self, config: SourceConfig, http: SourceHttp) -> None:
+        super().__init__(config, http)
+        self._skipped: Counter[str] = Counter()
+        self.skipped = self._skipped
+        self._read: set[str] = set()
+        """The works that `discover` read, or knows as deleted: `look_back` leaves them out."""
 
     def countable_routes(self) -> Sequence[str]:
         return tuple(SCOPED_ROUTES)
@@ -167,10 +227,77 @@ class EuCellarCollector(BaseCollector):
         async for cellar_id, modified in self._sweep(since, None):
             if cellar_id not in deleted:
                 candidates.setdefault(cellar_id, modified)
+        self._read = deleted | candidates.keys()
         refs = await self._references(candidates, chosen, skipped, labels)
         self._count(skipped, chosen)
+        _check_dates(refs, skipped)
         for ref in refs:
             yield ref
+
+    async def look_back(
+        self, since: datetime, may_go_on: Callable[[], bool], listed: Listed
+    ) -> AsyncIterator[LookBackBatch]:
+        """The works of the three classes changed since `since`, by the sweep's query, a
+        metadata batch at a time (docs/sources/eu-cellar.md §3.1). The feed is not read: it
+        names the same works by the day of a notice, and a work that is complete again may
+        get none."""
+        changed = await self._changed_since(since, may_go_on, listed)
+        works = sorted(changed, key=lambda work: (changed[work], work))
+        for start in range(0, len(works), METADATA_BATCH):
+            batch = works[start : start + METADATA_BATCH]
+            skipped: Counter[tuple[str, str]] = Counter()
+            refs = await self._references(dict.fromkeys(batch), SPARQL, skipped, {})
+            self._count(skipped, SPARQL)
+            aliases = {
+                str(ref.expression_native_id): ("cellar", str(ref.hints["cellar_id"]))
+                for ref in refs
+            }
+            left = len(works) - start - len(batch)
+            no_formex = {str(r.expression_native_id) for r in refs if r.hints["format"] != "fmx4"}
+            yield LookBackBatch(len(batch), left, refs, aliases, no_formex)
+
+    async def _changed_since(
+        self, since: datetime, may_go_on: Callable[[], bool], listed: Listed
+    ) -> dict[str, datetime]:
+        """The works changed since the day `since` that `discover` did not read, and when, from
+        one list for all days and one for each day. Each list lacks works that another has
+        (docs/sources/eu-cellar.md §3.1). The one list comes first, because it names most:
+        `LISTS_FAILED_IN_A_ROW` end the asking, an outage with three tries each. `listed` hears
+        what came of them however they end: a refusal or a long pause leaves in the middle."""
+        days = [since + timedelta(days=n) for n in range((self.now() - since).days + 1)]
+        lists: list[tuple[str, datetime, datetime | None]] = [
+            (f"since {since:%Y-%m-%d}", since, None),
+            *((f"{day:%Y-%m-%d}", day, day + timedelta(days=1)) for day in days),
+        ]
+        changed: dict[str, datetime] = {}
+        failed: list[str] = []
+        why = ""
+        read = in_a_row = 0
+        try:
+            for name, start, end in lists:
+                if in_a_row == LISTS_FAILED_IN_A_ROW or not may_go_on():
+                    break
+                try:
+                    async for work, modified in self._sweep(start, end):
+                        if work not in self._read:
+                            changed.setdefault(work, modified or start)
+                    read += 1
+                    in_a_row = 0
+                except CollectorError as error:
+                    if self.http.outcomes[FetchOutcome.BLOCKED.value]:
+                        raise  # a refusal, also a plain 403: the look-back ends the run for it
+                    failed.append(name)
+                    why = _in_short(error)
+                    in_a_row += 1
+                    extra = {"source": self.config.key}
+                    log.warning("the look-back's list %s: %s", name, error, extra=extra)
+        finally:
+            left = len(lists) - read - len(failed)
+            said = f"{len(failed)} of {len(lists)} lists failed"
+            said += f", {left} not read" if left else ""
+            said += f": {', '.join(failed)}; {why}" if failed else ""
+            listed(len(changed), said if failed or left else None)
+        return changed
 
     async def backfill(
         self, start: date, end: date, *, route: str | None = None
@@ -196,6 +323,47 @@ class EuCellarCollector(BaseCollector):
             for ref in refs:
                 yield ref
             day += timedelta(days=1)
+
+    def check_works(self, works: Sequence[str], route: str) -> None:
+        """At most `MAX_NAMED_WORKS` CELLAR work ids, through `sparql`."""
+        if route != SPARQL:
+            msg = f"route {route} cannot collect named works; use {SPARQL}"
+            raise ValueError(msg)
+        if not works:
+            msg = "the list names no work"
+            raise ValueError(msg)
+        bad = [work for work in works if cellar_id_of(f"{CELLAR_URI}{work}") != work]
+        if bad:
+            msg = (
+                f"not a CELLAR work id: {', '.join(map(repr, bad))} (an id is a lower-case "
+                "UUID, as in a document's CELLAR address)"
+            )
+            raise ValueError(msg)
+        if len(works) > MAX_NAMED_WORKS:
+            msg = (
+                f"the list names {len(works)} works, more than the {MAX_NAMED_WORKS} one run "
+                "takes; use a window or a scoped route for more"
+            )
+            raise ValueError(msg)
+
+    async def named_works(self, works: Sequence[str], *, route: str) -> AsyncIterator[DocRef]:
+        """The documents of exactly these works, from their metadata: no feed, no sweep."""
+        self.check_works(works, route)
+        skipped: Counter[tuple[str, str]] = Counter()
+        left_out: dict[str, str] = {}
+        candidates: dict[str, datetime | None] = dict.fromkeys(works)
+        refs = await self._references(candidates, route, skipped, {}, left_out)
+        self._count(skipped, route)
+        if left_out:
+            named = ", ".join(f"{work} ({reason})" for work, reason in left_out.items())
+            msg = (
+                f"{len(left_out)} of the {len(works)} named works cannot be collected: {named}. "
+                f"{NO_METADATA} means that CELLAR does not know the work. Nothing was "
+                "downloaded; take them off the list and run again"
+            )
+            raise CollectorError(msg)
+        for ref in refs:
+            yield ref
 
     async def _scoped(self, route: str, start: date, end: date) -> AsyncIterator[DocRef]:
         """The works of the route's part of `SCOPE`, page by page.
@@ -300,6 +468,7 @@ class EuCellarCollector(BaseCollector):
     def _count(self, skipped: Counter[tuple[str, str]], route: str) -> None:
         for (reason, label), count in sorted(skipped.items()):
             SKIPPED.labels(source=self.config.key, reason=reason, collection=label).inc(count)
+            self._skipped[reason] += count
         if skipped:
             log.info(
                 "skipped %d works: %s",
@@ -310,17 +479,106 @@ class EuCellarCollector(BaseCollector):
                 extra={"source": self.config.key, "route": route},
             )
 
+    # --- comparing with what is published (`lawc compare`, W64) ------------------------ #
+
+    def comparable_routes(self) -> Sequence[str]:
+        return [name for name, part in SCOPED_ROUTES.items() if not part.windowed]
+
+    def covers(self, route: str, work_type: str, metadata: Mapping[str, object]) -> bool:
+        return on_part(SCOPED_ROUTES[route], work_type, metadata)
+
+    def work_of(self, expression_native_id: str) -> str:
+        return expression_native_id.rpartition(".")[0]
+
+    async def listed_pages(self, route: str) -> AsyncIterator[list[str]]:
+        part, today = SCOPED_ROUTES[route], self.now().date()
+
+        def page(after: str | None) -> str:
+            return scoped_query(part, today, today, after=after)
+
+        async for rows in self._pages(f"the list of {part.name}", page):
+            yield [work for work, _ in parse_work_list(rows)]
+
+    def describe_batch(self) -> int:
+        return METADATA_BATCH
+
+    async def describe_works(self, works: Sequence[str]) -> list[ListedWork]:
+        """Decided as `_references` decides it: the same metadata and the same `classify`."""
+        metadata = await self._metadata(works)
+        described: list[ListedWork] = []
+        for work in works:
+            found = metadata.get(work, {})
+            decision = classify(work, found)
+            described.append(
+                ListedWork(
+                    work=work,
+                    name=next(iter(found.get("celex", ())), ""),
+                    documents={
+                        language: _expression_id(work, language) for language in decision.languages
+                    },
+                    left_out=decision.skip_reason if found else NO_METADATA,
+                    described=bool(found),
+                    law=(work_native_id(decision.cls, work, found) or "") if decision.cls else "",
+                    version=version_from(decision.cls, found) if decision.cls else None,
+                )
+            )
+        return described
+
+    async def why_gone(self, route: str, works: Sequence[str]) -> dict[str, str]:
+        metadata = await self._metadata(works)
+        rows = await self._sparql(standing_query(works))
+        if len(rows) >= METADATA_ROW_CAP:
+            msg = f"the standing of {len(works)} works reached the cap of {METADATA_ROW_CAP} rows"
+            raise CollectorError(msg)
+        standing = group_metadata(rows)
+        part = SCOPED_ROUTES[route]
+        reasons = {
+            work: why_gone(part, work, metadata.get(work), standing.get(work, {})) for work in works
+        }
+        return {work: reason for work, reason in reasons.items() if reason is not None}
+
+    # --- references ------------------------------------------------------------------ #
+
+    # --- published documents, read again from storage (lawc reparse --expressions) ------ #
+
+    def described_works(self, url: str) -> Sequence[str]:
+        """The works of a stored metadata answer, by its URL. None for another question, for
+        another form of this one, and for works that `_references` would not ask for in this
+        one question: more than a batch, or in another order."""
+        base, _, parameters = url.partition("?")
+        if base != self.config.endpoint("sparql"):
+            return []
+        query = parse_qs(parameters).get("query", [""])[0]
+        works = _QUERIED_WORK.findall(query)
+        if not works or len(works) > METADATA_BATCH or works != sorted(set(works)):
+            return []
+        return works if query == metadata_query(works, limit=METADATA_ROW_CAP) else []
+
+    async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
+        """The documents of these works, from their metadata: no feed, no sweep. A work that
+        is out of scope today gives none."""
+        return await self._references(dict.fromkeys(works), SPARQL, Counter(), {})
+
     async def _references(
         self,
         candidates: dict[str, datetime | None],
         route: str,
         skipped: Counter[tuple[str, str]],
         labels: dict[str, str],
+        left_out: dict[str, str] | None = None,
     ) -> list[DocRef]:
         """One reference per (work, language) in scope, in UUID order; skips counted.
 
-        `labels` holds the feed's bucket of each work, for a work SPARQL does not know."""
+        `labels` holds the feed's bucket of each work, for a work SPARQL does not know.
+        `left_out`, when given, gets each skipped work with its reason."""
+
+        def skip(cellar_id: str, reason: str, label: str) -> None:
+            skipped[reason, label] += 1
+            if left_out is not None:
+                left_out[cellar_id] = reason
+
         ids = sorted(candidates)
+        undated: list[str] = []
         refs: list[DocRef] = []
         for batch_start in range(0, len(ids), METADATA_BATCH):
             batch = ids[batch_start : batch_start + METADATA_BATCH]
@@ -328,16 +586,21 @@ class EuCellarCollector(BaseCollector):
             for cellar_id in batch:
                 found = metadata.get(cellar_id)
                 if not found:
-                    skipped[NO_METADATA, labels.get(cellar_id, "other")] += 1
+                    skip(cellar_id, NO_METADATA, labels.get(cellar_id, "other"))
                     continue
                 decision = classify(cellar_id, found)
                 if decision.cls is None:
-                    skipped[str(decision.skip_reason), decision.bucket] += 1
+                    skip(cellar_id, str(decision.skip_reason), decision.bucket)
+                    if decision.skip_reason == NO_START_DATE:
+                        undated.append(cellar_id)
                     continue
                 native_id = work_native_id(decision.cls, cellar_id, found)
                 if native_id is None:  # pragma: no cover - classify skips it as no_base_act
-                    skipped[NO_BASE_ACT, decision.bucket] += 1
+                    skip(cellar_id, NO_BASE_ACT, decision.bucket)
                     continue
+                modified = candidates[cellar_id]
+                if modified is None and (dates := found.get("modified")):  # a named work
+                    modified = parse_modified(dates[-1])
                 for language, fmt in decision.languages.items():
                     hints: dict[str, JsonValue] = {
                         "cellar_id": cellar_id,
@@ -351,14 +614,21 @@ class EuCellarCollector(BaseCollector):
                         DocRef(
                             native_id=native_id,
                             url=f"{self.config.endpoint('cellar').rstrip('/')}/{cellar_id}",
-                            expression_native_id=f"{cellar_id}.{language}",
+                            expression_native_id=_expression_id(cellar_id, language),
                             language=language,
                             accept=MEDIA_TYPES[fmt],
                             route=route,
-                            source_modified=candidates[cellar_id],
+                            source_modified=modified,
                             hints=hints,
                         )
                     )
+        if undated:
+            log.info(
+                "%d acts have no date to start from: %s",
+                len(undated),
+                ", ".join(undated[:MAX_NAMED_UNDATED]),
+                extra={"source": self.config.key, "route": route},
+            )
         return refs
 
     # --- signals --------------------------------------------------------------------- #
@@ -499,16 +769,18 @@ class EuCellarCollector(BaseCollector):
     # --- fetch and parse ------------------------------------------------------------- #
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
-        """The expression's file through content negotiation; XHTML when Formex is missing."""
+        """The expression's file through content negotiation; XHTML when Formex is missing,
+        in a ZIP when the XHTML is several files."""
         fmt = str(ref.hints.get("format", "fmx4"))
         formats = ref.hints.get("formats")
         listed = [str(f) for f in formats] if isinstance(formats, list) else [fmt]
         code = str(ref.hints.get("language_code", ""))
+        if fmt == "xhtml":
+            return await self._xhtml(ref, code)
         try:
             return await self._negotiate(ref, fmt, code)
         except FetchFailedError as error:
-            fallback = fmt == "fmx4" and "xhtml" in listed
-            if not fallback or error.result.status not in _FALLBACK_STATUSES:
+            if "xhtml" not in listed or error.result.status not in _FALLBACK_STATUSES:
                 raise
             log.info(
                 "%s %s: no Formex (HTTP %s), fetching XHTML",
@@ -517,20 +789,44 @@ class EuCellarCollector(BaseCollector):
                 error.result.status,
                 extra={"source": self.config.key},
             )
-        return await self._negotiate(ref, "xhtml", code)
+        return await self._xhtml(ref, code)
 
-    async def _negotiate(self, ref: DocRef, fmt: str, code: str) -> RawSnapshot:
+    async def _xhtml(self, ref: DocRef, code: str) -> RawSnapshot:
+        """The language's XHTML: its one file, or a ZIP of all when CELLAR answers that there
+        are several. The ZIP is asked for once, and any other answer to that is a failure."""
+        try:
+            return await self._negotiate(ref, "xhtml", code)
+        except FetchFailedError as error:
+            if error.result.status != _SEVERAL_FILES:
+                raise
+        log.info(
+            "%s %s: the XHTML is several files, fetching them as a ZIP",
+            ref.native_id,
+            ref.language,
+            extra={"source": self.config.key},
+        )
+        return await self._negotiate(ref, "xhtml", code, accept=XHTML_ZIP)
+
+    async def _negotiate(
+        self, ref: DocRef, fmt: str, code: str, *, accept: str | None = None
+    ) -> RawSnapshot:
+        """One request for the file in a format. The reference gets the format's own Accept
+        whatever `accept` was sent, as discovery sets it: a rerun matches a stored file on
+        it (`lawc.runs.reuse`), and the ZIP is how CELLAR delivers this XHTML."""
         if ref.url is None:
             msg = f"{ref.native_id} has no url to fetch"
             raise CollectorError(msg)
-        headers = {"Accept": MEDIA_TYPES[fmt], "Accept-Language": code.lower()}
+        headers = {"Accept": accept or MEDIA_TYPES[fmt], "Accept-Language": code.lower()}
         # Never conditional: the URL is the same for every language (docs §5).
         fetched = await self.http.get(ref.url, headers=headers, conditional=False)
-        body = fetched.require_body()
-        result = fetched.result
         updated = ref.model_copy(
             update={"accept": MEDIA_TYPES[fmt], "hints": {**ref.hints, "format": fmt}}
         )
+        result = fetched.result
+        try:
+            body = fetched.require_body()
+        except FetchFailedError as error:
+            raise FetchFailedError(error.result, updated) from None
         return RawSnapshot.from_bytes(
             updated,
             body,
@@ -543,8 +839,150 @@ class EuCellarCollector(BaseCollector):
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
         return declared_schema(raw.body)
 
+    # --- pairing a stored file with its reference (lawc reparse) ---------------------- #
+
+    def stored_snapshot_key(self, body: bytes) -> str | None:
+        """The OJ key of a stored Formex ZIP: `L/2026/1695|NL` from member names such as
+        `L_202601695NL.002601.fmx.tif`, the number without its leading zeros. None for a
+        file that is not a ZIP, names no OJ act this way (pre-2023 issues are named
+        `L_2006367NL...`; a consolidation `CL...`) or names more than one. Reads only the
+        ZIP's directory; pure."""
+        if not body.startswith(ZIP_MAGIC):
+            return None
+        try:
+            names = zipfile.ZipFile(io.BytesIO(body)).namelist()
+        except (zipfile.BadZipFile, ValueError):
+            return None
+        keys = {
+            f"{found[1]}/{found[2]}/{int(found[3])}|{found[4]}"
+            for name in names
+            if (found := _FORMEX_MEMBER.match(name.rpartition("/")[2]))
+        }
+        return keys.pop() if len(keys) == 1 else None
+
+    def ref_snapshot_key(self, ref: DocRef) -> str | None:
+        """A reference's OJ key: its `oj_reference` (`L/2026/1695`) and its language. A
+        reference without the series (`2026/1566`) takes it from its `oj_collection`
+        (`.../OJ-L`). None when either is missing, or when the metadata names more than
+        one distinct reference or collection (`ref_snapshot_ambiguity` says which): the
+        lists are sorted, so a first value is no choice. Pure."""
+        if self.ref_snapshot_ambiguity(ref) is not None or ref.language is None:
+            return None
+        references = _oj_references(ref)
+        found = _OJ_REFERENCE.match(references[0]) if len(references) == 1 else None
+        if found is None or found.group(1) is None:
+            return None  # none, unreadable, or no series and no collection to give one
+        return f"{references[0]}|{ref.language.upper()}"
+
+    def ref_snapshot_ambiguity(self, ref: DocRef) -> str | None:
+        """Why a reference cannot be paired by one key: its metadata names several OJ
+        references or several OJ collections. References are compared normalised
+        (`_oj_references`), so `L/2026/1695` and `2026/1695` with collection OJ-L are
+        one. None otherwise. Pure."""
+        references = _oj_references(ref)
+        if len(references) > 1:
+            return f"several OJ references: {', '.join(references)}"
+        collections = _oj_values(ref, "oj_collection")
+        if len(collections) > 1:
+            names = ", ".join(value.rpartition("/")[2] for value in collections)
+            return f"several OJ collections: {names}"
+        return None
+
+    def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
+        """The reference as a fetch of this stored file would have left it: its format
+        (`fmx4` for a ZIP, but `xhtml` for a ZIP of HTML files and for any other file) and
+        Accept, as `_negotiate` sets them."""
+        fmt = "fmx4" if body.startswith(ZIP_MAGIC) and not is_xhtml_zip(body) else "xhtml"
+        return ref.model_copy(
+            update={"accept": MEDIA_TYPES[fmt], "hints": {**ref.hints, "format": fmt}}
+        )
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        return known_version(ref)
+
+    def stored_provisions(self, body: bytes) -> Sequence[NormalizedProvision]:
+        return stored_provisions(body)
+
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)
+
+    # `lawc.runs.text_check.ReadsTwice`: the texts are compared with a second reading.
+
+    @staticmethod
+    def second_reading(
+        body: bytes, shown: Iterable[second_reading.Text], deleted: Collection[str]
+    ) -> second_reading.Reading | None:
+        return second_reading.read_again(body, shown, deleted)
+
+    @staticmethod
+    def unknown_names(body: bytes) -> dict[str, int]:
+        return second_reading.unknown_names(body)
+
+    @staticmethod
+    def is_known(name: str) -> bool:
+        return second_reading.is_known(name)
+
+
+def _oj_values(ref: DocRef, key: str) -> list[str]:
+    """The distinct values of one SPARQL metadata field in a reference's hints, sorted."""
+    metadata = ref.hints.get("metadata")
+    values = metadata.get(key) if isinstance(metadata, dict) else None
+    if not isinstance(values, list):
+        return []
+    return sorted({str(value) for value in values})
+
+
+def _oj_references(ref: DocRef) -> list[str]:
+    """The distinct OJ references of a reference's metadata, normalised and sorted: the
+    series from its one `oj_collection` given to a reference without one, the number's
+    leading zeros dropped (`2026/01695` with OJ-L is `L/2026/1695`). A reference that
+    does not read as one, or lacks a series with no single collection to give it, stays
+    as it is."""
+    collections = _oj_values(ref, "oj_collection")
+    series: str | None = None
+    if len(collections) == 1:
+        name = collections[0].rpartition("/")[2]
+        if name.startswith(OJ_COLLECTION_PREFIX) and len(name) > len(OJ_COLLECTION_PREFIX):
+            series = name.removeprefix(OJ_COLLECTION_PREFIX)
+    normalised: set[str] = set()
+    for value in _oj_values(ref, "oj_reference"):
+        found = _OJ_REFERENCE.match(value)
+        given = found.group(1) or series if found is not None else None
+        if found is None or given is None:
+            normalised.add(value)
+        else:
+            normalised.add(f"{given}/{found.group(2)}/{int(found.group(3))}")
+    return sorted(normalised)
+
+
+def _in_short(error: CollectorError) -> str:
+    """The error for the run's row, cut: what happened first, then where, then the rest. A search
+    has an address of two thousand letters."""
+    if isinstance(error, FetchFailedError):
+        result = error.result
+        status = f" (HTTP {result.status})" if result.status else ""
+        where = result.url.partition("?")[0]
+        return f"{result.outcome.value}{status} for {where}: {result.reason}"[:LIST_ERROR_LENGTH]
+    return str(error)[:LIST_ERROR_LENGTH]
+
+
+def _check_dates(refs: Sequence[DocRef], skipped: Mapping[tuple[str, str], int]) -> None:
+    """A few answers lack the date for a time. Many at once mean that CELLAR's search is not
+    well or names the date otherwise, and skipping them would lose acts in silence."""
+    undated = sum(count for (reason, _), count in skipped.items() if reason == NO_START_DATE)
+    dated = {ref.native_id for ref in refs if ref.hints["class"] != ACT_CONSOLIDATED}
+    acts = undated + len(dated)
+    if undated > UNDATED_ACTS and undated > UNDATED_SHARE * acts:
+        msg = (
+            f"{undated} of {acts} acts have no date to start from: CELLAR's answers are "
+            "incomplete, or it names the date otherwise"
+        )
+        raise CollectorError(msg)
+
+
+def _expression_id(cellar_id: str, language: str) -> str:
+    """The native id of a work's document in one language."""
+    return f"{cellar_id}.{language}"
 
 
 def _body(fetched: Fetched, what: str) -> bytes:

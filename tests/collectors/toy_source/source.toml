@@ -6,6 +6,19 @@ enabled = false
 description = "A tiny JSON API used by the framework's own tests."
 schema_versions = ["toy-1", "toy-2"]
 
+[about]
+name = "Toy laws"
+country = "Nowhere"
+holds = "Toy acts"
+description = "A tiny source for the framework's own tests."
+publisher = "The tests"
+languages = ["English"]
+website = "https://www.toy.example.test"
+
+[about.types]
+act = "Toy act"
+gazette_publication = "Toy gazette item"
+
 [endpoints]
 changes = "https://toy.example.test/changes"
 all = "https://toy.example.test/all"

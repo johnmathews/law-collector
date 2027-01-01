@@ -14,6 +14,7 @@ from lawc import cli
 from lawc.api.auth import DEMO_API_KEY, DEMO_PREFIX, hash_key
 from lawc.config import get_settings
 from lawc.db.models.api import ApiKey
+from lawc.product import PRODUCT
 
 if TYPE_CHECKING:
     from tests.api.conftest import MakeClient
@@ -213,7 +214,7 @@ def test_openapi_writes_the_description(tmp_path: Path, capsys: pytest.CaptureFi
 
 def test_openapi_prints_to_stdout_by_default(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["openapi"]) == 0
-    assert json.loads(capsys.readouterr().out)["info"]["title"] == "law-collector API"
+    assert json.loads(capsys.readouterr().out)["info"]["title"] == f"{PRODUCT} API"
 
 
 def test_openapi_fails_when_the_description_cannot_be_built(

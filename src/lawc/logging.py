@@ -1,14 +1,16 @@
 """JSON-lines logging to stdout, for Loki (via Alloy) to collect.
 
 Each record is one JSON object on one line, with `ts` (UTC, ISO 8601), `level`, `logger`
-and `msg`, plus any `extra={...}` fields the caller passed.
+and `msg`, plus any `extra={...}` fields the caller passed. A portal's key never gets
+into a line (`hide_in_logs`), also not from a library that logs what a portal answered.
 """
 
 import json
 import logging
+import re
 import sys
 from datetime import UTC, datetime
-from typing import Any, TextIO
+from typing import Any, Final, TextIO
 
 # Attributes every LogRecord has; anything else on a record came from `extra=`.
 # `color_message` is uvicorn's ANSI-coloured copy of `msg`, useless in JSON.
@@ -18,6 +20,15 @@ _STANDARD_ATTRS = frozenset(
 )
 _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _HANDLER_NAME = "lawc-json"
+
+HIDDEN: Final = "[key hidden]"
+"""What stands in place of a portal's key."""
+_hidden: set[re.Pattern[str]] = set()
+
+
+def hide_in_logs(shown: re.Pattern[str]) -> None:
+    """Put `HIDDEN` in place of what `shown` matches, in every later line of this process."""
+    _hidden.add(shown)
 
 
 class JsonFormatter(logging.Formatter):
@@ -39,7 +50,12 @@ class JsonFormatter(logging.Formatter):
             payload["exc_info"] = self.formatException(record.exc_info)
         if record.stack_info:
             payload["stack_info"] = self.formatStack(record.stack_info)
-        return json.dumps(payload, default=str, ensure_ascii=False)
+        line = json.dumps(payload, default=str, ensure_ascii=False)
+        # `tuple`, as another thread may add one meanwhile. The longest first: a key that starts
+        # like another would else leave its end.
+        for shown in sorted(tuple(_hidden), key=lambda one: len(one.pattern), reverse=True):
+            line = shown.sub(HIDDEN, line)
+        return line
 
 
 def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:

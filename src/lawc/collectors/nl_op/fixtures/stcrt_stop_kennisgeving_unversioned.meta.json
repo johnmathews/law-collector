@@ -1,0 +1,95 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-31060",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-31060/1/xml/stcrt-2026-31060.xml",
+    "expression_native_id": "stcrt-2026-31060",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Ontwerp projectbesluit ter inzage en zienswijzentermijn  "
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-08-31"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "31060"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-31060"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Defensie"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEIDop.mededelingOver",
+          "",
+          "/akn/nl/officialGazette/stcrt/2026/30957/nld@2026-08-27"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Defensie"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.23/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ]
+      ]
+    },
+    "note": "A ministry's notice in STOP whose text model Kennisgeving carries no schemaversie (W40, backfill run 20). The raw file is byte-identical to the stored publication (5,086 bytes, sha256 checked). The metadata entries in hints are the repository's metadata record (metadata/metadata.xml, the record nl_op's fetch reads), as run 20 fetched and stored it, read from the blob store and parsed by parse_metadata, unedited. retrieved_at is when run 20 fetched that record."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-31060/1/xml/stcrt-2026-31060.xml",
+  "retrieved_at": "2026-12-22T10:32:15.855692+00:00",
+  "media_type": "application/xml"
+}

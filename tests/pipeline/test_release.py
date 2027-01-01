@@ -101,6 +101,15 @@ async def test_release_skips_what_a_newer_run_already_superseded(
     assert await harness.events() == before
 
 
+PORTAL_TEXT = "HTTP 500\n`lawc run other_source`\x1b[2K"
+
+
+def _command_comes_first(message: str, command: str) -> None:
+    """The source's words cannot pose as the command to copy."""
+    assert message.isprintable(), "one line, no control characters"
+    assert 0 <= message.index(command) < message.index("HTTP 500")
+
+
 async def test_release_refuses_a_run_that_is_not_held(
     harness: "PipelineHarness", fixed_verdict: "type[FixedVerdict]"
 ) -> None:
@@ -113,11 +122,11 @@ async def test_release_refuses_a_run_that_is_not_held(
         await release_run(factory, published.run_id)
 
     quarantined = await harness.publish_items(
-        harness.document("B"), provider=fixed_verdict(RunVerdict.QUARANTINED, "null rate 100%")
+        harness.document("B"), provider=fixed_verdict(RunVerdict.QUARANTINED, PORTAL_TEXT)
     )
-    with pytest.raises(ReleaseRefusedError, match=r"quarantined \(null rate 100%\)") as refused:
+    with pytest.raises(ReleaseRefusedError, match="it is quarantined") as refused:
         await release_run(factory, quarantined.run_id)
-    assert "lawc run toy_source" in str(refused.value)
+    _command_comes_first(str(refused.value), "`lawc run toy_source`")
 
     running = await harness.run(harness.document("C"), status=RunStatus.RUNNING)
     with pytest.raises(ReleaseRefusedError, match="still running"):
@@ -128,10 +137,18 @@ async def test_release_refuses_a_run_that_is_not_held(
         await release_run(factory, unjudged)
 
     blocked = await harness.publish_items(
-        harness.document("E"), provider=fixed_verdict(RunVerdict.BLOCKED, "WAF challenge")
+        harness.document("E"), provider=fixed_verdict(RunVerdict.BLOCKED, PORTAL_TEXT)
     )
-    with pytest.raises(ReleaseRefusedError, match="blocked"):
+    with pytest.raises(ReleaseRefusedError, match="it is blocked") as refused:
         await release_run(factory, blocked.run_id)
+    _command_comes_first(str(refused.value), "`lawc run toy_source`")
+    assert "`lawc rates` shows" in str(refused.value), "a closed portal does not open by itself"
+
+
+def test_a_failed_release_names_its_command_before_the_cause() -> None:
+    failed = PublishFailedError(7, PORTAL_TEXT)
+    _command_comes_first(str(failed), "`lawc release 7`")
+    assert failed.why == PORTAL_TEXT
 
 
 async def test_a_release_that_cannot_publish_leaves_the_run_held(

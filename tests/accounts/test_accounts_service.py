@@ -1,11 +1,13 @@
 """Accounts in the database: creating them, passwords, sign-in and its throttling."""
 
+import traceback
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from argon2 import PasswordHasher
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.accounts import passwords, service
@@ -21,6 +23,7 @@ from lawc.accounts.service import (
 from lawc.accounts.sessions import session_for, start_session
 from lawc.config import Settings
 from lawc.db.models.accounts import Account, LoginAttempt
+from lawc.db.session import create_engine, create_session_factory
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -337,3 +340,25 @@ async def test_the_demo_email_is_recognised_however_the_setting_is_written(
     assert (await _attempt(sessions, local, *login)).outcome is SignInOutcome.SIGNED_IN
     other = make_settings(env="test", demo_email=" Demo@Example.COM ")
     assert (await _attempt(sessions, other, *login)).outcome is SignInOutcome.REFUSED
+
+
+@pytest.mark.parametrize("held", ["ana@example.com", IP])
+async def test_a_sign_in_that_cannot_start_is_named_without_what_was_typed(
+    held: str, fresh_database_url: str, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    settings = Settings(_env_file=None, database_url=fresh_database_url)
+    space = service._EMAIL_LOCKS if "@" in held else service._CLIENT_LOCKS
+    impatient = create_engine(settings, connect_args={"options": "-c lock_timeout=100"})
+    try:
+        async with sessions() as other:
+            await other.execute(
+                text("SELECT pg_advisory_xact_lock(:space, hashtext(:key))"),
+                {"space": space, "key": held},
+            )
+            with pytest.raises(OperationalError) as caught:
+                await _attempt(create_session_factory(impatient), settings)
+    finally:
+        await impatient.dispose()
+    logged = "".join(traceback.format_exception(caught.value))
+    assert "pg_advisory_xact_lock" in logged
+    assert held not in logged

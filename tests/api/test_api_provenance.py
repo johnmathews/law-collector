@@ -73,7 +73,7 @@ def test_the_schema_documents_every_field() -> None:
     schema = Provenance.model_json_schema()
     for name, field in schema["properties"].items():
         assert field.get("description"), name
-    assert "never the authentic" in schema["description"]
+    assert "official source" in schema["description"]
 
 
 @pytest.mark.parametrize(

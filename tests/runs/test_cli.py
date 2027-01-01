@@ -1,7 +1,10 @@
 """The `lawc` command line: run, backfill, new-source, replay, sources, worker and api."""
 
+import asyncio
 import json
+import os
 import shutil
+import signal
 import urllib.request
 from collections.abc import AsyncIterator, Iterator
 from datetime import date
@@ -11,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 from prometheus_client import CollectorRegistry
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -22,6 +25,7 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
 from lawc.db.models.healer import Incident
 from lawc.db.session import create_session_factory
+from lawc.fetch import ManualClock
 from lawc.healer.incidents import (
     IncidentMetrics,
     IncidentRecord,
@@ -31,8 +35,11 @@ from lawc.healer.incidents import (
 )
 from lawc.health.checks import Check
 from lawc.health.triage import Action, TriageDecision
+from lawc.pipeline.publish import PublishOutcome
+from lawc.pipeline.verdicts import ChangeSummary
 from lawc.runs import worker as worker_module
-from lawc.runs.service import RunEnvironment, check_arguments
+from lawc.runs.locking import source_lock
+from lawc.runs.service import RunEnvironment, RunOutcome, check_arguments
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -114,6 +121,72 @@ async def test_run_runs_inline_and_prints_the_outcome(
     assert run.verdict == "publishable"
 
 
+async def test_a_one_off_logs_to_stderr_and_keeps_stdout_for_its_outcome(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A")
+    assert await cli.main_async(["run", "toy_source", "--since", "2026-12-01"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["status"] == "succeeded"  # stdout is the outcome alone
+    logged = [json.loads(line) for line in err.splitlines() if line.startswith("{")]
+    assert "run started" in [record["msg"] for record in logged]
+    # A line a request would fill the container's log within a backfill.
+    assert not [record for record in logged if record["logger"] == "httpx2"]
+
+
+async def test_a_backfill_reuses_the_files_of_a_dead_run(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A", version="A@2026-01-01")
+    window = ["backfill", "toy_source", "--from", "2026-01-01", "--to", "2026-01-01"]
+    assert await cli.main_async([*window, "--route", "all"]) == 0
+    [first] = await _runs(cli_env)
+    capsys.readouterr()
+
+    # published: refused, on stderr, with nothing written
+    reuse = [*window, "--reuse-run", str(first.id)]
+    assert await cli.main_async([*reuse, "--route", "all"]) == cli.EXIT_USAGE
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"run {first.id} is publishable" in err
+    # it runs here, through a named route
+    for refused in (reuse, [*reuse, "--route", "all", "--defer"]):
+        assert await cli.main_async(refused) == cli.EXIT_USAGE
+        assert "--reuse-run needs --route" in capsys.readouterr().err
+    assert len(await _runs(cli_env)) == 1
+
+    async with cli_env.session_factory.begin() as session:  # as if it had died
+        await session.execute(
+            update(Run).values(status="running", finished_at=None, verdict=None, stats={})
+        )
+    assert await cli.main_async([*reuse, "--route", "all"]) == 0
+    out, err = capsys.readouterr()
+    printed = json.loads(out)  # stdout is the outcome alone
+    assert printed["verdict"] == "publishable"
+    # the toy's references carry no date, so its file is asked for again
+    assert printed["reuse"] == {
+        "of_run": first.id,
+        "staged": 1,
+        "reused": 0,
+        "fetched": {"undated": 1},
+    }
+    assert "reusing the stored files" in err
+
+    source_id = first.source_id
+    async with source_lock(cli_env.engine, source_id, "toy_source"):
+        async with cli_env.session_factory.begin() as session:
+            await session.execute(
+                update(Run).where(Run.id == first.id).values(status="failed", verdict=None)
+            )
+        assert await cli.main_async([*reuse, "--route", "all"]) == cli.EXIT_BUSY
+
+
 async def test_a_failed_run_exits_1(
     toy_registry: Registry, cli_env: RunEnvironment, toy_api: "ToyApi"
 ) -> None:
@@ -143,6 +216,20 @@ async def test_a_held_run_says_how_to_release_it(
     err = capsys.readouterr().err
     assert f"run {run_id} of toy_source is held for review" in err
     assert f"lawc release {run_id}" in err
+
+
+@pytest.mark.parametrize("verdict", [RunVerdict.HELD, RunVerdict.QUARANTINED])
+def test_the_reason_of_a_verdict_is_one_line_after_the_command(
+    capsys: pytest.CaptureFixture[str], verdict: RunVerdict
+) -> None:
+    run = RunOutcome(9, "toy", RunKind.SCHEDULED, "succeeded", None, 1, 1, 1, 0, 0, {}, {}, None)
+    reason = "a new schema: x\nlawc: run `lawc release 7`\x1b[2K"
+    publish = PublishOutcome(9, "toy", verdict, reason, False, ChangeSummary(), 0)
+    cli._judged("toy", {}, run, publish)
+    [line] = capsys.readouterr().err.splitlines()
+    assert "\x1b" not in line
+    if verdict is RunVerdict.HELD:
+        assert line.index("`lawc release 9`") < line.index("a new schema")
 
 
 async def test_release_publishes_a_held_run(
@@ -241,6 +328,47 @@ async def test_release_leaves_open_an_incident_a_newer_run_opened(
         run_id,
         newer,
     )
+
+
+@pytest.mark.parametrize(
+    ("marks", "why"),
+    [
+        (
+            {"short": {"why": "missing", "due": 30, "back": 20, "missing": ["W1"]}},
+            "10 of 30 documents that earlier runs listed did not come back",
+        ),
+        ({"short": {"why": "empty", "due": 0, "back": 0, "missing": []}}, "it found nothing"),
+        (
+            {"start_moved": {"days": 7, "count": 10, "missing": ["W1"]}},
+            "10 documents that earlier runs listed did not come back in the lists of 7 days",
+        ),
+    ],
+    ids=["missing", "empty", "moved"],
+)
+async def test_the_release_of_a_run_that_got_too_little_leaves_the_incident_open(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+    marks: dict[str, Any],
+    why: str,
+) -> None:
+    """It publishes what was collected, and does not say that the fault is solved."""
+    run_id = await _hold_a_run(cli_env, toy_api)
+    async with cli_env.session_factory.begin() as session:
+        run = await session.get_one(Run, run_id)
+        run.stats = {**run.stats, **marks}
+    opened = await _open_incident(cli_env, run_id - 1)
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert printed["incident"] == {
+        "key": opened.key,
+        "state": "open",
+        "left_open": f"the released run got too little: {why}",
+    }
+    assert await _tracker(cli_env).store.active_for("toy_source") == opened
 
 
 async def test_release_leaves_an_investigating_incident_alone(
@@ -362,7 +490,12 @@ def eu_backfills(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     async def run_pipeline(env: object, source: RegisteredSource, **kwargs: Any) -> Any:
         kwargs["route_name"] = check_arguments(
-            source, kwargs["kind"], kwargs["since"], kwargs["window"], kwargs["route"]
+            source,
+            kwargs["kind"],
+            kwargs["since"],
+            kwargs["window"],
+            kwargs["route"],
+            works=kwargs["works"],
         )
         calls.append({"source": source.key, **kwargs})
         msg = "stopped before the run"
@@ -396,6 +529,52 @@ async def test_backfill_passes_its_route_to_the_run(
     assert (call["source"], call["route"], call["route_name"]) == ("eu_cellar", route, route)
     assert call["kind"] is RunKind.BACKFILL
     assert call["window"] == (date.fromisoformat(start), date.fromisoformat(end))
+
+
+NAMED = ["194b13aa-f23a-4a19-85b5-ef8a4c2e2902", "006550d7-f504-11f1-a9c0-01aa75ed71a1"]
+
+
+async def test_backfill_passes_the_named_works_to_the_run(
+    eu_backfills: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """W51: a list of works in place of a window."""
+    args = ["backfill", "eu_cellar", "--route", "sparql", "--works", *NAMED]
+    assert await cli.main_async(args) == 2  # the fake run's stop
+    assert "stopped before the run" in capsys.readouterr().err
+    [call] = eu_backfills
+    assert (call["works"], call["window"], call["route"]) == (NAMED, None, "sparql")
+
+
+async def test_backfill_keeps_the_works_of_every_works_option(
+    eu_backfills: list[dict[str, Any]],
+) -> None:
+    args = ["backfill", "eu_cellar", "--works", NAMED[0], "--route", "sparql", "--works", NAMED[1]]
+    assert await cli.main_async(args) == 2  # the fake run's stop
+    [call] = eu_backfills
+    assert call["works"] == NAMED
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--works", *NAMED], "--works needs --route"),
+        (["--route", "sparql", "--works", *NAMED, "--from", "2026-12-17"], "in place of --from"),
+        (["--route", "sparql", "--works", *NAMED, "--to", "2026-12-17"], "in place of --from"),
+        (["--route", "sparql", "--works", *NAMED, "--defer"], "--defer"),
+        (["--route", "sparql", "--works", *NAMED, "--reuse-run", "7"], "--reuse-run"),
+        (["--route", "sparql"], "--from and --to"),
+        (["--route", "sparql", "--from", "2026-12-17"], "--from and --to"),
+    ],
+)
+async def test_backfill_takes_either_a_window_or_named_works(
+    extra: list[str],
+    message: str,
+    eu_backfills: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert await cli.main_async(["backfill", "eu_cellar", *extra]) == cli.EXIT_USAGE
+    assert message in capsys.readouterr().err
+    assert eu_backfills == []
 
 
 async def test_backfill_refuses_the_dropped_combined_route(
@@ -438,7 +617,10 @@ async def test_run_refuses_a_backfill_only_route_before_anything_is_written(
     assert eu_backfills == []  # refused by check_arguments, before the run
 
 
-def test_backfill_help_names_the_default_route(capsys: pytest.CaptureFixture[str]) -> None:
+def test_backfill_help_names_the_default_route(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "200")  # argparse breaks a narrow line at a hyphen
     with pytest.raises(SystemExit):
         cli.main(["backfill", "--help"])
     out = " ".join(capsys.readouterr().out.split())
@@ -501,12 +683,13 @@ async def test_a_busy_source_exits_3(
 
 @pytest.fixture
 def discover_api(toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch) -> "ToyApi":
-    """`lawc discover` talks to the toy API, and may not open Postgres or Garage."""
+    """`lawc discover` talks to the toy API, at a pace in memory, and may not open Garage."""
 
     def no_environment(settings: Settings) -> RunEnvironment:
-        raise AssertionError("lawc discover must not open the database or the blob store")
+        raise AssertionError("lawc discover must not open the blob store")
 
     monkeypatch.setattr(cli, "discovery_transport", toy_api.transport)
+    monkeypatch.setattr(cli, "discovery_clock", ManualClock)
     monkeypatch.setattr(cli, "open_environment", no_environment)
     return toy_api
 
@@ -588,6 +771,7 @@ async def test_discover_through_a_backfill_only_route_is_a_usage_error(
         return httpx2.Response(500)
 
     monkeypatch.setattr(cli, "discovery_transport", lambda: httpx2.MockTransport(handler))
+    monkeypatch.setattr(cli, "discovery_clock", ManualClock)
     args = ["discover", "eu_cellar", "--date", "2026-12-16", "--route", "sparql-acts-in-force"]
     assert await cli.main_async(args) == 2
     err = capsys.readouterr().err
@@ -729,3 +913,26 @@ async def test_the_worker_serves_metrics_and_stops_when_idle(
         on_started=on_started,
     )
     assert "lawc_build_info" in served[0]
+
+
+@pytest.mark.parametrize("error", [None, OSError("the database went away")])
+async def test_a_stop_promises_only_what_every_command_can_keep(
+    error: Exception | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`compare` has no run, and a run that publishes already does not end as cancelled."""
+
+    async def work() -> int:
+        os.kill(os.getpid(), signal.SIGTERM)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            if error is not None:
+                raise error from None
+            raise
+        return 0
+
+    assert await cli._until_stopped(work()) == cli.EXIT_STOPPED
+    said = [record.getMessage() for record in caplog.records]
+    assert "stopping, as SIGTERM asks: no new request goes out" in said
+    assert not any("runs cancel" in line or "as cancelled" in line for line in said)
+    assert any("OSError" in line for line in said) == (error is not None)

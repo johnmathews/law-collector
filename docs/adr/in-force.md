@@ -12,13 +12,15 @@
 > CI fails if one is missing (`scripts/check_adr_digest.py`). A new ADR updates
 > this file in the same pull request.
 
-Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017.
+Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017, and
+2026-12-28 for 0020,
+2026-12-29 for 0021, 2026-12-31 for the product's name (0013), and 2027-01-01 for 0022 and 0023.
 
 ## 1. Toolchain and code
 
 - **Python 3.13, uv, ruff, mypy strict on `src/`, pytest and coverage.** ([0001](0001-python-and-uv-toolchain.md))
 - **SQLAlchemy 2 in async mode, Alembic migrations with tested downgrades, psycopg 3.** One linear chain of migrations. ([0002](0002-sqlalchemy-and-alembic.md))
-- **The package and CLI are `lawc`.** The repository and image use the working name law-collector until the product has a name. ([0013](0013-package-name-lawc.md))
+- **The package and CLI are `lawc`.** The repository and image keep the working name law-collector. The product has been called Constanto since 2026-12-31, and renaming them has not been decided. ([0013](0013-package-name-lawc.md))
 
 - **In force:** 0001, 0002, 0013
 
@@ -31,12 +33,14 @@ Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 00
 
 ## 3. Collection
 
-- **Collectors use official machine interfaces only, through the fetch layer `lawc.fetch`.** No HTML scraping and no circumvention of bot protection. Self-healing switches API routes. ([0005](0005-httpx-fetch-layer-official-apis.md))
+- **Every collector goes through the fetch layer `lawc.fetch`.** ([0005](0005-httpx-fetch-layer-official-apis.md))
+- **The official interface comes first; web pages are a fallback** when there is none or it is inconsistent. Never around bot protection or a login, never against `robots.txt` or terms. A person decides on each page route, and the repair agent adds none. No page route is built yet. Replaced: 0005 (never read web pages) → 0022. ([0022](0022-web-pages-as-a-fallback.md))
 - **The fetch layer's HTTP client is httpx2,** the maintained successor of httpx; tests mock it with `MockTransport`. Replaced: 0005 §2 (httpx) → 0014. ([0014](0014-httpx2-http-client.md))
+- **Every process keeps one pace per portal, in Postgres.** `source.toml` holds the start rate and a ceiling, a refusal closes the portal for every process, and only the owner raises a rate. ([0020](0020-shared-pace-per-portal.md))
 - **NL gazettes: national collections and parliamentary papers only.** Municipal, provincial and water board gazettes are excluded. ([0011](0011-nl-gazette-scope-national.md))
 - **EU: metadata in all 24 languages, full text in nl, en, de and fr.** ([0012](0012-eu-languages.md))
 
-- **In force:** 0011, 0012, 0014
+- **In force:** 0011, 0012, 0014, 0020, 0022
 - **In force in part:** 0005
 
 ## 4. Data and change
@@ -60,5 +64,12 @@ Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 00
 - **Claude Agent SDK in an owned container.** Egress only through a proxy that allows `api.anthropic.com` and injects the key. No secrets in the container. Output is a patch, host code opens the PR, and the owner approves. ([0009](0009-repair-agent-agent-sdk-owned-container.md))
 - **Hard cap of $50 a month, checked before each session, with a Pushover alert at the cap.** ([0010](0010-agent-budget-cap.md))
 - **The sandbox: a runner with no network at all, one egress proxy per session, and a stdio tool channel.** The proxy alone holds the key, forwards only `/v1/messages` to `api.anthropic.com`, refuses server-side tools and meters the session's spend; each session reserves its cap in Postgres before it starts. ([0015](0015-repair-agent-sandbox.md))
+- **Only the agent gate may use Docker.** A small service without network or secrets, which accepts `repair` and `replay`, decides everything about the containers itself, and keeps its own count of the month's money. The worker has no access to Docker. ([0021](0021-agent-gate.md))
 
-- **In force:** 0009, 0010, 0015
+- **In force:** 0009, 0010, 0015, 0021
+
+## 7. Deployment
+
+- **Merging builds, and a deploy is a step of its own.** `release.yml` tags each build `main` and `sha-<short sha>`. `latest`, which the home server deploys, moves on a merge only while the repository variable `AUTO_DEPLOY` is `true`; otherwise `deploy.yml` moves it on request. ([0023](0023-deploy-on-request.md))
+
+- **In force:** 0023

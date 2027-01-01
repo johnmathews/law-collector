@@ -2,26 +2,40 @@
 
 Each collector package holds a `source.toml` next to its code. It says where the source
 is (`endpoints`), how politely to talk to each host (`hosts`, mapped one to one onto the
-fetch layer's `HostPolicy`), when to run (`schedule`), what a normal run looks like
-(`health`), the licence and takedown duties (`licence`), and the file-format versions
-the collector understands (`schema_versions`, F15). docs/collectors.md has an annotated
-example.
+fetch layer's `HostPolicy`), what it holds, in plain words (`about`), when to run
+(`schedule`), what a normal run looks like (`health`), the licence and takedown duties
+(`licence`), and the file-format versions
+the collector understands (`schema_versions`, F15) and those it names but deliberately
+refuses (`refused_schema_versions`). docs/collectors.md has an annotated example.
 """
 
 import tomllib
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from lawc.collectors.base import REQUIRED_FIELD_PATHS
 from lawc.fetch import HostPolicy
 
-_STRICT = ConfigDict(frozen=True, extra="forbid")
+# The outermost model decides whether an error repeats what the file says: it does not
+# (`lawc.fetch.policy`).
+_STRICT = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 SOURCE_KEY_PATTERN = r"^[a-z][a-z0-9_]*$"
+OTHER_TYPE = "other"
+"""What the dashboards call every work type that `about.types` does not name."""
+_Text = Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
 
 
 class SourceConfigError(ValueError):
@@ -32,10 +46,13 @@ class Schedule(BaseModel):
     """When the source's periodic run starts, and how far back discovery looks.
 
     - `cron`: a five-field cron expression, read in `timezone` (default UTC).
-    - `overlap_hours`: a scheduled run discovers from the last successful run's start
-      minus this overlap, so a late-published change is not missed (the NL event files
-      are read for D-1 and D-2).
+    - `overlap_hours`: a scheduled run discovers from the start of the last published run
+      on the primary route minus this overlap, so a late-published change is not missed
+      (the NL event files are read for D-1 and D-2).
     - `initial_lookback_days`: how far back the very first run looks.
+    - `look_back_days`: after its normal documents, a run also reads the works changed in
+      these last days, and collects each document that is not stored yet
+      (`lawc.runs.look_back`). 0, the default: it does not.
     """
 
     model_config = _STRICT
@@ -44,6 +61,7 @@ class Schedule(BaseModel):
     timezone: str = "UTC"
     overlap_hours: float = Field(default=48.0, ge=0)
     initial_lookback_days: int = Field(default=2, ge=1)
+    look_back_days: int = Field(default=0, ge=0, le=60)
 
     @field_validator("cron")
     @classmethod
@@ -98,6 +116,44 @@ class Health(BaseModel):
         return self
 
 
+class About(BaseModel):
+    """What the source is, in plain English, for the owner's dashboards (docs/health.md §7.2).
+
+    `name` and `holds` are short because each has one line in a table with every source.
+    `types` gives each work type an English name; the dashboards count any other type under
+    `OTHER_TYPE`. The API does not return any of this.
+    """
+
+    model_config = _STRICT
+
+    name: _Text = Field(max_length=45)
+    country: _Text
+    holds: _Text = Field(max_length=60)
+    description: _Text
+    publisher: _Text
+    languages: tuple[_Text, ...] = Field(min_length=1)
+    website: str
+    types: dict[_Text, _Text] = Field(min_length=1)
+
+    @field_validator("website")
+    @classmethod
+    def _website_is_a_url(cls, value: str) -> str:
+        return _http_url(value)
+
+    @field_validator("types")
+    @classmethod
+    def _other_is_not_a_type(cls, types: dict[str, str]) -> dict[str, str]:
+        if OTHER_TYPE in types:
+            msg = f"{OTHER_TYPE!r} stands for every type without a name"
+            raise ValueError(msg)
+        return types
+
+    @property
+    def site(self) -> str:
+        """The website's host, as people write it."""
+        return str(urlsplit(self.website).hostname).removeprefix("www.")
+
+
 class Licence(BaseModel):
     """The reuse licence, the attribution text clients must show, and the takedown policy."""
 
@@ -112,7 +168,7 @@ class Licence(BaseModel):
 def _http_url(value: str) -> str:
     parts = urlsplit(value)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
-        msg = f"endpoints must be http(s) URLs, got {value!r}"
+        msg = f"must be an http(s) URL, got {value!r}"
         raise ValueError(msg)
     return value
 
@@ -126,8 +182,20 @@ class SourceConfig(BaseModel):
     name: str = Field(min_length=1)
     jurisdiction: str = Field(min_length=1)
     enabled: bool = True
+    collect_only: bool = False
+    """The source's runs keep each day's answers and publish nothing (`lawc.runs.collect_only`),
+    so it may come without a reader. Clients do not see it (`is_public`)."""
+    read_copies: bool = False
+    """Only beside `collect_only`: its copies are being read and published (`lawc read-copies`), so
+    clients see it. Its daily runs still only keep copies."""
     description: str | None = None
-    schema_versions: tuple[str, ...] = Field(min_length=1)
+    schema_versions: tuple[str, ...]
+    """What `parse` understands. Empty only for a source that is not read yet."""
+    refused_schema_versions: tuple[str, ...] = ()
+    """Versions the collector names but refuses on purpose: `parse` raises for them, so a
+    file counts as a parse failure, not as drift. Each needs a `parse_error` fixture
+    (`contract.check_fixtures`), and no name may be in both lists."""
+    about: About
     endpoints: dict[str, str] = Field(default_factory=dict)
     hosts: dict[str, HostPolicy] = Field(min_length=1)
     schedule: Schedule
@@ -149,6 +217,43 @@ class SourceConfig(BaseModel):
             msg = f"host names must be lowercase: {', '.join(upper)}"
             raise ValueError(msg)
         return hosts
+
+    @property
+    def is_public(self) -> bool:
+        """Whether documents of it are published, by its daily runs or by reading its copies: it
+        has a reader and fixtures, and clients see it. `collect_only` says what a daily run does."""
+        return not self.collect_only or self.read_copies
+
+    @model_validator(mode="after")
+    def _copies_are_kept_before_they_are_read(self) -> Self:
+        if self.read_copies and not self.collect_only:
+            msg = (
+                "read_copies = true is only for a source with collect_only = true: one that "
+                "publishes what it collects keeps no copies. Take both lines away together"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _a_source_that_publishes_is_read(self) -> Self:
+        if not self.schema_versions and self.is_public:
+            msg = (
+                "schema_versions is empty: name each file format that the reader understands. Only "
+                "a source with collect_only = true and without read_copies can come without"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _refused_versions_are_not_declared(self) -> Self:
+        both = sorted(set(self.schema_versions) & set(self.refused_schema_versions))
+        if both:
+            msg = (
+                "schema versions both declared and refused (schema_versions and "
+                f"refused_schema_versions): {', '.join(both)}"
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _endpoints_have_policies(self) -> Self:

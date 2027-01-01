@@ -1,0 +1,24 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://schema.sdu.nl/schemas/koop/xsd/op-xsd-transitie/extern/2014-05-15/op-xsd-2014-05-15.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/stcrt-2019-66458-n1/metadata.xml" />
+  </metadata>
+  <kop>
+    <titel>STAATSCOURANT</titel>
+    <subtitel>Officiële uitgave van het Koninkrijk der Nederlanden sinds 1814.</subtitel>
+  </kop>
+  <staatscourant>
+    <kop>
+      <titel>Rectificatie van ‘Inreisverboden vreemdelingen, Immigratie- en Naturalisatiedienst (IND)’, Staatscourant nr. 66458, d.d. 2 december 2019</titel>
+    </kop>
+    <circulaire>
+      <circulaire-tekst>
+        <tekst status="goed">
+          <al>In de <extref soort="document" doc="stcrt-2019-66458" status="actief">Staatscourant van 2 december 2019, nr. 66458</extref>, is onder het kopje ‘Inreisverboden vreemdelingen, Immigratie- en Naturalisatiedienst (IND)’ het volgende bericht gepubliceerd.</al>
+          <al>De kennisgeving die hier was gepubliceerd is verwijderd om redenen van privacy op verzoek van de publicerende organisatie.</al>
+          <al>De beschikking van 27 november 2019 waarbij aan betrokkene een inreisverbod was opgelegd, is bij beschikking van de Staatssecretaris van Justitie en Veiligheid, d.d. 14 mei 2021, herroepen. Het inreisverbod is daarbij opgeheven.</al>
+        </tekst>
+      </circulaire-tekst>
+    </circulaire>
+  </staatscourant>
+</officiele-publicatie>
