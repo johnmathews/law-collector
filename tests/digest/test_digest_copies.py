@@ -218,6 +218,13 @@ def test_a_run_that_never_could_be_complete_is_not_gone_on_from(why: str, says: 
     )
 
 
+def test_the_email_says_what_a_collector_found_missing() -> None:
+    """Each request had its answer, so the run succeeded (`BaseCollector.gaps`)."""
+    gaps = ("the glossary is not there", "the list names 1 chapters, and at least 9 are expected")
+    problem = only(copies(copied(1, 28), copied(2, 4, *gaps)))
+    assert problem.text.startswith(f"Today's copy is not complete: {gaps[0]} and {gaps[1]}. ")
+
+
 def test_a_first_copy_has_a_container_of_its_own_and_goes_on_on_any_day() -> None:
     """It can take days, and the worker makes one run at a time."""
     found = copies(copied(1, 4, status=S.FAILED))

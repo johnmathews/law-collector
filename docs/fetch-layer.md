@@ -196,10 +196,13 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 | at least 3 server errors or requests without an answer, and at least 1 in 5 requests, in this five-minute slot and the one before | the rate goes back | by itself |
 
 - **"Goes back" in a trial:** to the last rate that held. The trial ends.
-- **"Goes back" outside a trial:** to half the rate, until an hour has passed without a sign. More
-  signs start the hour again and do not halve again.
-- **After a change, signs count again after 10 minutes,** so one problem counts once. A refusal
-  always counts.
+- **"Goes back" outside a trial,** until an hour has passed without a sign. More signs start the hour again.
+  - **After a 429 or a `Retry-After`:** by 20%. A rate of 60 goes to 48. A further one in that hour takes 20%
+    off again: 38, then 30. It never goes below half. The owner chose this on 2027-01-01, for every portal.
+  - **After server errors or no answers:** to half at once.
+- **After a change, signs count again after 10 minutes,** so one problem counts once. Two always count: a refusal, and
+  server errors while the host is slow but above half. Those take it to half at once.
+- **A 503 with a `Retry-After` is a limit, and no server error:** the host says when to come back, so it costs 20%.
 - **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
 - **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
   there, with the reason: a portal may send its visitors to a check on another host.
@@ -427,10 +430,10 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_results_total` | `host`, `outcome` | one per `fetch`, by outcome |
 | `lawc_fetch_unverified_total` | `source` | documents a run kept as `unverified` ([§4.1](#41-declared-hashes-and-integrity)); set by the run (`lawc.runs.service`), which knows the source |
 | `lawc_fetch_host_closed` | `portal` | 1 while the host is closed, else 0 |
-| `lawc_fetch_host_rate` | `portal` | the rate set, in requests a minute. At half speed the host is asked at half of it, and the state says so |
+| `lawc_fetch_host_rate` | `portal` | the rate set, in requests a minute. A host that is slowed is asked at less, and the state says so |
 | `lawc_fetch_host_reached` | `portal` | requests a minute over the last 24 hours' five-minute slots that had any; 0 without |
 | `lawc_fetch_host_ceiling` | `portal` | the highest rate the owner can set |
-| `lawc_fetch_host_state` | `portal`, `state` | 1 for one of `normal`, `trial`, `half speed until …`, `paused until …` and `closed` |
+| `lawc_fetch_host_state` | `portal`, `state` | 1 for one of `normal`, `trial`, `half speed until …` (or `80% speed until …`), `paused until …` and `closed` |
 | `lawc_fetch_host_problems` | `portal`, `kind`, `day` | the problems in the record (`fetch_issue`) of each of the last seven days in Amsterdam, today included, each counted once: `server_error`, `no_answer`, `told_to_wait` (a 429), `refused` or `other`; 0 for a day without |
 | `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
 | `lawc_fetch_trial_result` | `portal`, `said` | 1 from six minutes until three hours after a trial held or ended, with the message for the owner; absent while the host is closed |

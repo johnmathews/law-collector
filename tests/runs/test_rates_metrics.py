@@ -149,6 +149,8 @@ HOUR = timedelta(hours=1)
         ({}, "normal"),
         ({"rate_per_minute": 48, "trial_since": -HOUR}, "trial"),
         ({"trial_since": -HOUR, "slow_until": HOUR}, r"half speed until TIME"),
+        ({"slow_until": HOUR, "slow_percent": 80}, r"80% speed until TIME"),
+        ({"slow_until": HOUR, "slow_percent": 50}, r"half speed until TIME"),
         ({"slow_until": -HOUR, "paused_until": -HOUR}, "normal"),
         ({"slow_until": HOUR, "paused_until": 2 * HOUR}, r"paused until TIME"),
         ({"closed_at": -HOUR, "paused_until": HOUR}, "closed"),

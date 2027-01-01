@@ -311,6 +311,7 @@ def test_the_sources_have_the_owners_names() -> None:
         "eu_cellar": "EU legislation and the Official Journal",
         "nl_bwb": "Dutch laws and regulations",
         "nl_op": "Dutch gazettes and parliamentary papers",
+        "uk_fca_handbook": "FCA Handbook and technical standards",
     }
 
 

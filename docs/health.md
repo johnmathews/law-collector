@@ -682,7 +682,7 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
   - *What went wrong?* Bars per day: runs by result, and documents that failed or are unverified.
   - *How fast is each portal asked?* A table: each portal's state, when it was last asked, the rate
     set, the rate reached over 24 hours, the ceiling and the problems of seven days. Then the requests
-    and the problems per day, and a graph per portal of the rate set (dashed; at half speed the state
+    and the problems per day, and a graph per portal of the rate set (dashed; when it is slowed the state
     says so) and the rate reached, on a scale that ends at its ceiling. A new portal gets its graph by
     itself. `lawc_fetch_host_reached` is 0 when no request was recorded in 24 hours, which is not a
     rate: the page says "none recorded" and draws no line. That is also so while a run collects on

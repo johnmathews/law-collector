@@ -166,6 +166,31 @@ def source(toy: RegisteredSource) -> RegisteredSource:
 # --- one run ------------------------------------------------------------------------- #
 
 
+async def test_what_the_collector_found_missing_makes_a_copy_incomplete(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every request had its answer, but the list was too short (`BaseCollector.gaps`)."""
+    toy_api.add("A")
+    discover = source.collector_class.discover
+    missing = ["the list is too short"]
+
+    async def short(self: Any, since: datetime, *, route: str | None = None) -> Any:
+        async for ref in discover(self, since, route=route):
+            yield ref
+        self.gaps.extend(missing)
+
+    monkeypatch.setattr(source.collector_class, "discover", short)
+    first = await collect(run_env, source)
+    assert (first.run.status, first.complete) == (RunStatus.SUCCEEDED, False)
+    assert first.copies["why"] == ["the list is too short"]
+    missing.clear()
+    second = await collect(run_env, source)
+    assert (second.complete, second.copies["goes_on_from"]) == (True, [first.run.run_id])
+
+
 async def test_a_run_keeps_each_answer_and_publishes_nothing(
     run_env: RunEnvironment,
     source: RegisteredSource,

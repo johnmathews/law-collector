@@ -2439,7 +2439,7 @@
       "id": 18,
       "type": "table",
       "title": "Portals now (requests a minute)",
-      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last 24 hours while requests went out, and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details. None recorded: no request went out, or a run on an older version of law-collector is asking, which does not record its requests.",
+      "description": "The rate set (at 80% speed, or at half speed, a portal is asked at that part of it), the rate reached over the last 24 hours while requests went out, and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details. None recorded: no request went out, or a run on an older version of law-collector is asking, which does not record its requests.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2616,9 +2616,9 @@
                   {
                     "type": "regex",
                     "options": {
-                      "pattern": "^(half speed until .+)$",
+                      "pattern": "^((?:half|[0-9]+%) speed until .+)$",
                       "result": {
-                        "text": "\u00bd $1",
+                        "text": "\u2193 $1",
                         "color": "orange",
                         "index": 2
                       }

@@ -330,7 +330,9 @@ WINDOW = (date(2025, 12, 16), date(2026, 6, 15))
 WORK = "073cdea4-7056-4a11-be6d-fdeea2993000"
 
 
-@pytest.mark.parametrize("source", list(REGISTRY), ids=lambda one: one.key)
+@pytest.mark.parametrize(
+    "source", [one for one in REGISTRY if _Routes.of(one).backfill], ids=lambda one: one.key
+)
 def test_lawc_takes_the_command_that_starts_a_backfill_again(source: RegisteredSource) -> None:
     """Whatever route its row has: one started without `--route` has the source's daily route."""
     routes = _Routes.of(source)
@@ -839,7 +841,7 @@ async def test_the_portals_that_are_closed_now(
 
 
 def test_every_source_we_collect_has_a_short_name() -> None:
-    enabled = {source.key for source in Registry.discover().enabled()}
-    assert enabled == NAMES.keys()
+    assert set(Registry.discover().keys()) == NAMES.keys()
+    assert NAMES["uk_fca_handbook"] == "FCA Handbook"
     names = [info.name for info in source_infos(Registry.discover())]
     assert "Dutch laws" in names and len(set(names)) == len(names)

@@ -601,9 +601,13 @@ class NoFetchState:
         return None
 
 
-KeptAnswers = Callable[[str, str, str, ExpectedDigests | None], Awaitable[Fetched | None]]
+Usable = Callable[[Fetched], bool]
+"""Whether an answer that is stored already can be used again."""
+KeptAnswers = Callable[
+    [str, str, str, ExpectedDigests | None, Usable | None], Awaitable[Fetched | None]
+]
 """Gives the answer to a request (its address, key and variant, and the declared hashes) that is
-stored already, or None to have it sent."""
+stored already, and is usable if the caller says what that means. Or None to have it sent."""
 
 
 class SourceHttp:
@@ -665,7 +669,7 @@ class SourceHttp:
         fetcher, store = self._online(url)
         variant = fetcher.variant(url, headers)
         if self.kept is not None:
-            had = await self.kept(url, request_key(url), variant, expected)
+            had = await self.kept(url, request_key(url), variant, expected, None)
             if had is not None:
                 return had
         prior = await self._state.prior(url) if conditional and not variant else None
@@ -695,14 +699,15 @@ class SourceHttp:
             )
         return Fetched(result=result, body=body)
 
-    async def post_json(self, url: str, body: object) -> Fetched:
+    async def post_json(self, url: str, body: object, *, usable: Usable | None = None) -> Fetched:
         """POST `body` as JSON to `url`, for a question that changes nothing at the portal: it
         can be sent twice (`Fetcher.post_json`). Failures are results; check `Fetched.ok`.
 
-        `Fetched.snapshot(ref)` makes the answer a document's raw snapshot."""
+        `Fetched.snapshot(ref)` makes the answer a document's raw snapshot. `usable` judges an
+        answer that an earlier run has: when it says no, the portal is asked again."""
         fetcher, _ = self._online(url)
         if self.kept is not None:
-            had = await self.kept(url, request_key(url, body), "", None)
+            had = await self.kept(url, request_key(url, body), "", None, usable)
             if had is not None:
                 return had
         result = await fetcher.post_json(url, body)
@@ -965,6 +970,10 @@ class BaseCollector(ABC):
         self.skipped: Counter[str] | None = None
         """Works that discovery saw and left out, per reason, for the run's row. None: this
         collector does not say, which is not the same as none skipped."""
+        self.gaps: list[str] = []
+        """What the collector knows to be missing from a daily copy, though each request had its
+        answer: each makes the copy incomplete, and is a reason in `stats.copies.why`. The daily
+        email puts it after "Today's copy is not complete:". For `collect_only` runs alone."""
 
     @abstractmethod
     def routes(self) -> Sequence[Route]:

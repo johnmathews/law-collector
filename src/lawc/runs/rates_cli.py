@@ -105,7 +105,7 @@ async def run_rates(
                 message = f"{host}: {old} to {args.rate} a minute."
                 if row.trial_since is not None:
                     message += " This is a trial: it holds after 24 hours of collecting."
-                message += _half_speed(row)
+                message += _slowed(row)
             elif command == "close":
                 row = await rates.close(session, host, policy, **said)
                 message = f"{host} is closed. {rules.open_command(row, policy)} opens it."
@@ -128,7 +128,7 @@ async def run_rates(
                 message = f"{host}: the pause until {when(until or _now())} is over ({asked})."
                 if row.closed_at is not None:
                     message += " The portal is still closed."
-                message += _half_speed(row)
+                message += _slowed(row)
                 message += " A run that stopped because of the pause has to be started again."
             else:
                 await rates.note(session, host, **said)
@@ -157,10 +157,10 @@ async def run_rates(
         await engine.dispose()
 
 
-def _half_speed(row: FetchHost) -> str:
+def _slowed(row: FetchHost) -> str:
     if row.slow_until is None or not rules.is_slow(row, _now()):
         return ""
-    return f" Half speed until {when(row.slow_until)}, as before."
+    return f" {rules.speed(row).capitalize()} until {when(row.slow_until)}, as before."
 
 
 def _now() -> datetime:
@@ -244,7 +244,7 @@ def state(line: HostRate) -> str:
     if row.paused_until is not None and row.paused_until > line.now:
         parts.append(f"paused until {when(row.paused_until)}, as it asked: {row.pause_reason}")
     if row.slow_until is not None and rules.is_slow(row, line.now):
-        parts.append(f"half speed until {when(row.slow_until)}")
+        parts.append(f"{rules.speed(row)} until {when(row.slow_until)}")
     base = rules.set_or_start_rate(row, policy)
     if row.rate_per_minute is not None and row.rate_per_minute != base:
         parts.append(f"the rate set, {row.rate_per_minute}, is out of bounds: start rate used")

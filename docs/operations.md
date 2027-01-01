@@ -495,7 +495,8 @@ every change, newest first (`--last N`, 20 by default):
   A trial counts only the busy slots, so its hours can be lower.
 - **`half within` and `95% within`** are times to the first byte, rounded up to 0.25, 0.5, 1, 2, 5, 10,
   30 or 60 seconds. A rate whose times are clearly longer than those of the rate below it is too fast.
-- **A rate that nobody set,** such as 24, is half speed.
+- **A rate that nobody set** belongs to a portal that is slowed: 38 or 24 of a rate of 48, say
+  ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 
 **The alert "portal closed"** means that a portal answered with a bot check, a login page, or
 a 401, 402 or 403, or that somebody closed it. Every process has stopped asking it.
@@ -616,8 +617,9 @@ every other source. So make it beside the worker, and only then put the source o
 by then, three times at most. Act on the same day:
 
 1. `lawc rates` shows whether the portal is closed. Look at its page first, then open it (§2.1).
-2. `lawc-prod run <source>` goes on from today's run, and asks only for what is missing. It prints `why` when the copy is
-   still not complete: a request without an answer, or a document that could not be fetched.
+2. `lawc-prod run <source>` goes on from today's run, and asks only for the lists, what is missing, and what came back
+   unusable. It prints `why` when the copy is still not complete: a request without an answer, a document that could
+   not be fetched, or a gap that the collector found, such as a list that is far too short.
 3. The same document without an answer day after day keeps every copy incomplete, and the alert goes on. The other
    documents are kept all the same. The collector has to leave that one out.
 

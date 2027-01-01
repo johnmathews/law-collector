@@ -445,7 +445,8 @@ def test_the_portals_row_reads_metrics_and_labels_that_the_worker_exposes() -> N
     [
         ("normal", "✓ normal"),
         ("trial", "● trial"),
-        ("half speed until 28 Dec 18:40 CET", "½ half speed until 28 Dec 18:40 CET"),
+        ("half speed until 28 Dec 18:40 CET", "↓ half speed until 28 Dec 18:40 CET"),
+        ("80% speed until 28 Dec 18:40 CET", "↓ 80% speed until 28 Dec 18:40 CET"),
         ("paused until 28 Dec 18:40 CET", "‖ paused until 28 Dec 18:40 CET"),
         ("closed", "✕ closed"),
     ],

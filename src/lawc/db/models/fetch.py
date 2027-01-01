@@ -15,7 +15,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, ForeignKey, Identity, Index, func, text
+from sqlalchemy import CheckConstraint, ForeignKey, Identity, Index, SmallInteger, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lawc.db.models.base import Base, text_enum
@@ -37,8 +37,9 @@ class FetchHost(Base):
     trial_since: Mapped[datetime | None]
     # When the rate last changed: signs of strain count again ten minutes later.
     changed_at: Mapped[datetime | None]
-    # Half speed until then.
+    # Slower until then, at this part of the rate; empty: half.
     slow_until: Mapped[datetime | None]
+    slow_percent: Mapped[int | None] = mapped_column(SmallInteger)
     # The host asked for this pause (`Retry-After`).
     paused_until: Mapped[datetime | None]
     pause_reason: Mapped[str | None]
@@ -51,6 +52,7 @@ class FetchHost(Base):
 
     __table_args__ = (
         CheckConstraint("host = lower(host) AND host <> ''", name="host_lowercase"),
+        CheckConstraint("slow_percent BETWEEN 1 AND 99", name="slow_percent_in_range"),
         CheckConstraint(
             "(closed_at IS NULL) = (closed_reason IS NULL) "
             "AND (closed_at IS NULL) = (closed_by IS NULL)",
@@ -66,7 +68,7 @@ class FetchHostEventKind(StrEnum):
     SET = "set"  # the owner set a rate
     TRIAL_HELD = "trial_held"
     TRIAL_ENDED = "trial_ended"  # a sign of strain: back to the last rate that held
-    SLOWED = "slowed"  # a sign of strain outside a trial: half speed
+    SLOWED = "slowed"  # a sign of strain outside a trial: a lower rate
     PAUSED = "paused"  # the host asked for a pause
     RESUMED = "resumed"  # the owner ended that pause early
     CLOSED = "closed"

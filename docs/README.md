@@ -28,6 +28,9 @@
   `eu_cellar` collector: FRBR, CELEX, ELI, OJ L and C and consolidations, the
   ingestion feed and SPARQL sweep, Formex and XHTML to provisions, golden fixtures and
   health baselines.
+- [The FCA Handbook](sources/uk-fca-handbook.md): the `uk_fca_handbook` source, which
+  only keeps daily copies: the FCA's terms, its API, what a copy costs, and how to
+  delete everything.
 - [Fetch layer and raw snapshot store](fetch-layer.md): how collectors download
   documents, what each fetch outcome means, and how raw bytes are stored.
 - [Collector framework, runs and scheduling](collectors.md): the collector contract,

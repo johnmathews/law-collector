@@ -181,14 +181,13 @@ async def test_a_new_rate_counts_while_a_run_waits_for_its_turn(sessions: Sessio
 
 
 @pytest.mark.parametrize("stored", [None, 0, -1, 1, 59, 120, 121, 10**15])
-@pytest.mark.parametrize("slow", [True, False])
+@pytest.mark.parametrize(("slow", "percent"), [(True, None), (True, 50), (True, 64), (False, 64)])
 async def test_the_rate_in_sql_is_the_rate_of_the_rules(
-    sessions: Sessions, stored: int | None, slow: bool
+    sessions: Sessions, stored: int | None, slow: bool, percent: int | None
 ) -> None:
     now = datetime.now(UTC)
-    await put(
-        sessions, rate_per_minute=stored, slow_until=now + timedelta(hours=1) if slow else None
-    )
+    until = now + timedelta(hours=1) if slow else now - timedelta(hours=1)
+    await put(sessions, rate_per_minute=stored, slow_until=until, slow_percent=percent)
     expected = rules.rate_in_force(await row(sessions), POLICY, now)
     assert await ask(make(sessions)) == expected
 
@@ -330,13 +329,13 @@ async def test_a_pause_counts_for_every_run_and_is_waited_out(
     asked, other = make(sessions, clock), make(sessions, clock)
     await ask(asked, BUSY)
     with caplog.at_level(logging.WARNING, logger="lawc.fetch"):
-        assert await ask(other) == 30  # and the rate has gone back
+        assert await ask(other) == 48  # and the rate has gone back by a fifth
     assert 1770 < sum(clock.sleeps) <= 1801  # less what the machine itself took
     assert max(clock.sleeps) <= 5  # it keeps looking whether the host is still open
     waits = [r.getMessage() for r in caplog.records if "waiting" in r.getMessage()]
     assert len(waits) == 1  # said once, not every five seconds
     assert re.search(r"HTTP 503.* 90[0-3]\ds left of 10800s", waits[0]), waits[0]
-    assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 30)]
+    assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 48)]
 
 
 TOO_MANY = answer(429, outcome=FetchOutcome.THROTTLED, reason="HTTP 429")
@@ -354,6 +353,7 @@ async def test_a_run_that_is_cancelled_still_records_that_the_host_asks_for_less
         with pytest.raises(asyncio.CancelledError):
             await recording
     assert [kind for kind, _, _ in await events(sessions)] == kinds
+    assert ("slowed", 60, 48) in await events(sessions)
 
 
 async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
@@ -497,6 +497,15 @@ async def test_strain_halves_the_rate_and_one_broken_document_does_not(sessions:
     assert await events(sessions) == []
     await ask(pace, answer(None, reason="ReadTimeout"))
     assert await events(sessions) == [("slowed", 60, 30)]
+    assert await ask(pace) == 30
+
+
+async def test_strain_soon_after_a_429_halves_the_rate(sessions: Sessions) -> None:
+    """A portal that says "too many" and then breaks down is in more trouble, not in less."""
+    pace = make(sessions)
+    for reply in (answer(429, reason="HTTP 429"), *([answer(500)] * 3)):
+        await ask(pace, reply)
+    assert await events(sessions) == [("slowed", 60, 48), ("slowed", 48, 30)]
     assert await ask(pace) == 30
 
 
