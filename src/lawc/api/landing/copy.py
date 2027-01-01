@@ -86,7 +86,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         "coverage_fields": "Metadata fields",
         "coverage_fields_text": "on a law, its versions and its articles. {first} on day one.",
         "coverage_checks": "Checks before publishing",
-        "coverage_checks_text": "passed by each day's collection. {first} on day one.",
+        "coverage_checks_text": "run on each day's collection. {first} on day one.",
         "coverage_tests": "Automated tests",
         "coverage_tests_text": "on the service itself. {first} on day one.",
         "coverage_updates": "Updates shipped",

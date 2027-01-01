@@ -199,7 +199,7 @@ def _growth(figures: Figures) -> str:
             "fields",
             "fields that describe a law, its versions and its articles ([API reference](/docs))",
         ),
-        ("Checks before publishing", "checks", "rules each day's collection passes first"),
+        ("Checks before publishing", "checks", "rules that run on each day's collection"),
         ("Automated tests", "tests", "tests of the service, in its source code"),
         ("Updates shipped", "updates", "changes merged into the service, documentation included"),
     )

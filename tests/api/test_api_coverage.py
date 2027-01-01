@@ -128,6 +128,13 @@ def test_the_section_says_document_and_text_and_claims_no_completeness() -> None
         assert not banned.search(_text(render_coverage(language))), language
 
 
+def test_the_checks_are_run_not_always_passed() -> None:
+    """A day that fails a check is held, and the owner may still release it after a review."""
+    text = _text(render_coverage("en"))
+    assert "run on each day's collection" in text
+    assert "passed by" not in text
+
+
 # --- Drawing other figures ---------------------------------------------------------------- #
 
 
