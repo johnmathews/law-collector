@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py), and 2026-12-30 for the repair agent ([the second file's tests](../tests/deploy/test_compose_agent_gate.py)); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py), and 2026-12-30 for the repair agent ([the second file's tests](../tests/deploy/test_compose_agent_gate.py)); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
 
 > Purpose
 >
@@ -24,8 +24,9 @@ and EU legislation and the Official Journal (CELLAR).
 
 Three rules shape everything below:
 
-- **Official machine interfaces only.** Collectors never scrape HTML and never get
-  around bot protection ([ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md)).
+- **Official machine interfaces first.** Web pages are a fallback that a person decides
+  on, and collectors never get around bot protection
+  ([ADR-0022](adr/0022-web-pages-as-a-fallback.md)). No source reads web pages today.
 - **Nothing reaches a client unless the run that produced it is healthy.** A broken
   run is quarantined ([ADR-0007](adr/0007-change-detection-content-hash.md)).
 - **The repair agent proposes and the owner approves.** It never merges or deploys
@@ -135,7 +136,8 @@ it, and tells the owner what it could not fix.
    Drift quarantines the run, and triage asks for a fallback run and an incident
    together.
 4. **Fallback.** The collector tries its next API route, for example SRU only when
-   the NL event files fail. It never falls back to scraping.
+   the NL event files fail. Only a person adds a route
+   that reads web pages ([ADR-0022](adr/0022-web-pages-as-a-fallback.md)).
 5. **Investigation.** The incident opens on the first drift, alongside the fallback
    run, and the repair agent receives a bundle: the failing raw file, the last good
    one, the collector code, its fixtures and the logs. If the source publishes again

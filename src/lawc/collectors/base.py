@@ -12,8 +12,9 @@ A collector has four operations (`Collector`, implemented by subclassing `BaseCo
 - `parse(raw)` turns those bytes into a `NormalizedDocument`. It must be **pure**: no
   network, no database, no clock, no randomness. The same bytes always give the same
   document, so every repair can be replayed offline against golden fixtures.
-- `routes()` lists the source's official API routes in order of preference. Self-healing
-  switches between them; it never falls back to scraping.
+- `routes()` lists the source's routes in order of preference, the official interface first.
+  Self-healing switches between them. Only a person adds a route that reads web pages
+  (ADR-0022).
 
 A `NormalizedDocument` is one expression of one work: the work's identity and aliases,
 the expression's dates and provenance (field names match the `expression` table), and

@@ -86,10 +86,13 @@ article level, and serves them through a paid API. The global rules in
   source passes the contract suite (`tests/collectors`) with golden fixtures that compare
   field values. A parser change updates the expected files with `lawc replay --update`,
   reviewed in the diff.
-- **Official APIs only; never scrape.** Collect only through a source's documented machine
-  interfaces (SRU, event files, CELLAR SPARQL and content negotiation). Never parse a
-  portal's HTML pages and never work around bot protection or a WAF. Self-healing means
-  switching between API routes, never falling back to scraping.
+- **Official interfaces first; web pages only as a fallback.** Collect through a source's
+  documented machine interfaces (SRU, event files, CELLAR SPARQL and content negotiation).
+  Web pages only when there is none or it is inconsistent, under
+  `docs/adr/0022-web-pages-as-a-fallback.md`: never work around bot protection, a login, a
+  captcha or a WAF, follow `robots.txt`, collect nothing that a licence or terms forbid,
+  and on a block stop with that host and tell the owner. A person decides on each page
+  route; self-healing and the repair agent never add one.
 - **`ci-ok` is the one required check** on `main` (branch protection, admins included);
   `docs-ok` reports but does not block. So `ci.yml` has no path filter: its `changes` job
   runs `scripts/change_scope.py`, and a docs-only change (`docs/`, `journal/`, root `*.md`,
