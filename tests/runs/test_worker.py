@@ -624,11 +624,14 @@ async def test_a_silent_database_neither_floods_the_log_nor_holds_up_the_worker(
     engine = create_async_engine(fresh_database_url, poolclass=NullPool)
     sessions = async_sessionmaker(engine)
     restore, silent, started = restore_verdicts, asyncio.Event(), 0
+    readings: set[asyncio.Task[object]] = set()
     silent.set()
 
     async def deaf(*args: Any) -> object:
         nonlocal started
         started += 1
+        if task := asyncio.current_task():
+            readings.add(task)
         while silent.is_set():
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.sleep(0.02)
@@ -658,6 +661,9 @@ async def test_a_silent_database_neither_floods_the_log_nor_holds_up_the_worker(
         assert caplog.text.count(warning) == 2, "one line for each worker's outage"
     finally:
         silent.clear()
+        # The readings that were left behind open their connections now. When the event loop
+        # closes just as one of them finishes, its connection can stay open (#147).
+        await asyncio.gather(*readings, return_exceptions=True)
         await engine.dispose()
 
 
