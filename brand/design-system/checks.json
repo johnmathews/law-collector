@@ -13,6 +13,8 @@
     ["link", "canvas", 4.5], ["link", "panel", 4.5], ["link", "tile", 4.5],
     ["ink", "changed-surface", 4.5],
     ["changed-edge", "panel", 3.0], ["changed-edge", "changed-surface", 3.0],
+    ["ink", "added-surface", 4.5], ["removed-ink", "removed-surface", 4.5],
+    ["added-edge", "panel", 3.0], ["added-edge", "added-surface", 3.0],
     ["chart-bar", "panel", 3.0], ["chart-bar", "tile", 3.0]
   ],
   "forbidden_words": [

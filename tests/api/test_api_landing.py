@@ -268,7 +268,11 @@ def test_the_page_runs_no_inline_script_or_style(client: TestClient) -> None:
 def test_the_page_and_its_files_load_nothing_from_another_host(client: TestClient) -> None:
     for language in LANGUAGES:
         page = _parse(client.get(f"/?lang={language}").text)
-        for url in page.urls:
+        # Two links leave the site: the example's official page and its licence. A link loads
+        # nothing.
+        outside = {COPY[language][key] for key in ("example_link", "example_licence_link")}
+        assert outside <= set(page.urls)
+        for url in set(page.urls) - outside:
             assert url.startswith(("/", "#")) and not url.startswith("//"), url
     texts = {
         name: (LANDING_STATIC / name).read_text(encoding="utf-8")
@@ -538,3 +542,116 @@ def test_the_updates_page_is_linked_from_the_others(client: TestClient, language
     assert updates.count('aria-current="page"') == 1
     for other in LANGUAGES:
         assert f'<a href="{UPDATES}?lang={other}" lang="{other}"' in updates
+
+
+# --- 8. The four sections at the bottom of the landing page -------------------------------------
+
+FCA_NEW = (
+    "Subject to compliance with Article 2, payment service providers shall be allowed not to "
+    "apply strong customer authentication where the payer initiates a contactless electronic "
+    "payment transaction identified by the payment service provider as posing a low level of risk."
+)
+FCA_OLD = (
+    "payment service providers shall be allowed not to apply strong customer authentication, "
+    "subject to compliance with the requirements laid down in Article 2, where the payer "
+    "initiates a contactless electronic payment transaction provided that the following "
+    "conditions are met: (a) the individual amount of the contactless electronic payment "
+    "transaction does not exceed £100; and …"
+)
+
+
+def _without(html: str, tag: str) -> str:
+    return re.sub(rf"<{tag}>.*?</{tag}>", "", html)
+
+
+def _words(html: str) -> str:
+    """The text a sighted reader sees: no hidden words, no tags, single spaces."""
+    seen = re.sub(r'<span class="lp-sr">.*?</span>', "", html)
+    return " ".join(re.sub(r"<[^>]+>", "", seen).split())
+
+
+@pytest.mark.parametrize(
+    ("language", "headings"),
+    [
+        (
+            "en",
+            [
+                "Start here",
+                "What you get",
+                "What we cover",
+                "What you can count on",
+                "What the data looks like",
+                "Who it's for",
+                "What a change looks like",
+            ],
+        ),
+        (
+            "nl",
+            [
+                "Begin hier",
+                "Wat je krijgt",
+                "Wat we verzamelen",
+                "Waar je op kunt rekenen",
+                "Hoe de data eruitziet",
+                "Voor wie",
+                "Hoe een wijziging eruitziet",
+            ],
+        ),
+    ],
+)
+def test_the_sections_stand_in_the_owners_order(
+    client: TestClient, language: str, headings: list[str]
+) -> None:
+    html = client.get("/", params={"lang": language}).text
+    assert re.findall(r"<h2 id=[^>]+>([^<]+)</h2>", html) == headings
+
+
+@pytest.mark.parametrize(
+    ("language", "names"),
+    [
+        ("en", {"ins": "Added", "del": "Removed", "mark": "Changed"}),
+        ("nl", {"ins": "Toegevoegd", "del": "Vervallen", "mark": "Gewijzigd"}),
+    ],
+)
+def test_the_example_shows_and_names_all_three_kinds_of_change(
+    client: TestClient, language: str, names: dict[str, str]
+) -> None:
+    """The colours are not the only sign: each run opens with a hidden word for its kind."""
+    html = client.get("/", params={"lang": language}).text
+    for tag, name in names.items():
+        runs = re.findall(rf"<{tag}>(.*?)</{tag}>", html)
+        assert runs, tag
+        assert all(run.startswith(f'<span class="lp-sr">{name}: </span>') for run in runs), tag
+
+
+def test_the_english_example_holds_the_fcas_old_and_new_words() -> None:
+    """FCA 2025/62, page 4. Without the removed words the text is the new article; with the
+    old words in place of the added and replaced ones, it is the start of the old article."""
+    example = COPY["en"]["example_text"]
+    before = re.search(r"<q>(.*)</q>", COPY["en"]["example_before"])
+    assert before is not None
+    assert _words(_without(example, "del")) == FCA_NEW
+    old = re.sub(r"<mark>.*?</mark>", before[1], _without(example, "ins"))
+    assert _words(old) == FCA_OLD
+
+
+@pytest.mark.parametrize(
+    ("language", "source", "licence", "host"),
+    [
+        (
+            "en",
+            "Financial Conduct Authority (FCA)",
+            "Open Government Licence v3.0",
+            "https://api-handbook.fca.org.uk/",
+        ),
+        ("nl", "Nederlandse wetgeving (BWB)", "CC0 1.0", "https://wetten.overheid.nl/"),
+    ],
+)
+def test_the_example_names_its_source_and_licence_and_links_to_the_official_page(
+    client: TestClient, language: str, source: str, licence: str, host: str
+) -> None:
+    """The FCA's terms ask every copy to name it as the source (docs/landing-page.md §2.1)."""
+    html = client.get("/", params={"lang": language}).text
+    assert f"<dd>{source}</dd>" in html
+    assert re.search(rf'<dd><a href="https://[^"]+">{re.escape(licence)}</a></dd>', html)
+    assert re.search(rf'<dd><a href="{re.escape(host)}[^"]+">[^<]+</a></dd>', html)
