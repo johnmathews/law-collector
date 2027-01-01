@@ -91,8 +91,8 @@ gh workflow run deploy.yml                  # the newest build of main
 gh workflow run deploy.yml -f sha=b487e16   # one commit's build
 ```
 
-The workflow moves `latest` of all three images to the same commit, or moves nothing when one of
-them has no build of it. Its summary links to what changed. A docs-only commit has no build, nor
+The workflow moves `latest` of all three images to the same commit, which must be on `main`, or
+moves nothing when one of them has no build of it. Its summary links to what changed. A docs-only commit has no build, nor
 has one whose release was cancelled because another merge followed at once: the newest build
 contains both. Pushover reports whether the home server's deploy worked. A deploy that carries several
 merges carries all their migrations, and fixes wait for it too, those of the repair agent included.

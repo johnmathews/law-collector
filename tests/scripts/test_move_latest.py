@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -22,6 +23,7 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 
 OLD = "a" * 40
 NEW = "b" * 40
+BRANCH = "c" * 40  # built, but not on main
 
 
 def _load() -> ModuleType:
@@ -43,7 +45,7 @@ class Registry:
         self.tags: dict[str, str] = {}
         self.moved: list[str] = []
         for image in move_latest.IMAGES:
-            for commit in (OLD, NEW):
+            for commit in (OLD, NEW, BRANCH):
                 self.tags[f"{image}:sha-{commit[:7]}"] = commit
             self.tags[f"{image}:latest"] = OLD
             self.tags[f"{image}:main"] = NEW
@@ -51,6 +53,7 @@ class Registry:
     def __call__(self, command: str, *args: str) -> str:
         if command == "create":
             _, target, source = args
+            assert "@sha256:" in source  # the digest that was checked, never a tag
             self.tags[target] = self._commit(source)
             self.moved.append(target)
             return ""
@@ -62,6 +65,9 @@ class Registry:
         return json.dumps({"linux/amd64": {"config": {"Labels": labels}}})
 
     def _commit(self, ref: str) -> str:
+        _, at, build = ref.partition("@")
+        if at:
+            return build.rpartition("-")[2]
         if ref not in self.tags:
             raise move_latest.DeployError(f"{ref}: not found")
         return self.tags[ref]
@@ -71,7 +77,17 @@ class Registry:
 def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
     fake = Registry()
     monkeypatch.setattr(move_latest, "_imagetools", fake)
+    monkeypatch.setattr(move_latest, "_git", _git_with_old_and_new_on_main)
     return fake
+
+
+def _git_with_old_and_new_on_main(command: str, *args: str) -> subprocess.CompletedProcess[str]:
+    if command == "rev-parse":
+        sha = args[-1].removesuffix("^{commit}")
+        full = next((c for c in (OLD, NEW, BRANCH) if c.startswith(sha)), "")
+        return subprocess.CompletedProcess([], 0 if full else 1, f"{full}\n", "")
+    assert (command, args[0], args[2]) == ("merge-base", "--is-ancestor", "origin/main")
+    return subprocess.CompletedProcess([], 0 if args[1] in (OLD, NEW) else 1, "", "")
 
 
 def test_the_newest_build_goes_out_with_the_app_last(
@@ -106,6 +122,22 @@ def test_nothing_moves_while_one_image_lacks_the_build(
 @pytest.mark.parametrize("sha", ["main", "abc", "b" * 41, "bbbbbbb; id", "--help-me"])
 def test_what_is_not_a_commit_is_refused(registry: Registry, sha: str) -> None:
     assert move_latest.main([f"--sha={sha}"]) == 1
+    assert registry.moved == []
+
+
+@pytest.mark.parametrize("sha", [BRANCH, BRANCH[:7], "d" * 40])
+def test_a_commit_that_is_not_on_main_is_refused(
+    registry: Registry, sha: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert move_latest.main(["--sha", sha]) == 1
+    assert registry.moved == []
+    assert "not one commit on main" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("image", move_latest.IMAGES)
+def test_a_tag_that_holds_another_commits_build_is_refused(registry: Registry, image: str) -> None:
+    registry.tags[f"{image}:sha-{NEW[:7]}"] = BRANCH
+    assert move_latest.main([]) == 1
     assert registry.moved == []
 
 
@@ -170,6 +202,7 @@ def test_deploy_runs_only_on_request_and_only_from_main() -> None:
     assert list(triggers) == ["workflow_dispatch"]
     job = deploy["jobs"]["move-latest"]
     assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["steps"][0]["with"]["fetch-depth"] == 0  # the script reads main's history
     step = job["steps"][-1]
     # The input reaches the shell as a variable, never as text in the script.
     assert step["env"] == {"SHA": "${{ inputs.sha }}"}
