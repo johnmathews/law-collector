@@ -10,7 +10,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -67,6 +67,7 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
     # one retrieved later (_1) and stores _0 as history (docs/pipeline.md, history rule).
     assert added["version"]["native_id"] == "BWBR0039792_2026-08-11_1"
     assert added["provision"] is None and added["previous_version_id"] is None
+    assert added["change_class"] is None
     assert modified == {
         "id": modified["id"],
         "cursor": modified["cursor"],
@@ -98,6 +99,7 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
             "deleted_by": None,
             "deleted_since": None,
         },
+        "change_class": "text",  # "operaties 2" became "opsporing"
         "correction": False,
         "withdrawal": None,
         "provenance": modified["provenance"],
@@ -133,6 +135,31 @@ async def test_a_removed_provision_has_only_its_previous_path(
         "deleted_by": None,
         "deleted_since": None,
     }
+
+
+async def test_an_event_from_before_the_classes_has_none(
+    client: TestClient,
+    headers: dict[str, str],
+    seed: "Seeder",
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    articles = (("1", None, "De boete is € 100."),), (("1", None, "De boete is € 200."),)
+    await seed.toy({"native_id": "O", "version": "O@1", "articles": articles[0]})
+    await seed.toy(
+        {"native_id": "O", "version": "O@2", "valid_from": "2026-07-01", "articles": articles[1]}
+    )
+    [_, event] = client.get("/v1/changes", headers=headers).json()["data"]
+    assert event["change_class"] == "figures"
+    async with sessions.begin() as session:
+        # As the events that were published before the classes are stored.
+        await session.execute(text("ALTER TABLE change_event DISABLE TRIGGER USER"))
+        await session.execute(
+            text("UPDATE change_event SET details = details - 'change_class' WHERE id = :id"),
+            {"id": event["id"]},
+        )
+        await session.execute(text("ALTER TABLE change_event ENABLE TRIGGER USER"))
+    [_, old] = client.get("/v1/changes", headers=headers).json()["data"]
+    assert old == event | {"change_class": None}
 
 
 async def test_withdrawn_works_keep_only_their_withdrawn_event(

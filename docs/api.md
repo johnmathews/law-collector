@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py); §7.6: [classes](../tests/api/routes/test_changes.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -696,6 +696,7 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
                 "previous_number": "3", "text_changed": false, "similarity": 1.0,
                 "deleted_by": null, "deleted_since": null},
+  "change_class": "moved",
   "correction": false,
   "withdrawal": null,
   "provenance": {...}
@@ -708,6 +709,7 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
 | `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
+| `change_class` | what kind of change it is: `text`, `added`, `removed`, `repealed`, `figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction` ([the rules](pipeline.md#61-the-class-of-a-change)). Null for an event about a whole work or version, for a kind without rules, and for events from before the classes. It filters nothing |
 | `correction` | the text was corrected and the law did not change: the source changed a version in place, or we read the same file better. The second can also come with a new version, for what was in the version before already |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |

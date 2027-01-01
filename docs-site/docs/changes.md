@@ -31,6 +31,7 @@ and its `previous_version_id` equals its `version.id`.
   "previous_version_id": 12,
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
                 "previous_number": "3", "text_changed": false, "similarity": 1.0},
+  "change_class": "moved",
   "correction": false,
   "withdrawal": null,
   "provenance": {"...": "..."}
@@ -42,6 +43,26 @@ publishes anything. A run that looks broken, such as one with blank texts or hal
 usual documents, is quarantined, and one that would change an unusual share of a
 source's documents is held for review. Neither reaches the feed, so a parser fault does
 not show up as a false change.
+
+### What kind of change it is
+
+`change_class` tells you what changed in a provision, so you can read a new amount first and a new
+quotation mark later. The feed and webhooks carry every class.
+
+| `change_class` | Means |
+| --- | --- |
+| `text` | the words changed |
+| `added`, `removed` | the provision is new, or gone |
+| `repealed` | the provision is still listed, and its text now only says that it was repealed |
+| `figures` | only numbers changed: an amount, a date, a percentage |
+| `reference` | only the number of an article, law or publication it refers to changed |
+| `moved` | the provision has another number or place, and the same text |
+| `punctuation` | only a mark changed at the end of a line, before a list or in a heading |
+| `formatting` | only the look changed, such as the style of quotation marks |
+| `correction` | our text was corrected, and the law did not change |
+
+A comma inside a sentence, a capital or a single letter can change what a law says, so those are `text`.
+`change_class` is null for an event about a whole work or version, and for older events. New classes can be added: treat one you do not know as `text`.
 
 ## 2. Reading the feed with a cursor
 

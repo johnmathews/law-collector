@@ -63,6 +63,7 @@ def test_the_shared_schemas_document_every_field() -> None:
         "version",
         "previous_version_id",
         "provision",
+        "change_class",
         "correction",
         "withdrawal",
         "provenance",

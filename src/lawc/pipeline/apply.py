@@ -56,6 +56,7 @@ from lawc.db.models import (
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import expression_not_tombstoned
 from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
+from lawc.pipeline.classify import classify
 from lawc.pipeline.read_again import only_the_reader, text_of
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
 from lawc.pipeline.verdicts import CORRECTS, ChangeSummary, RunFacts
@@ -900,7 +901,9 @@ class Applier:
         for op in sorted(ops, key=lambda op: op.new is not None):
             if op.op is ChangeOp.UNCHANGED:
                 continue
-            common = {**about, "correction": correction(op)}
+            corrected = correction(op)
+            change_class = classify(op.op, op.old, op.new, correction=corrected)
+            common = {**about, "correction": corrected, "change_class": change_class}
             previous = old_by_path[op.old.path] if op.old is not None else None
             if op.new is None:  # removed
                 if previous is None or op.old is None:  # pragma: no cover - align sets old

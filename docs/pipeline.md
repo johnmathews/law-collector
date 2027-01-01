@@ -438,6 +438,7 @@ holds what the columns do not:
 | `previous_path`, `previous_number` | `modified`, `renumbered` | the old path and number (`previous_path` equals `path` for a renumbering in place) |
 | `text_changed`, `similarity` | `renumbered` | whether heading or text changed too; the content ratio (1.0 for an exact move) |
 | `correction` | provision events | true when an expression's own text was corrected in place, by the source or by reading its file again, and for a difference with the version before that only the reader made (section 3); else false |
+| `change_class` | provision events | the class of the change (section 6.1); absent from older events |
 | `deleted_by` | `added`, `modified`, `renumbered` | the act that deleted the provision, when the expression's metadata names one for its path (`deleted`); absent otherwise |
 | `reason`, `note` | `withdrawn` | `source_withdrawn` or `takedown`, and the source's remark |
 | `restored` | `added` of a restored work | true; absent from every other event |
@@ -445,6 +446,42 @@ holds what the columns do not:
 Events are written in staged order: per document, the removed provisions in their old order,
 then the new text's in document order. `lawc_pipeline_change_events_total{source,
 kind}` counts them and `lawc_pipeline_verdicts_total{source, verdict}` counts judged runs.
+
+### 6.1 The class of a change
+
+Each provision event says what kind of difference it is, so that a client can tell a change of the law
+from a new quotation mark ([design](specs/270101-change-summaries.md#3-classes), issue #95).
+`lawc.pipeline.classify.classify` decides it from the old and new heading and text, when the event is made.
+Every class is published the same way: nothing is hidden or filtered.
+
+| Class | When |
+| --- | --- |
+| `correction` | the event has `correction: true`. The texts are not compared |
+| `added`, `removed` | the event's kind |
+| `moved` | `renumbered`, with the same heading and text |
+| `repealed` | all that the text says now is that it is gone: "Vervallen", "(deleted)", "Deleted by ..." |
+| `formatting` | only the style of quotation marks, dashes and bullets, or a space beside a mark |
+| `punctuation` | only a full stop, comma or semicolon at the end of a list item or of the text, a colon before a list, or a colon in a heading |
+| `reference` | only numbers, each in its place, and all of them of an article, a law or a publication |
+| `figures` | only numbers or months in dates, each in its place |
+| `text` | everything else |
+
+- **In doubt it is `text`.** `formatting` and `punctuation` hold only what is on their short list. Another
+  capital ("de Wet" can be a defined term), a comma inside a sentence, a list mark, a line break, and a
+  hyphen or space inside a word are `text`.
+- **There is no class for a corrected typo.** Without a dictionary, "form" that became "from" looks the same.
+- **A small change with a new number is `text`,** because "only the formatting" would hide the new number.
+  The kind stays `renumbered`.
+- **A number that came or went is `text`,** as in "3 en 4" to "3, 4 en 5". So is a new list mark.
+- **No class** for an event about a whole work or version, and for a kind that the rules do not know.
+- **Cost:** linear in the length. Two texts of more than 1,000,000 characters together (`MAX_LENGTH`) are `text` without
+  being compared. Measured on 2027-01-01: 0.07 ms for a median article, 31 ms for the longest Dutch one (636,000
+  characters in the two), 0.3 seconds for the worst pair made up at the cap.
+- **Checked on 1,396 real Dutch changes:** 1,031 `text`, 141 `added`, 90 `repealed`, 55 `figures`, 32 `moved`, 17
+  `reference`, 16 `punctuation`, 10 `removed`, 3 `correction` and 1 `formatting`. All in `formatting`, `punctuation`,
+  `moved`, `figures` and `reference` were read, and no change of the law was among the first three. For
+  English there is one real pair, the GDPR and its corrected text (10 changes, all `text`). German and
+  French have made-up cases only.
 
 ## 7. Withdrawals and tombstones
 

@@ -189,12 +189,38 @@ async def test_a_new_version_emits_one_event_per_changed_provision(
     assert removed.previous_provision_version_id == v1_links[2][2]
     assert removed.details["number"] == "3"
     assert all(e.details["valid_from"] == "2027-01-01" for e in events)
+    assert [e.details["change_class"] for e in events] == ["removed", "text", "added"]
+    assert "change_class" not in first[0].details  # an event about a whole work has none
 
     v2_links = await _links(harness, v2.id)
     assert v2_links[0][2] == v1_links[0][2]  # article 1 did not change: one shared version
     async with harness.env.session_factory() as session:
         new_version = await session.get(ProvisionVersion, v2_links[1][2])
     assert new_version is not None and new_version.predecessor_id == v1_links[1][2]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "change_class"),
+    [
+        ("De boete is € 5.278.", "De boete is € 5.514.", "figures"),
+        ("Bedoeld in artikel 3.", "Bedoeld in artikel 4.", "reference"),
+        ("De minister meldt het", "De minister meldt het.", "punctuation"),
+        ("Het „register”.", "Het “register”.", "formatting"),
+        ("De minister meldt het.", "Vervallen", "repealed"),
+        ("De minister kan niet weigeren.", "De minister kan weigeren.", "text"),
+    ],
+)
+async def test_an_event_stores_the_class_of_its_change(
+    harness: "PipelineHarness", old: str, new: str, change_class: str
+) -> None:
+    await harness.publish_items(harness.document("A", version="A@1", articles=(("1", None, old),)))
+    first = await harness.events()
+    await harness.publish_items(
+        harness.document("A", version="A@2", valid_from="2027-01-01", articles=(("1", None, new),))
+    )
+    [event] = await harness.events(after=first[-1].id)
+    assert event.kind is ChangeKind.MODIFIED
+    assert event.details["change_class"] == change_class
 
 
 async def test_a_new_version_with_the_same_text_emits_nothing(harness: "PipelineHarness") -> None:
@@ -228,6 +254,7 @@ async def test_a_corrected_text_is_changed_in_place(harness: "PipelineHarness") 
     assert event.kind is ChangeKind.MODIFIED
     assert event.expression_id == event.previous_expression_id == expression.id
     assert event.details["correction"] is True
+    assert event.details["change_class"] == "correction"
     assert expression.retrieved_at == LATER
 
 
@@ -692,6 +719,7 @@ async def test_a_new_number_at_the_same_path_is_published_as_renumbered(
     assert (event.details["path"], event.details["previous_path"]) == ("art1", "art1")
     assert (event.details["number"], event.details["previous_number"]) == ("1a", "1")
     assert (event.details["text_changed"], event.details["similarity"]) == (False, 1.0)
+    assert event.details["change_class"] == "moved"
     assert event.provision_version_id != event.previous_provision_version_id
 
 
