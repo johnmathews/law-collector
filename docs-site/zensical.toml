@@ -11,8 +11,9 @@ site_dir = "site"
 # old /guides/<page>.html). Links between pages stay relative, so the site works under
 # /guides on any host.
 use_directory_urls = true
-# The coverage chart's styles, which build.py writes from the landing page's.
-extra_css = ["assets/coverage.css"]
+# The menu's contrast, and the coverage chart's styles, which build.py writes from the updates
+# page's.
+extra_css = ["assets/guides.css", "assets/coverage.css"]
 nav = [
   { "Overview" = "index.md" },
   { "Getting started" = "getting-started.md" },

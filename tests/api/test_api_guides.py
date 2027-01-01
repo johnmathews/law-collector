@@ -651,6 +651,34 @@ def _directives(csp: str) -> dict[str, list[str]]:
     return {part.split()[0]: part.split()[1:] for part in (p.strip() for p in csp.split(";"))}
 
 
+def test_the_menus_current_page_is_readable_on_its_background(site: Path) -> None:
+    """`assets/guides.css` gives the menu the theme's link blue, as its accent blue is too
+    light. Read from the built styles, so a new version of the theme is measured too."""
+    css = "".join(path.read_text("utf-8") for path in site.rglob("main.*.css"))
+    values = dict(re.findall(r"(--md-[\w-]+):\s*(#[0-9a-f]{3,8}|var\(--md-[\w-]+\))", css))
+    assert ".md-nav { --md-accent-fg-color: var(--md-typeset-a-color); }" in (
+        site / "assets" / "guides.css"
+    ).read_text("utf-8")
+    for page in (site / "index.html", site / "authentication" / "index.html"):
+        assert "assets/guides.css" in page.read_text("utf-8")
+
+    def rgba(name: str) -> tuple[float, ...]:
+        value = values[name]
+        if value.startswith("var("):
+            return rgba(value[4:-1])
+        digits = value[1:] if len(value) > 5 else "".join(2 * digit for digit in value[1:])
+        return tuple(int(digits[i : i + 2], 16) / 255 for i in range(0, len(digits), 2))
+
+    def luminance(colour: tuple[float, ...]) -> float:
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in colour]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    *tint, alpha = rgba("--md-accent-fg-color--transparent")
+    behind = luminance(tuple(c * alpha + 1 - alpha for c in tint))
+    text = luminance(rgba("--md-typeset-a-color")[:3])
+    assert (behind + 0.05) / (text + 0.05) >= 4.5
+
+
 def test_the_guides_run_no_inline_script(site: Path) -> None:
     """Issue #37: /guides shares an origin with /app, whose API a script could call with the
     subscriber's session; so the guides' policy runs no inline script of any kind."""

@@ -848,6 +848,9 @@ The API guides are a static site built by Zensical from `docs-site/`
   last slash it redirects there (307). The `.html` addresses used before 2027-01-01
   redirect too (301), so old links keep working. Each redirect names no host or scheme and
   keeps the query.
+- **Look:** the theme's own, with system fonts. `docs-site/docs/assets/guides.css` holds our
+  one change to it: a darker blue for the current page in the menu, as the theme's is too
+  light to read (3.75:1, now 6.06:1). A test measures it in the built styles.
 - **Without a build** (a fresh checkout), the API still starts, and every `/guides`
   path answers `404 not-found` with a detail that says how to build the guides.
 - **Tests:** `tests/api/test_api_guides.py` builds the real site and checks the
