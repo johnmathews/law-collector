@@ -12,7 +12,7 @@
 - **B.** The same, with four tiles (laws, versions, articles, changes) in place of the example.
 - **C.** The order of the page of 2026-12-21 with new words: what we do, the four steps of a day, when a source breaks, what you can count on.
 
-"What we cover" shows the words of today. The mockup of the coverage section decides them.
+The page links to the coverage guide, which another session builds, and has no list of its own.
 
 ## What holds each promise
 
@@ -27,7 +27,7 @@ Checked in the code on 2027-01-01. A promise without a test or a metric is not o
 | We keep trying for about three days | `test_delivery.py::test_the_retry_schedule_spans_about_three_days_with_jitter` |
 | A new version never replaces an old one; the law on any date we hold | `test_works.py::test_versions_list_every_version_with_its_four_kinds_of_date`, `::test_as_of_across_a_validity_boundary_returns_the_text_valid_on_each_side` |
 | An address for each law and article that stays when the text changes | `test_works.py::test_one_provision_as_of_each_side_of_the_boundary`; unique (`work_id`, `path`) in `provision` |
-| Official source, licence and a link to the original | `test_works.py::test_a_works_document_carries_the_work_version_provisions_and_provenance`, `test_api_provenance.py` |
+| Official source and licence | `test_works.py::test_a_works_document_carries_the_work_version_provisions_and_provenance`, `test_api_provenance.py` |
 | When each source was last updated, and if a day was held back | `test_api_meta.py::test_status_reports_the_latest_run_verdict_and_published_run`, `::test_each_verdict_has_a_client_facing_reason` |
 
 Left out because the code does not hold them: "Nothing we publish is overwritten" (a correction changes a text in place), and "the day we find it" (a day that is held goes out when a person releases it, so the page says "the day we publish it").
@@ -38,12 +38,9 @@ The example is real: article 25 of the Besluit bijstandverlening zelfstandigen 2
 
 Pending.
 
-**To fold in after the pick** (reported on 2027-01-01 by the session that builds the coverage section, not yet read in a merged change):
-
-- The footer takes the sentence that is in `main` by then, reported as "Every text comes from an official source."
-- "What we cover" goes. The "What" answer links to `/guides/coverage/` instead.
-- "and links to the original" left the front page. Whether it stays in the promise "Official sources, with a link" is the owner's choice.
+Settled by the owner on 2027-01-01: "and links to the original" comes off the page.
 
 ## Rounds
 
 - **1, 2027-01-01:** options A, B and C in English. Fixed before showing: "once a day" and the date of the example stood on the page twice.
+- **2, 2027-01-01:** "links to the original" is out. "What we cover" is out, for a link to the coverage guide. The footer is "Every text comes from an official source.", as on the front page. The layouts are the same.
