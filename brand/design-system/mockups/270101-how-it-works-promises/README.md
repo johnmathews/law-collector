@@ -2,7 +2,7 @@
 
 **Question:** the layout and the English words of `/how-it-works`, now that the page says what customers get and can count on, and no longer how the texts are collected. The address, the top row, the headline, "Who it's for", "Start here", the footer and the system's tokens stay. No new colour.
 
-**Status:** open
+**Status:** decided (A, with the four tiles of B), the words are being read
 
 **Link:** https://claude.ai/artifact/6EUbQBvxXNiFi1Luw35yMw (slug `2a5f5dfe-548d-468d-90d6-7450ba771d9e`)
 
@@ -36,7 +36,7 @@ The example is real: article 25 of the Besluit bijstandverlening zelfstandigen 2
 
 ## Decision
 
-Pending.
+The owner picked **A with the four tiles of B added** on 2027-01-01: "no need to be concise on a landing page". The tiles say what the data holds, and the example after them shows it. The English words wait for his yes.
 
 Settled by the owner on 2027-01-01: "and links to the original" comes off the page.
 
@@ -44,3 +44,4 @@ Settled by the owner on 2027-01-01: "and links to the original" comes off the pa
 
 - **1, 2027-01-01:** options A, B and C in English. Fixed before showing: "once a day" and the date of the example stood on the page twice.
 - **2, 2027-01-01:** "links to the original" is out. "What we cover" is out, for a link to the coverage guide. The footer is "Every text comes from an official source.", as on the front page. The layouts are the same.
+- **3, 2027-01-01:** the four tiles are in A, between the promises and the example.
