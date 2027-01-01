@@ -92,13 +92,29 @@ gh workflow run deploy.yml -f sha=b487e16   # one commit's build
 ```
 
 The workflow moves `latest` of all three images to the same commit, which must be on `main`, or
-moves nothing when one of them has no build of it. Its summary links to what changed. A docs-only commit has no build, nor
-has one whose release was cancelled because another merge followed at once: the newest build
-contains both. Pushover reports whether the home server's deploy worked. A deploy that carries several
-merges carries all their migrations, and fixes wait for it too, those of the repair agent included.
+moves nothing when one of them has no build of it. It moves them one after another: if it fails
+halfway, run it again. Its summary links to what changed (for an older commit, GitHub's page is
+empty until you swap the two commits in its address). A docs-only commit has no build, nor has one
+whose release was cancelled because another merge followed at once: the newest build contains both.
+Pushover reports whether the home server's deploy worked. A deploy that carries several merges carries
+all their migrations, and fixes wait for it too, those of the repair agent included.
+
+**When the deploy carries a change to a deploy file,** the home server refuses the image until its own
+copy is the same: nothing restarts, and Pushover names the file. The four files are
+`deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml` and
+`deploy/garage/init.py`. To see whether one changed:
+`git diff <the commit latest names> origin/main -- deploy/`. If so:
+
+1. Change the copy in the home server's `law_collector_vm` role, and do not apply it yet: with the new copy
+   the server refuses the old image (home-server repository, `documentation/law-collector.md` §8).
+2. Run `deploy.yml`. What's Up Docker may try at once and report a refusal. That is harmless, and it does
+   not try that image again.
+3. Run `make law-collector` in the home-server repository. It applies the copy and deploys.
+
+Going back to an older image across such a change needs the older copy, in the same order.
 
 To change the switch: `gh variable set AUTO_DEPLOY --body true`. That deploys nothing by itself: the
-next merge does, or `deploy.yml`.
+next merge that changes more than docs does, or `deploy.yml`.
 
 **Upgrades by hand.** Run `migrate` on its own first, and recreate the API and the worker only if it
 succeeds:
@@ -753,7 +769,7 @@ Change the value there, let it write the file, then `up --detach --wait api work
 
 A source runs on schedule only with `enabled = true` in its `source.toml`. Once a new source
 is live, count the public figures again ([landing page §7](landing-page.md#7-the-updates-page)). To stop one,
-set `enabled = false` in a pull request; once merged, the next image's worker no longer
+set `enabled = false` in a pull request; once that is merged and deployed (§2), the worker no longer
 schedules it, and a run in progress finishes. To stop all collection at once, without a
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries
 too; the API keeps serving. A source that blocks us is never worked around (`CLAUDE.md`).
@@ -781,7 +797,7 @@ A deploy with the first file only switches the agent off: the worker goes on wit
 says "switched off".
 
 **On the home server, on and off are changes to its `law_collector_vm` role.** The role writes both env files
-and the Compose files, and its deploy script runs at every new image. So a change by hand on the VM lasts
+and the Compose files, and its deploy script runs at every deploy (§2). So a change by hand on the VM lasts
 until the role or the next deploy runs.
 
 ### 7.1 Switching it on

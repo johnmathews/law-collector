@@ -153,7 +153,8 @@ documents, consultation papers). So:
 - **Environments:**
   - local: `make up` (Docker Compose on the developer's machine).
     Check: `docker compose ps`
-  - image: every push to `main` builds and pushes `ghcr.io/johnmathews/law-collector`
+  - image: every push to `main` that changes more than docs builds and pushes
+    `ghcr.io/johnmathews/law-collector`
     (`main` and `sha-<short sha>`) through `.github/workflows/release.yml`. It deploys nothing
     while the repository variable `AUTO_DEPLOY` is not `true` (`gh variable list`).
     Check: `gh run list --workflow release.yml --branch main --limit 1`
