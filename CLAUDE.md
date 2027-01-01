@@ -83,9 +83,9 @@ article level, and serves them through a paid API. The global rules in
 - **A visual change starts as a mockup** in `brand/design-system/mockups/` and waits for the
   owner's pick before any code.
 - **Customer-facing text sells what we deliver:** reliable access to official documents and
-  their history. No disclaimers about what Constanto is not, and no warnings to check our
-  work elsewhere; one calm sentence on exceptional errors, in the provenance guide, is
-  enough. Stay truthful: never promise complete or error-free data. The rule and examples:
+  their history. No disclaimers about what Constanto is not, no warnings to check our work
+  elsewhere, and no warnings that a text can be wrong or late. Stay truthful: never promise
+  complete or error-free data. The rule and examples:
   `brand/design-system/project/voice.md`, "Limits and disclaimers".
 - **Collectors keep `parse` pure** (no network, database, clock or randomness) and every
   source passes the contract suite (`tests/collectors`) with golden fixtures that compare
