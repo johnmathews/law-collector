@@ -6,8 +6,7 @@ each text came from. These guides explain the concepts you need to use it well. 
 API reference, at `/docs` on the API's host and last in the menu, lists every
 endpoint, parameter and response.
 
-Constanto is in an invite-only beta. Its copy of a text is never the authentic
-version: read [provenance](provenance.md) before you rely on one.
+Constanto is in an invite-only beta.
 
 ## 1. The guides
 
@@ -18,7 +17,7 @@ version: read [provenance](provenance.md) before you rely on one.
 | [Versions and `as_of`](versions.md) | how a law's versions work, the four kinds of date, and what "today" means |
 | [Changes and cursors](changes.md) | how to follow the change feed without missing or repeating an event |
 | [Webhooks](webhooks.md) | how to get changes pushed to you, and how to verify each delivery's signature |
-| [Provenance](provenance.md) | where a text came from, and why Constanto is not an official source |
+| [Provenance](provenance.md) | which official source a text came from, and how to trace it to the original file |
 | [Coverage](coverage/index.md) | each source, its licence, and the attribution text you must show |
 
 ## 2. What is covered

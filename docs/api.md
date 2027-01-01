@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§8.1: [guides](../tests/api/test_api_guides.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -297,7 +297,7 @@ Each `detail` names what failed, why, and the next step.
 
 ## 6. Provenance
 
-Publishers disclaim accuracy, and law-collector is never the authentic source, so
+Every text comes from an official source, and customers must be able to show which, so
 every response that carries a document's data carries its provenance
 (`lawc.api.provenance.Provenance`):
 
@@ -309,8 +309,8 @@ every response that carries a document's data carries its provenance
 | `sha256` | the SHA-256 of the original bytes, kept in the raw snapshot store |
 | `licence` | the source's licence: `name` and `url` |
 | `attribution` | the text a client must show with the data |
-| `authoritative` | whether the source says this text has legal force (the Official Journal does; consolidations are for information only). Even when true, the API's copy is not the authentic version |
-| `authentic_url` | the authentic version, such as the Official Journal PDF, when there is one |
+| `authoritative` | whether the source gives its own publication legal force (the Official Journal does; consolidations are for information only). It describes the source's publication, not the API's copy |
+| `authentic_url` | the publication with legal force, such as the Official Journal PDF, when the source names one |
 | `integrity` | whether the bytes matched the hash the source declared for them: `verified`, `unverified` or `none` (below) |
 
 The first four, `authoritative`, `authentic_url` and `integrity` come from the
@@ -340,10 +340,10 @@ provision, both sides of a diff, each list item and each search hit. A change ev
 carries the provenance of the version it reports, except a `withdrawn` event, whose
 version is no longer served.
 
-**Not an official source.** `provenance` is how a response says so (F17): the
-`attribution` to show, `authoritative` (what the source says of its own text) and the
-link to the authentic publication. law-collector's copy is never the authentic one,
-even when `authoritative` is true.
+**How public text describes it.** `provenance` is how a response names its official source
+(F17). Customer-facing text presents that as a strength and carries no disclaimer (the
+owner's rule, 2027-01-01: [voice](../brand/design-system/project/voice.md#limits-and-disclaimers));
+legal exclusions belong in the terms of service.
 
 **The coverage endpoints carry no document provenance:** their data is
 law-collector's own description of its sources, not a document. `GET /v1/sources`
@@ -842,6 +842,10 @@ The API guides are a static site built by Zensical from `docs-site/`
   `/guides/`). Every file gets a Content-Security-Policy that allows only this origin,
   so no inline script runs (`script-src 'self'`; styles may be inline), plus `nosniff` and
   `Cache-Control: no-cache`. A missing page is a `404 not-found` problem.
+- **Addresses:** a page is at `/guides/<page>/`, such as `/guides/provenance/`; without the
+  last slash it redirects there (307). The `.html` addresses used before 2027-01-01
+  redirect too (301), so old links keep working. Each redirect names no host or scheme and
+  keeps the query.
 - **Without a build** (a fresh checkout), the API still starts, and every `/guides`
   path answers `404 not-found` with a detail that says how to build the guides.
 - **Tests:** `tests/api/test_api_guides.py` builds the real site and checks the

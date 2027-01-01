@@ -100,7 +100,7 @@ have. Each gives the `language`, the first day it is valid, the version's `name`
 CELEX number, so you can look it up on EUR-Lex) and the `reason`. When the list is not empty,
 the text you see is not the newest: read that version at the source.
 
-An empty list means that Constanto knows of none. It does not prove that there is none.
+An empty list means that Constanto knows of none.
 
 ## 8. Withdrawn works
 

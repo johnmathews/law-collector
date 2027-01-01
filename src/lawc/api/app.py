@@ -43,7 +43,7 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
@@ -117,9 +117,9 @@ to a keyed request carries `RateLimit-Limit`, `RateLimit-Remaining` and
 **Errors** are RFC 9457 problem details (`application/problem+json`). Match on `type`;
 `detail` says what went wrong and what to do.
 
-**Provenance.** {PRODUCT}'s text is a copy, never the authentic one. Responses that
-carry law text say where it came from, under which licence, and where the authentic
-version is.
+**Provenance.** Every text comes from an official source. Responses that carry law text
+say which one, link to the original file, and give its licence and the attribution to
+show.
 """
 
 # Scalar injects its styles at run time, so styles need 'unsafe-inline'; everything else
@@ -227,12 +227,35 @@ class _StaticFiles(StaticFiles):
         return response
 
 
+def _html_addresses(guides: Path) -> dict[str, str]:
+    """Each built page's `.html` addresses, under `/guides/`, and the address it has now:
+    `provenance.html` and `provenance/index.html` are both `provenance/`."""
+    moved = {"index.html": ""}
+    for page in guides.rglob("index.html"):
+        folder = page.parent.relative_to(guides).as_posix()
+        if folder != ".":
+            moved[f"{folder}.html"] = moved[f"{folder}/index.html"] = f"{folder}/"
+    return moved
+
+
+def _redirect_within_guides(path: str, scope: Scope, status: int) -> RedirectResponse:
+    """A redirect to `path` on this host, with the request's query. The address has no host or
+    scheme: behind the TLS proxy this app sees `http`, and would send a reader there."""
+    query = scope["query_string"].decode("latin-1")
+    return RedirectResponse(f"{path}?{query}" if query else path, status, GUIDES_HEADERS)
+
+
 class _GuideFiles(StaticFiles):
-    """The built guides, under the origin-only policy; a missing page is a 404 problem."""
+    """The built guides, under the origin-only policy; a missing page is a 404 problem.
+
+    A page's address is its folder, `/guides/provenance/`. The addresses with `.html` that
+    the guides had before 2027-01-01 redirect there, so old links keep working.
+    """
 
     def __init__(self, directory: Path) -> None:
         super().__init__(directory=directory, html=True, check_dir=False)
         self.built = (directory / "index.html").is_file()
+        self.moved = _html_addresses(directory)
 
     async def check_config(self) -> None:
         # StaticFiles refuses a missing folder at the first request; without a build,
@@ -243,6 +266,8 @@ class _GuideFiles(StaticFiles):
     async def get_response(self, path: str, scope: Scope) -> StarletteResponse:
         if not self.built:
             raise ProblemError(NOT_FOUND, GUIDES_NOT_BUILT)
+        if path in self.moved and scope["method"] in {"GET", "HEAD"}:
+            return _redirect_within_guides(f"{scope['root_path']}/{self.moved[path]}", scope, 301)
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as error:
@@ -253,6 +278,8 @@ class _GuideFiles(StaticFiles):
                 detail=f"There is no guide page at {scope['path']}. The guides start at "
                 "/guides/, and the reference at /docs lists the endpoints.",
             ) from None
+        if isinstance(response, RedirectResponse):  # a page's address without its last slash
+            return _redirect_within_guides(f"{scope['path']}/", scope, 307)
         response.headers.update(GUIDES_HEADERS)
         return response
 

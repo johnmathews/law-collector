@@ -112,5 +112,5 @@ To keep a copy up to date, read the change feed, `GET /v1/changes`, with a curso
 
 - Show the source's attribution text, which every version carries in
   `provenance.attribution`.
-- Say that the text is a copy: the authentic version is the official publication
-  ([provenance](provenance.md)).
+- To link to the original, use `provenance.source_url`, or `provenance.authentic_url`
+  where it is set ([provenance](provenance.md)).

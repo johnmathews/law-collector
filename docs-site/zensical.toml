@@ -7,9 +7,10 @@ site_name = "Constanto API guides"
 site_description = "How to use the Constanto API: keys, versions, changes, webhooks, provenance and coverage."
 docs_dir = "docs"
 site_dir = "site"
-# Pages are served as /guides/<page>.html: links between pages stay relative, so the
-# site works under /guides on any host.
-use_directory_urls = false
+# Pages are served as /guides/<page>/, with no .html in the address (the API redirects the
+# old /guides/<page>.html). Links between pages stay relative, so the site works under
+# /guides on any host.
+use_directory_urls = true
 nav = [
   { "Overview" = "index.md" },
   { "Getting started" = "getting-started.md" },
