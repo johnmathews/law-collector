@@ -27,8 +27,9 @@ in `stats["failed_snapshots"]`, up to `MAX_FAILED_SNAPSHOTS`, so `lawc reparse`
 
 `status` says whether the run itself completed: `succeeded` when discovery finished
 (even if documents failed), `failed` when discovery broke off or no request may go out any
-more (`FetchStoppedError`: the host is closed, or asked for too long a pause), `cancelled`
-when the process was stopped. Health is W10's verdict, from the counts and `stats`.
+more (`FetchStoppedError`: the host is closed, asked for too long a pause, or gave no answer
+for too long), `cancelled` when the process was stopped. Health is W10's verdict, from the
+counts and `stats`.
 
 Schema drift (F15): every file's declared schema version is counted in
 `run.schema_versions`. A version that `source.toml` lists in neither `schema_versions` nor
@@ -99,6 +100,7 @@ from lawc.fetch.errors import (
     CallerReplacedError,
     FetchStoppedError,
     HostClosedError,
+    NoAnswerError,
     PaceUnavailableError,
     PauseTooLongError,
     PortalKeyError,
@@ -108,6 +110,7 @@ from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
+from lawc.fetch.silence import RUN_SILENCE
 from lawc.runs.cancel import RunCancelledError
 from lawc.runs.copies import COPIES, READ_COPIES, Copying, start_after_copies
 from lawc.runs.failures import (
@@ -150,6 +153,8 @@ STARTS_LATE = "starts_late"
 source's first run is never late: there is no run to go on from."""
 AGAIN_AFTER = "again_after"
 """The `run.stats` key of a daily run made once more: the id of the run that got too little."""
+NO_ANSWER = "no_answer"
+"""The `stopped` of `run.stats` for a run that gave up a silent portal (`lawc.fetch.silence`)."""
 MAX_FAILED_DOCUMENTS = 50
 MAX_FAILED_REFS = 5
 """As many files as the repair agent gets (`lawc.healer.bundle`)."""
@@ -1051,7 +1056,7 @@ def _count_not_sent(http: SourceHttp, error: FetchStoppedError) -> None:
         http.outcomes_by_host[error.host][outcome.value] += 1
 
 
-def _why_stopped(error: Exception) -> dict[str, str]:
+def _why_stopped(error: Exception) -> dict[str, Any]:
     """For the run's stats: what ended it through no fault of its collector. Triage reads it
     and runs the source again, where it would open an incident for a broken collector."""
     match error:
@@ -1061,6 +1066,12 @@ def _why_stopped(error: Exception) -> dict[str, str]:
             return {"stopped": "database"}
         case PauseTooLongError():
             return {"stopped": "pause", "stopped_host": error.host}
+        case NoAnswerError():
+            return {
+                "stopped": NO_ANSWER,
+                "stopped_host": error.host,
+                "stopped_requests": error.requests,
+            }
         case PortalKeyError():
             return {"stopped": "key"}
         case _:
@@ -1258,7 +1269,7 @@ async def run_source(
         collector: BaseCollector | None = None
         looked: dict[str, Any] = {STARTS_LATE: True} if late else {}
         status, error = RunStatus.SUCCEEDED, None
-        stopped: dict[str, str] = {}
+        stopped: dict[str, Any] = {}
         ending: BaseException | None = None
         policies = source.config.host_policies()
         try:
@@ -1269,6 +1280,7 @@ async def run_source(
                 clock=env.clock,
                 metrics=env.fetch_metrics,
                 settings=env.settings,
+                silence=None if env.sends_nothing else RUN_SILENCE,
                 pace=pace_for(
                     env,
                     who=f"run {run_id}",
@@ -1367,6 +1379,7 @@ async def run_source(
 
 __all__ = [
     "AGAIN_AFTER",
+    "NO_ANSWER",
     "PARSE_STAGES",
     "SHORT",
     "STARTS_LATE",

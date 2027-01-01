@@ -29,6 +29,7 @@ from lawc.fetch import ManualClock
 from lawc.fetch.errors import (
     CallerReplacedError,
     HostClosedError,
+    NoAnswerError,
     PaceUnavailableError,
     PauseTooLongError,
 )
@@ -873,6 +874,7 @@ async def test_a_list_that_failed_is_named_however_the_look_back_ends(
     ("error", "status"),
     [
         (PauseTooLongError(HOST, "a day"), "succeeded"),
+        (NoAnswerError(HOST, "silent", 5), "succeeded"),
         (RuntimeError("unexpected"), "succeeded"),
         (HostClosedError(HOST, "refused"), "failed"),
         (CallerReplacedError(HOST, "lock lost"), "failed"),
@@ -936,6 +938,36 @@ async def test_a_long_pause_asked_in_the_look_back_ends_only_the_look_back(
     error = (await looked(env, outcome))["error"]
     assert ("PauseTooLongError" in error) is (where == "document")
     assert downloads(toy_api) == (["NEW"] if where == "list" else ["NEW", "A"])
+
+
+async def test_a_portal_that_falls_silent_in_the_look_back_ends_only_the_look_back(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    names = [f"D{number}" for number in range(9)]
+    toy_api.add("NEW")
+    offer(toy_api, *names)
+    older.batches = [names]
+    clock, portal, dead = env.clock, env.transport, False
+    assert isinstance(clock, ManualClock) and portal is not None
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        nonlocal dead
+        dead = dead or request.url.path.startswith("/docs/D")
+        if not dead:
+            return await portal.handle_async_request(request)
+        toy_api.requests.append(request)
+        clock.now += 120
+        return httpx2.Response(500)
+
+    env.transport = httpx2.MockTransport(handle)
+    outcome = await collect()
+    assert outcome.run.status == "succeeded"
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert await published(env) == ["NEW"]
+    stats = (await row(env, outcome)).stats
+    assert "NoAnswerError" in stats["look_back"]["error"]
+    assert "stopped" not in stats
+    assert len(downloads(toy_api)) == 1 + 5 * 3
 
 
 @pytest.mark.parametrize("where", ["list", "document"])

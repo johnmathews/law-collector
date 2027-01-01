@@ -971,6 +971,178 @@ async def test_after_a_refusal_nothing_is_tried_again(
     assert await count(run_env, Incident) == 0
 
 
+@pytest.mark.usefixtures("at_noon")
+@pytest.mark.parametrize(("whole", "minutes"), [(True, (30, 40)), (False, (90, 120))])
+async def test_a_copy_of_a_portal_that_falls_silent_is_gone_on_from(
+    app: RunApp,
+    run_env: RunEnvironment,
+    toy_api: "ToyApi",
+    whole: bool,
+    minutes: tuple[int, int],
+) -> None:
+    """Issue #167: it ends in time for the other sources, keeps what it has, and is tried again.
+    Also when the portal is not dead as a `whole`, and only its documents get no answer."""
+    for name in ("A", "B", *(f"D{number}" for number in range(100))):
+        toy_api.add(name)
+    clock = VirtualClock()
+    dies, dead = True, False
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        nonlocal dead
+        dead = dies and ((whole and dead) or request.url.path.startswith("/docs/D"))
+        if dead:
+            clock.now += 60
+            msg = "no answer"
+            raise httpx2.ReadTimeout(msg)
+        return await toy_api.handle(request)
+
+    run_env.transport, run_env.clock = httpx2.MockTransport(handle), clock
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+    await _work(app, QUEUE)
+    first = await newest(run_env)
+    assert minutes[0] <= clock.now / 60 <= minutes[1]
+    assert (first.status, first.verdict) == (RunStatus.FAILED, None)
+    assert (first.stats["stopped"], first.stats["stopped_host"]) == (
+        "no_answer",
+        "toy.example.test",
+    )
+    assert first.error is not None and "requests in a row" in first.error
+    assert first.stats["copies"]["complete"] is False
+    kept = answers(await rows(run_env, first.id))
+    assert (kept["A.json"], kept["B.json"]) == (("ok", 200), ("ok", 200))
+    assert len(kept) == 3 + first.stats["stopped_requests"]  # what was not sent has no row
+    assert len(await _waiting(app)) == 1
+
+    dies = False
+    async with run_env.session_factory.begin() as session:
+        await session.execute(text("UPDATE procrastinate_jobs SET scheduled_at = NULL"))
+    await _work(app, QUEUE)
+    assert await _waiting(app) == []
+    second = await newest(run_env)
+    assert second.stats["copies"]["complete"] is True
+    assert second.stats["copies"]["goes_on_from"] == [first.id]
+    assert _asked(toy_api).count("/docs/A.json") == 1
+    assert await count(run_env, Incident) == 0
+
+
+def _scattered(
+    env: RunEnvironment, api: "ToyApi", *, dead: Callable[[], bool] = lambda: False
+) -> tuple[RunEnvironment, VirtualClock, list[str]]:
+    """A portal that never answers 12 of its 60 documents, and nothing at all while it is `dead`;
+    with every path that it was asked."""
+    for number in range(60):
+        api.add(f"{'D' if number % 5 == 0 else 'GOOD'}{number}")
+    clock, asked = VirtualClock(), list[str]()
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url.path)
+        if request.url.path.startswith("/docs/D") or dead():
+            clock.now += 60
+            msg = "no answer"
+            raise httpx2.ReadTimeout(msg)
+        return await api.handle(request)
+
+    return replace(env, transport=httpx2.MockTransport(handle), clock=clock), clock, asked
+
+
+async def test_broken_documents_that_a_run_meets_in_a_row_when_it_goes_on_do_not_end_it(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """It asks nothing again that has its answer, so the 12 follow each other: 36 minutes. An
+    address that answered before is asked once more, and the portal is there."""
+    env, _, asked = _scattered(run_env, toy_api)
+    first = await collect(env, source)
+    assert (first.run.status, first.copies["failed"]) == (RunStatus.SUCCEEDED, 12)
+    assert len(asked) == 1 + 48 + 12 * 3, "a run that never comes to the limit asks nothing more"
+    asked.clear()
+
+    second = await collect(env, source)
+    assert (second.run.status, second.copies["failed"]) == (RunStatus.SUCCEEDED, 12)
+    assert second.copies["goes_on_from"] == [first.run.run_id]
+    answered = [path for path in asked if not path.startswith("/docs/D")]
+    assert answered == ["/changes", "/changes"], "the list, and the same list once more"
+    # That question is nobody's document, and no answer of this copy.
+    run = await run_row(run_env, second.run.run_id)
+    assert (run.discovered_count, run.fetched_count, run.failed_count) == (60, 48, 12)
+    assert run.stats["fetch_outcomes"] == {"ok": 1, "error": 12}
+    assert "stopped" not in run.stats
+    assert len(await rows(run_env, run.id)) == 1 + 12
+
+
+async def test_a_portal_that_died_since_ends_the_run_that_goes_on(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    silent = False
+    env, clock, asked = _scattered(run_env, toy_api, dead=lambda: silent)
+    await collect(env, source)
+    began = clock.now
+
+    async def list_came(self: BaseCollector, ref: DocRef) -> RawFile:
+        nonlocal silent
+        silent = True  # right after the list
+        return await fetch(self, ref)
+
+    fetch = source.collector_class.fetch
+    dying = type("Dying", (source.collector_class,), {"fetch": list_came})
+    asked.clear()
+    second = await collect(env, replace(source, collector_class=dying))
+    assert second.run.status == RunStatus.FAILED
+    assert (await run_row(run_env, second.run.run_id)).stats["stopped"] == "no_answer"
+    assert clock.now - began <= 2400
+    assert asked.count("/changes") == 2, "one try"
+
+
+async def test_an_answer_that_was_taken_over_shows_which_address_to_ask(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """The documents can have a host of their own, which answered nothing yet in this run."""
+    files = "files.example.test"
+    hosts = {**source.config.hosts, files: source.config.hosts["toy.example.test"]}
+    source = replace(source, config=source.config.model_copy(update={"hosts": hosts}))
+    env, _, asked = _scattered(run_env, toy_api)
+    for item in toy_api.items:
+        item["url"] = item["url"].replace("toy.example.test", files)
+    assert (await collect(env, source)).run.status == RunStatus.SUCCEEDED
+    asked.clear()
+    second = await collect(env, source)
+    assert second.run.status == RunStatus.SUCCEEDED
+    assert len([path for path in asked if path.startswith("/docs/GOOD")]) == 1
+    run = await run_row(run_env, second.run.run_id)
+    assert (run.fetched_count, run.failed_count) == (48, 12)
+    assert len(await rows(run_env, run.id)) == 1 + 12
+
+
+async def test_an_answer_to_a_post_that_was_taken_over_shows_it_too(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A source whose documents are asked by POST is asked again with the same body."""
+    files = "files.example.test"
+    hosts = {**source.config.hosts, files: source.config.hosts["toy.example.test"]}
+
+    async def post(self: BaseCollector, ref: DocRef) -> RawFile:
+        assert ref.url is not None
+        return (await self.http.post_json(ref.url, {"id": ref.native_id})).snapshot(ref)
+
+    source = replace(
+        source,
+        config=source.config.model_copy(update={"hosts": hosts}),
+        collector_class=type("Posting", (source.collector_class,), {"fetch": post}),
+    )
+    env, _, _ = _scattered(run_env, toy_api)
+    for item in toy_api.items:
+        item["url"] = item["url"].replace("toy.example.test", files)
+    assert (await collect(env, source)).run.status == RunStatus.SUCCEEDED
+    sent = {request.content: request for request in toy_api.requests if request.method == "POST"}
+    assert len(sent) == 48
+    toy_api.requests.clear()
+    second = await collect(env, source)
+    assert (second.run.status, second.copies["failed"]) == (RunStatus.SUCCEEDED, 12)
+    [asked] = [request for request in toy_api.requests if request.method == "POST"]
+    before = sent[asked.content]
+    assert (asked.url, asked.headers) == (before.url, before.headers)
+    assert len(await rows(run_env, second.run.run_id)) == 1 + 12
+
+
 @pytest.mark.parametrize(
     ("now", "later", "same"),
     [

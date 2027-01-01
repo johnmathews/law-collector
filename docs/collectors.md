@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([`check-texts`](../tests/runs/test_text_check.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 ([the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -315,7 +315,7 @@ green.
 | Status | When |
 | --- | --- |
 | `succeeded` | discovery finished, even if some documents failed |
-| `failed` | discovery broke off (an error in the collector), or no request may go out any more: the portal refused one or is closed, it asked for too long a pause, or the database that holds its pace stayed away ([fetch layer §3](fetch-layer.md#3-host-policy-and-pace)); `error` says why |
+| `failed` | discovery broke off (an error in the collector), or no request may go out any more: the portal refused one or is closed, it asked for too long a pause, it gave no answer to request after request ([fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)), or the database that holds its pace stayed away ([fetch layer §3](fetch-layer.md#3-host-policy-and-pace)); `error` says why |
 | `cancelled` | the process was stopped mid-run (a worker shutting down), or a person cancelled a run stopped by hand (`lawc runs cancel`, section 7) |
 
 One refusal does not fail its run: `eu_cellar` counts the works once more after the last page
@@ -383,7 +383,7 @@ succeeds.
 | `not_acceptable` | only when above 0: the documents whose last answer was a 406. Triage counts them with the 404s |
 | `refused` | only when a portal refused a request: its answer |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
-| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database`, `pause` or `key` (a portal's key is missing or is no key), and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
+| `stopped`, `stopped_host`, `stopped_requests` | only for a run that ended early through no fault of its collector: `lock`, `database`, `pause`, `no_answer` or `key` (a portal's key is missing or is no key). For a pause the host that asked for it, and for `no_answer` the silent host and the number of its requests in a row without an answer; `error` has the last one's reason. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 | `closed` | only for a run that was not published and that nobody needs any more: `{"by": "operator", "reason", "at"}` (`lawc runs close`) |
 
@@ -837,6 +837,8 @@ all others, the one tried longest ago first.
 
 - **1,000 documents**, about an hour at the EU's pace;
 - **90 minutes**, checked before each download, and before each list of a source with several;
+- **a host that stays silent** ([fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)), counted on from the
+  normal documents. It ends the look-back only: the run asks nothing more, and publishes the day;
 - **10 failed downloads in a row**, an outage: each can take many seconds of retries, and the day's
   documents wait for the look-back. An answer that the file does not exist (404, 406 or 410) neither
   counts nor starts the count again.
@@ -921,8 +923,10 @@ the `since` of the first one. A run that is not complete never moves the start.
 
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
-Not after a refusal (the portal is closed then; only the owner opens it), and not after `lawc runs cancel`. Nor is a
-queued run with another route or a later `--since` than was due: it can never be complete.
+That holds too when the portal stayed silent ([fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)): the next
+run goes on from what that one has. Not after a refusal (the portal is closed then; only the owner opens it), and not
+after `lawc runs cancel`. Nor is a queued run with another route or a later `--since` than was due: it can never be
+complete.
 
 **Going on.** A run goes on from the one before, and asks nothing again that one has, when that run is not complete and
 

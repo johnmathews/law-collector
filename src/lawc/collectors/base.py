@@ -53,6 +53,7 @@ from lawc.fetch import (
 )
 from lawc.fetch.classify import is_web_page
 from lawc.fetch.fetcher import verify_body
+from lawc.fetch.request import json_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
@@ -671,6 +672,8 @@ class SourceHttp:
         if self.kept is not None:
             had = await self.kept(url, request_key(url), variant, expected, None)
             if had is not None:
+                size = len(had.body or b"")
+                fetcher.answered_before(url, had.result.final_url, size, headers=headers)
                 return had
         prior = await self._state.prior(url) if conditional and not variant else None
         result = await fetcher.fetch(
@@ -709,6 +712,8 @@ class SourceHttp:
         if self.kept is not None:
             had = await self.kept(url, request_key(url, body), "", None, usable)
             if had is not None:
+                size = len(had.body or b"")
+                fetcher.answered_before(url, had.result.final_url, size, posted=json_body(body))
                 return had
         result = await fetcher.post_json(url, body)
         await self._note(result)

@@ -63,7 +63,7 @@ from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large, tried_b
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.look_back import REMEMBER_LONGER
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import SHORT, STARTS_LATE, on_primary_route
+from lawc.runs.service import NO_ANSWER, SHORT, STARTS_LATE, on_primary_route
 
 # The dashboard's own rules: how long a run may be publishing, and which held run a later run made
 # needless. The email and the dashboard must not differ about them, so these are no copies.
@@ -144,6 +144,9 @@ async def _run_rows(
             run_lock_held(Run.source_id).label("locked"),
             Run.stats[COPIES].label("copies"),
             Run.stats[READ_COPIES]["run"].as_integer().label("reads"),
+            Run.stats["stopped"].astext.label("stopped"),
+            Run.stats["stopped_host"].astext.label("stopped_host"),
+            Run.stats["stopped_requests"].as_integer().label("stopped_requests"),
         )
         .join(Source, Source.id == Run.source_id)
         .where(Source.key.in_(keys), Run.started_at <= at)
@@ -189,6 +192,7 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
     closed = datetime.fromisoformat(row.closed["at"]) if row.closed else None
     if closed is not None and closed > at:
         closed = None
+    silent = row.stopped == NO_ANSWER
     return RunFact(
         id=row.id,
         source=row.key,
@@ -208,6 +212,8 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         closed=closed,
         closed_why=str(row.closed["reason"] or "") if closed else "",
         unreachable=_UNREACHABLE.search(f"{reason or ''} {row.error or ''}") is not None,
+        silent_host=(row.stopped_host or "") if silent else "",
+        silent_requests=(row.stopped_requests or 0) if silent else 0,
     )
 
 

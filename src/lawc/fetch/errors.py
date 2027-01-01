@@ -27,6 +27,15 @@ class PauseTooLongError(FetchStoppedError):
     """The host asked for a pause that is longer than the caller waits."""
 
 
+class NoAnswerError(FetchStoppedError):
+    """The host gave no answer to `requests` requests in a row (`lawc.fetch.silence`): all those
+    since its last ordinary answer."""
+
+    def __init__(self, host: str, reason: str, requests: int) -> None:
+        self.requests = requests
+        super().__init__(host, reason)
+
+
 class PaceUnavailableError(FetchStoppedError):
     """The database that holds the host's pace stayed away. Without it, no request goes out."""
 

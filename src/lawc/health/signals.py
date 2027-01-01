@@ -116,10 +116,10 @@ class Signals:
     """How many works had a document that failed to parse; None for a run that did not count."""
     outcomes_by_host: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     stopped: str | None = None
-    """Why a run ended early through no fault of its collector: `lock`, `database`, `pause` or
-    `key`."""
+    """Why a run ended early through no fault of its collector: `lock`, `database`, `pause`,
+    `no_answer` or `key`."""
     stopped_host: str | None = None
-    """The host that asked for the pause; None for the others."""
+    """The host that asked for the pause or gave no answer; None for the others."""
     fetch_reason: str | None = None
     """The most frequent reason of the named downloads that failed."""
     web_pages: int = 0
@@ -199,7 +199,7 @@ class Signals:
     def failing_host(self) -> str | None:
         """The host with the most network errors, 5xx and 429, for a fallback to avoid.
 
-        Of a stopped run it is the host that asked for the pause, if that is why: a lost lock
+        Of a stopped run it is the host that asked for the pause or gave no answer: a lost lock
         or an absent database is no host's fault. None too when no host had any, when two had
         equally many, and for a run stored before its outcomes were counted per host (W46)."""
         if self.stopped is not None:

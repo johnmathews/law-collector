@@ -94,6 +94,19 @@ def test_a_rejected_run_is_resolved_by_a_later_one_of_its_kind(verdict: RunVerdi
     assert "secret-looking" not in problem.text
 
 
+def test_a_silent_portal_is_named_with_the_number_of_requests() -> None:
+    silent = {"silent_host": "portal.example", "silent_requests": 5}
+    reason = BROKEN_OFF.replace("FetchFailedError", "NoAnswerError")
+    bad = run(1, V.QUARANTINED, 4.25, status=RunStatus.FAILED, reason=reason, **silent)
+    problem = only(facts(bad))
+    assert problem.what == "daily run failed"
+    assert problem.text == (
+        "The portal (portal.example) gave an error or no answer to 5 requests in a row, so the "
+        "run stopped. The next daily run tries again. To try now:"
+    )
+    assert problem.needs
+
+
 def test_only_a_run_that_did_its_work_resolves_a_backfill() -> None:
     again = "daily --route events --from 2020-01-01 --to 2020-12-31"
     bad = run(1, V.QUARANTINED, 40, kind=K.BACKFILL, reason=NOT_FETCHED, again=again)
