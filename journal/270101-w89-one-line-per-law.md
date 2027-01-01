@@ -51,6 +51,11 @@ ids, and a run writes a number there. On a day when it is not zero, and a docume
 been made. The test had a list too, since it was written by hand. So there is now a test in which a real run writes
 the row (`tests/runs/test_look_back.py`), and the missing documents can no longer stop the whole email.
 
+After it went live, the server showed one more: three of the queries about what we have took 23 seconds each.
+They looked for changes by version, and the index is by work. So the database read all 680,000 changes, and for
+each it unpacked the `stats` of its run. With the work in the join each takes a few milliseconds on the same rows.
+A test now checks that the index is used. The earlier measurement used tables with few changes, and did not show it.
+
 **Open:** a Dutch document whose download failed on three days is never asked for again, unless the portal changes
 it. The EU has a look-back for this, the Dutch sources do not. The line then stays in the email without a promise;
 nothing repairs it yet.

@@ -17,7 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from croniter import croniter
-from sqlalchemy import Row, ScalarSelect, func, or_, select, text
+from sqlalchemy import Row, ScalarSelect, and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.base import ComparesWorks
@@ -556,6 +556,7 @@ async def _held(session: AsyncSession, source: str, documents: Collection[str]) 
     of_source = _id_of(source)
     changes = (
         select(
+            ChangeEvent.work_id,
             ChangeEvent.expression_id,
             ChangeEvent.recorded_at,
             Run.stats[REPARSE_OF].as_integer().label("reread"),
@@ -564,13 +565,18 @@ async def _held(session: AsyncSession, source: str, documents: Collection[str]) 
         .where(~func.coalesce(Run.stats.has_key(CORRECTS), False))
         .subquery()
     )
+    # The index is on the work. Without it the database reads every change that there is, and
+    # unpacks the whole `stats` of its run for each: 23 seconds for 680,000 changes.
+    of_version = and_(
+        changes.c.work_id == Expression.work_id, changes.c.expression_id == Expression.id
+    )
     first, last = func.min(changes.c.recorded_at), func.max(changes.c.recorded_at)
     reread = func.max(changes.c.reread)
     for batch in batched(documents, _BATCH, strict=False):
         works = await session.execute(
             select(Work.native_id, Work.created_at, func.max(Expression.retrieved_at), last, reread)
             .outerjoin(Expression, Expression.work_id == Work.id)
-            .outerjoin(changes, changes.c.expression_id == Expression.id)
+            .outerjoin(changes, of_version)
             .where(Work.source_id == of_source, Work.native_id.in_(batch))
             .group_by(Work.id)
         )
@@ -585,7 +591,7 @@ async def _held(session: AsyncSession, source: str, documents: Collection[str]) 
                 reread,
             )
             .join(Work, Work.id == Expression.work_id)
-            .outerjoin(changes, changes.c.expression_id == Expression.id)
+            .outerjoin(changes, of_version)
             .where(Work.source_id == of_source, Expression.native_id.in_(batch))
             .group_by(Expression.native_id)
         )
