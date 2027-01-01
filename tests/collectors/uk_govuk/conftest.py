@@ -60,9 +60,18 @@ restored_logging = _runs.restored_logging
 
 @pytest.fixture
 def govuk() -> RegisteredSource:
-    """The source as it is, but for the numbers that its list has to reach."""
+    """The source as it is, but for the numbers that its list has to reach, and without files:
+    what it does for documents and their pages is the same with and without them."""
     source = load_source_package(Path(lawc.collectors.uk_govuk.__file__).parent)
-    return replace(source, config=source.config.model_copy(update={"document_types": FEWEST}))
+    update = {"document_types": FEWEST, "files_of": ()}
+    return replace(source, config=source.config.model_copy(update=update))
+
+
+@pytest.fixture
+def filing(govuk: RegisteredSource) -> RegisteredSource:
+    """The source with its files."""
+    update = {"files_of": ("statutory_guidance", "regulation")}
+    return replace(govuk, config=govuk.config.model_copy(update=update))
 
 
 @pytest.fixture

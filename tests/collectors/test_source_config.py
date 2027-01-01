@@ -350,6 +350,30 @@ def test_a_wrong_type_or_a_wrong_document_to_leave_out_does_not_load(
         load_source_config(write(tmp_path, VALID + LEFT_OUT.replace(line, instead)))
 
 
+FILES_OF = 'files_of = ["act"]\n' + VALID + LEFT_OUT
+
+
+def test_the_types_whose_files_are_copied_too(tmp_path: Path) -> None:
+    assert load_source_config(write(tmp_path, FILES_OF)).files_of == ("act",)
+    assert load_source_config(write(tmp_path, VALID)).files_of == ()
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        ('["act", "acts"]', r"files_of names types that \[document_types\] does not: acts"),
+        ('["act", "act"]', "files_of names a type twice: act"),
+        ('[""]', "files_of"),
+        ('"act"', "files_of"),
+    ],
+)
+def test_a_wrong_type_in_files_of_does_not_load(tmp_path: Path, names: str, message: str) -> None:
+    """A misspelt name would leave the files out without a word."""
+    text = FILES_OF.replace('["act"]', names, 1)
+    with pytest.raises(SourceConfigError, match=message):
+        load_source_config(write(tmp_path, text))
+
+
 def test_the_sources_have_the_owners_names() -> None:
     assert {source.key: source.config.about.name for source in Registry.discover()} == {
         "eu_cellar": "EU legislation and the Official Journal",

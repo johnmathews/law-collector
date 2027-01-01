@@ -197,4 +197,4 @@ Milestone 2. These sources only keep daily copies for now, so clients do not see
 | Source | Package | Interfaces | Unit | Daily copies |
 | --- | --- | --- | --- | --- |
 | FCA Handbook, technical standards and glossary | `uk_fca_handbook` | the FCA's Handbook API, with a key | W5 | not yet: waits for a first copy by hand ([uk_fca_handbook §5](uk-fca-handbook.md#5-what-a-copy-costs)) |
-| GOV.UK: HMRC manuals, guidance, regulations, consultations, CMA cases | `uk_govuk` | GOV.UK's search and content API | W6 | not yet: waits for a first copy by hand ([uk_govuk §7](uk-govuk.md#7-the-first-copy)) |
+| GOV.UK: HMRC manuals, guidance, regulations, consultations, CMA cases | `uk_govuk` | GOV.UK's search and content API, and its file server | W6 | not yet: waits for a first copy by hand ([uk_govuk §7](uk-govuk.md#7-the-first-copy)) |

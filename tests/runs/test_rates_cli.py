@@ -82,6 +82,8 @@ def test_the_approved_start_rates_and_ceilings() -> None:
         "repository.overheid.nl": (60, 60),
         "api.handbook.fca.org.uk": (60, 60),
         "www.gov.uk": (600, 600),
+        # It publishes no limit: the owner's choice.
+        "assets.publishing.service.gov.uk": (600, 600),
     }
 
 
