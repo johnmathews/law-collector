@@ -1732,7 +1732,7 @@ def test_a_quotation_mark_whose_code_is_a_letter() -> None:
 # --- more files in one ZIP ------------------------------------------------------------- #
 
 
-def _act(files: dict[str, str]) -> bytes:
+def _act(files: Mapping[str, str | bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, text in files.items():
@@ -2135,3 +2135,30 @@ def test_it_shares_no_code_with_the_reader() -> None:
     }
     assert used
     assert {name.partition(".")[0] for name in used} <= sys.stdlib_module_names
+
+
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x02\x01\x02X\x02X\x00\x00\xff\xe1\t\xa4"
+"""The first bytes of a picture in 22006A1229(04), French, version of 2012-06-18."""
+
+
+@pytest.mark.parametrize("name", ["map.tif", "map.xml", "map"])
+@pytest.mark.parametrize(
+    "first", [JPEG, b"GIF89a", b"\x89PNG\r\n\x1a\n", b"II*\x00", b"MM\x00*", b"%PDF-1.4"]
+)
+@pytest.mark.parametrize("chance", [b"<Z", b"<ANNEX>", b"<DOC>", b"<a"])
+def test_a_picture_with_a_tag_by_chance_is_no_text(first: bytes, name: str, chance: bytes) -> None:
+    """Six pictures of that file have `<` and a capital in their first 4,096 bytes."""
+    picture = first + bytes(2000) + chance + bytes(range(256)) * 20
+    found = reading(_act({"a.xml": ACT, "b.xml": FIRST, name: picture}), OURS[:2])
+    assert not found.differs
+
+
+@pytest.mark.parametrize(
+    "before", ["", "\n\n  ", "\ufeff", "\ufeff\r\n", '<?xml version="1.0"?>\n', "<!-- <Z -->"]
+)
+def test_what_can_stand_before_the_first_tag_of_a_text(before: str) -> None:
+    """The reader takes such a file for a text, so the second reading has to see it too."""
+    files = {"a.xml": ACT, "b.xml": before + FIRST}
+    assert not reading(_act(files), OURS[:2]).differs
+    changed = [OURS[0], OURS[1]._replace(text="Oil.")]
+    assert reading(_act(files), changed).missing

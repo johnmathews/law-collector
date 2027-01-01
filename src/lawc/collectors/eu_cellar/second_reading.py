@@ -106,7 +106,8 @@ _IN_A_SHEET = re.compile(r"""(?<![\w.])(NO\.SEQ|FILE|TYPE)\s*=\s*(?:"([^"]*)"|'(
 _MAX_SHEET = 4 * 1024 * 1024
 _NAMES_OF_LISTS = (".doc.xml", ".toc.xml")
 _MAX_INSIDE = 10
-_PICTURES = (b"II*\x00", b"MM\x00*")
+_BEGINS_AS_XML = re.compile(rb"(?:\xef\xbb\xbf)?\s*<")
+"""A picture can have `<Z` by chance in its first bytes: it is no text, whatever its name."""
 _NO_TEXT = frozenset({"DOC", "PUBLICATION", "REQUEST"})  # lists of files
 _DATA = frozenset(
     {
@@ -590,8 +591,8 @@ def _formex_files(body: bytes, sheets: list[bytes] | None = None) -> Iterator[tu
                     raise SecondReadingError(msg)
                 with archive.open(member) as opened:
                     head = opened.read(_HEAD)
-                    root = _ROOT.search(head)
-                    if head.startswith(_PICTURES) or root is None:
+                    root = _ROOT.search(head) if _BEGINS_AS_XML.match(head) else None
+                    if root is None:
                         others += member.filename.lower().endswith(".xml")
                         continue
                     name = root[1].decode()
