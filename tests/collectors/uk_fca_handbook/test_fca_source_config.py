@@ -15,9 +15,9 @@ KEY_HOSTS = PORTAL_KEYS["uk_fca_handbook_api_key"]
 """Read at import, before a test's own list takes its place."""
 
 
-def test_it_only_keeps_copies_and_is_not_switched_on(fca: RegisteredSource) -> None:
+def test_it_only_keeps_copies_and_clients_do_not_see_it(fca: RegisteredSource) -> None:
     config = fca.config
-    assert (config.collect_only, config.read_copies, config.enabled) == (True, False, False)
+    assert (config.collect_only, config.read_copies, config.enabled) == (True, False, True)
     assert issubclass(fca.collector_class, CollectorWithoutReader)
     assert fca.key not in {source.key for source in Registry.discover().public()}
     assert config.jurisdiction == "GB"

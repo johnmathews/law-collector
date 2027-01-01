@@ -826,6 +826,21 @@ def test_every_source_with_a_schedule_is_collected_daily() -> None:
         assert _collected(source).startswith(("daily at ", "copied at ")), source.key
 
 
+@pytest.mark.parametrize(
+    ("zone", "says"),
+    [("Europe/Amsterdam", "at 06:30"), ("Europe/London", "at 06:30 London time")],
+)
+def test_a_daily_time_names_its_zone_when_it_is_not_ours(
+    toy: RegisteredSource, zone: str, says: str
+) -> None:
+    source = _source(toy, cron="30 6 * * *")
+    schedule = source.config.schedule.model_copy(update={"timezone": zone})
+    for copies, first in ((False, "daily"), (True, "copied")):
+        update = {"schedule": schedule, "collect_only": copies}
+        changed = replace(source, config=source.config.model_copy(update=update))
+        assert _collected(changed) == f"{first} {says}"
+
+
 async def test_a_correction_is_a_kind_of_its_own(
     sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:

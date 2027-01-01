@@ -15,8 +15,9 @@ rules and guidance, and beside them stand the technical standards that came from
 about a past date with an error, by its own description. So a day without a copy is a day of history that
 cannot be had later.
 
-**Not switched on** (`enabled = false`). It waits for a first copy by hand
-([operations §2.4](../operations.md#24-a-source-that-only-keeps-copies)).
+**Switched on** (`enabled = true`) after a first copy by hand
+([operations §2.4](../operations.md#24-a-source-that-only-keeps-copies)). The worker copies it every day at 08:30 London time.
+Clients do not see it until its copies are read.
 
 ## 2. Access and rights
 
