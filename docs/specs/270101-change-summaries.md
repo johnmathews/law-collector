@@ -62,6 +62,7 @@ The counts are a first sketch over 1,396 real Dutch article changes.
 - A correction of Constanto's own reading is known by the event's own `correction` mark, never by comparing texts. It
   costs no call and sends no message about a summary. About 47,000 EU texts get such events.
 - A whole new law and a withdrawn one get no summary in the first build.
+- An event of a kind that the rules do not know gets no class, and no error. Events from before the classes have none either.
 
 ## 4. Late, missing or wrong
 
@@ -137,7 +138,10 @@ Sonnet wrote the seven Dutch examples again in English on 2027-01-01, with the s
 - **Amounts keep the Dutch form,** "€146.011", which an English reader can take for 146 euros. Code gives the model each
   amount in the English form as a fact, "€146,011", and the number check accepts both.
 
-The mark of section 6 has not been applied to these seven. The test on 200 does that.
+- **Legal terms can get the wrong English word.** A Dutch term without a fixed English one stands in brackets at its first
+  use, such as "administrative enforcement (bestuursdwang)". The 30 that the owner judges hold some of these.
+
+The mark of section 6 has not been applied to these seven, and seven are too few to rely on. The test on 200 does that.
 
 ## 8. Where it shows
 
