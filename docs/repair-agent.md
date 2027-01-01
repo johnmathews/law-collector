@@ -779,8 +779,9 @@ The host, never the agent, opens it (`lawc.healer.github.GitHubApp`):
 - **Warnings first.** A repair that is not proven starts the body with "Not proven" and says which fault is left. A patch that changes or deletes an existing golden fixture file
   starts the body with "Warning: this patch changes golden fixtures" and lists those
   files; one that changes the source's `source.toml` (its hosts, routes' endpoints,
-  schedule) with "Warning: this patch changes source.toml"; one that changes `second_reading.py` or
-  decides about a mark with "Warning: this patch changes what checks the reader", and lists the decisions. Every
+  schedule) with "Warning: this patch changes source.toml"; one that changes `second_reading.py`,
+  names a part of the checks in any file, or adds a file of code, with "Warning: this patch changes what checks the reader", and lists the lines. It
+  goes by names, so code that hides what it does gets by: a person reads every patch. Every
   fixture can pass and the decision can still be wrong: a mark of deleted text that is shown breaks no replay.
 - **Body**: the incident (source, runs, checks, session; not the verdict's reason, which can quote a
   portal, because the repository is public), the host's

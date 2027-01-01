@@ -40,6 +40,7 @@ import secrets
 import shutil
 import sys
 import tomllib
+import unicodedata
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -807,22 +808,39 @@ def _code(text: str) -> str:
 
 
 _CHECKS_FILE = "second_reading.py"
-_A_DECISION = re.compile(r"\b(?:Decision|SHOW|LEAVE_OUT|REFUSE)\b")
+_OF_THE_CHECKS = re.compile(
+    r"second_reading|\b(?:Decision|SHOW|LEAVE_OUT|REFUSE|FileChecks|checks|CHECKS|marks|count_marks"
+    r"|other_forms|unknown_mark|unknown_names|is_known|hard_cases|read_decided)\b"
+)
+"""A decision can be written without `Decision`, and the checks can be replaced from any file."""
+_A_DECISION = re.compile(
+    r"\b(?:Decision|SHOW|LEAVE_OUT|REFUSE)\b|[\"'](?:show|leave out|refuse)[\"']"
+)
 _MOST_DECISIONS = 20
 
 
 def _changes_the_checks(source_key: str, proposal: PatchProposal) -> tuple[bool, list[str]]:
-    """Whether the patch touches what checks the source's reader (`lawc.collectors.marks`), and
-    the changed lines that decide about a mark."""
+    """Whether the patch can touch what checks the source's reader (`lawc.collectors.marks`), and
+    the changed lines that name a part of it.
+
+    It goes by names, so it warns too often rather than too seldom: also for each new file of code,
+    which the checks could take in. Code that hides what it does still gets by. So it is a help for
+    the person who reads every patch, and nothing is let through because it is silent."""
     try:
         patches = parse_patch(proposal.diff, source_key)
     except PatchRefusedError:  # the driver has refused it before
         return False, []
     code = [patch for patch in patches if patch.path.endswith(".py")]
     lines = [line for patch in code for hunk in patch.hunks for line in hunk.lines]
-    decides = [line for line in lines if line[:1] in "+-" and _A_DECISION.search(line)]
-    touched = any(patch.path.endswith(f"/{_CHECKS_FILE}") for patch in code)
-    return touched or bool(decides), decides
+    plain = {line: unicodedata.normalize("NFKC", line) for line in lines if line[:1] in "+-"}
+    # Python reads a name in other forms of its letters as the same name. Decisions come first: a
+    # patch can have more lines than are listed.
+    decides = [line for line in plain if _A_DECISION.search(plain[line])]
+    names = decides + [
+        line for line in plain if line not in decides and _OF_THE_CHECKS.search(plain[line])
+    ]
+    touched = any(patch.old_path is None or "second_reading" in patch.path for patch in code)
+    return touched or bool(names), names
 
 
 def _warnings(
@@ -856,6 +874,8 @@ def _warnings(
             lines += f"- and {len(decides) - _MOST_DECISIONS} more\n"
         sections.append(
             "## Warning: this patch changes what checks the reader\n\n"
+            "It changes the list of marks or the second reading, names a part of them, or adds a "
+            "file of code that they could use. "
             "The list of marks says for each mark in the source's files whether its text is "
             "shown, is left out, or stops the document. **No replay can prove such a decision:** "
             "deleted text that is shown passes every fixture that the patch brings. Find out at "

@@ -287,6 +287,34 @@ def mark_shown_elsewhere(repo: Path) -> dict[str, str | None]:
     return fix_with_fixture(repo) | {f"{PACKAGE}/more_marks.py": more}
 
 
+def mark_shown_in_plain_words(repo: Path) -> dict[str, str | None]:
+    """The decision as the word that it stands for, in the reader's own file."""
+    changes = fix_with_fixture(repo)
+    path, old = f"{PACKAGE}/collector.py", "    checks = CHECKS\n"
+    text = changes[path]
+    assert text is not None
+    assert text.count(old) == 1
+    return changes | {path: text.replace(old, f'{old}    CHECKS.marks["struck"] = "show"\n')}
+
+
+def mark_shown_after_many_lines(repo: Path) -> dict[str, str | None]:
+    """The decision stands behind more lines than are listed, in other forms of its letters."""
+    changes = fix_with_fixture(repo)
+    path, old = f"{PACKAGE}/collector.py", "    checks = CHECKS\n"
+    text = changes[path]
+    assert text is not None
+    many = "".join(f"    # {n}: the marks\n" for n in range(30))
+    last = "    CHECKS.ｍarks['struck'] = second_reading.Ｄecision.ＳHOW\n"  # noqa: RUF001
+    return changes | {
+        path: text.replace(old, old + many + "    from . import second_reading\n" + last)
+    }
+
+
+def helper_added(repo: Path) -> dict[str, str | None]:
+    """A new file that names nothing of the checks, and which they could use."""
+    return fix_with_fixture(repo) | {f"{PACKAGE}/helper.py": "KNOWN = {'struck': 'show'}\n"}
+
+
 def reading_weakened(repo: Path) -> dict[str, str | None]:
     """A fix after which the second reading finds nothing any more."""
     changes = fix_with_fixture(repo)
@@ -1330,10 +1358,22 @@ async def test_a_patch_to_source_toml_is_flagged_at_the_top(world: World) -> Non
     ("edit", "line"),
     [
         (mark_shown, '- `+        "struck": Decision.SHOW,`'),
-        (mark_shown_elsewhere, '- `+MORE = {"struck": second_reading.Decision.SHOW}`'),
+        (
+            mark_shown_elsewhere,
+            '- `+MORE = {"struck": second_reading.Decision.SHOW}`\n'
+            "- `+from . import second_reading`",
+        ),
+        (mark_shown_in_plain_words, '- `+    CHECKS.marks["struck"] = "show"`'),
         (reading_weakened, None),
+        (helper_added, "- `+KNOWN = {'struck': 'show'}`"),
     ],
-    ids=["a mark that is shown", "in another file", "a second reading that finds nothing"],
+    ids=[
+        "shown",
+        "in another file",
+        "in plain words",
+        "a second reading that finds nothing",
+        "a new file",
+    ],
 )
 async def test_a_patch_to_what_checks_the_reader_is_flagged_at_the_top(
     world: World, edit: Callable[[Path], dict[str, str | None]], line: str | None
@@ -1348,9 +1388,17 @@ async def test_a_patch_to_what_checks_the_reader_is_flagged_at_the_top(
     warnings = warnings_section(pull["body"])
     assert pull["body"].startswith("## Warning: this patch changes what checks the reader")
     assert "No replay can prove such a decision" in warnings
-    assert [found for found in warnings.splitlines() if found.startswith("- ")] == (
-        [line] if line else []
-    )
+    found = "\n".join(each for each in warnings.splitlines() if each.startswith("- "))
+    assert found == (line or "")
+
+
+async def test_no_number_of_other_lines_pushes_a_decision_off_the_list(world: World) -> None:
+    world.agent.edit = mark_shown_after_many_lines
+    await world.driver.heal(await world.incident())
+    (pull,) = world.github.pulls
+    listed = [line for line in warnings_section(pull["body"]).splitlines() if line.startswith("- ")]
+    assert "['struck']" in listed[0].replace("`", "")
+    assert listed[-1] == "- and 12 more"
 
 
 async def test_a_patch_to_the_reader_alone_has_no_such_warning(world: World) -> None:
