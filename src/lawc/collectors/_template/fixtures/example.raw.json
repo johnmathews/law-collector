@@ -6,6 +6,6 @@
   "title": "Example Act",
   "valid_from": "2026-01-01",
   "articles": [
-    {"number": "1", "heading": "Scope", "text": "This Act applies to examples."}
+    {"number": "1", "heading": "Scope", "text": "This Act applies to every example<del> and to each draft</del>. <ins>An author replaces it with a real file.</ins>"}
   ]
 }

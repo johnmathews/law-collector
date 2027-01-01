@@ -16,7 +16,7 @@ import hashlib
 import logging
 import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol, cast
@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore
 from lawc.collectors.base import DELETED_KEY, NormalizedDocument, RawSnapshot
+from lawc.collectors.marks import ShownText
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, Source, Work
 from lawc.db.models import RawSnapshot as StoredFile
@@ -62,17 +63,6 @@ stored has 329 MB, nearly all pictures."""
 _FLUSH = 500  # rows kept in memory at most
 
 
-class ShownText(Protocol):
-    @property
-    def path(self) -> str: ...
-    @property
-    def number(self) -> str | None: ...
-    @property
-    def heading(self) -> str | None: ...
-    @property
-    def text(self) -> str: ...
-
-
 class Compared(Protocol):
     """What a second reading found."""
 
@@ -105,28 +95,28 @@ class Compared(Protocol):
 
 
 class ReadsTwice(Protocol):
-    """A collector class with a second way of reading its files."""
+    """A second way of reading a source's files: its `FileChecks`, or its collector class."""
 
-    @staticmethod
+    @property
     def second_reading(
-        body: bytes, shown: Iterable[ShownText], deleted: Collection[str]
-    ) -> Compared | None:
+        self,
+    ) -> Callable[[bytes, Iterable[ShownText], Collection[str]], Compared | None]:
         """What differs between the file and the text, or None for a kind of file it cannot read.
         `deleted` names the provisions whose text is our own line."""
 
-    @staticmethod
-    def unknown_names(body: bytes) -> dict[str, int]:
+    @property
+    def unknown_names(self) -> Callable[[bytes], dict[str, int]]:
         """The unknown names in a file that the reader refused."""
 
-    @staticmethod
-    def is_known(name: str) -> bool:
+    @property
+    def is_known(self) -> Callable[[str], bool]:
         """Whether the code has learned an unknown name of an earlier run."""
 
 
-def second_reader(source: RegisteredSource) -> type[ReadsTwice] | None:
+def second_reader(source: RegisteredSource) -> ReadsTwice | None:
     """The source's second way of reading, if it has one."""
-    found = hasattr(source.collector_class, "second_reading")
-    return cast("type[ReadsTwice]", source.collector_class) if found else None
+    cls = source.collector_class
+    return cast("ReadsTwice", cls) if hasattr(cls, "second_reading") else cls.checks
 
 
 def _too_large(native_id: str, sha256: str, size: int) -> Finding | None:
@@ -161,7 +151,7 @@ class _Seen(NamedTuple):
 
 
 def _finding(
-    reader: type[ReadsTwice],
+    reader: ReadsTwice,
     native_id: str,
     sha256: str,
     body: bytes,
@@ -179,7 +169,7 @@ def _with_text(finding: Finding | None, shown: Collection[ShownText]) -> Finding
 
 
 def _compare(
-    reader: type[ReadsTwice],
+    reader: ReadsTwice,
     native_id: str,
     sha256: str,
     body: bytes,
@@ -216,7 +206,7 @@ class TextChecks:
     """The comparisons of one run, its look-back included."""
 
     sessions: async_sessionmaker[AsyncSession]
-    reader: type[ReadsTwice]
+    reader: ReadsTwice
     source_id: int
     run_id: int
     counts: Counter[str] = field(default_factory=Counter)
@@ -524,6 +514,7 @@ __all__ = [
     "Compared",
     "Live",
     "ReadsTwice",
+    "ShownText",
     "TextChecks",
     "Written",
     "check_again",

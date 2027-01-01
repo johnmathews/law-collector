@@ -19,11 +19,10 @@ from lawc.health.checks import Check
 from lawc.health.signals import (
     FETCH_STAGES,
     INTEGRITY_STAGES,
-    PARSE_STAGES,
     PERSISTENT_OUTCOMES,
     TRANSIENT_OUTCOMES,
 )
-from lawc.runs.failures import WEB_PAGE
+from lawc.runs.failures import PARSE_STAGES, WEB_PAGE
 
 FILE_CHECKS = frozenset({Check.PARSE_FAILURES, Check.SCHEMA_DRIFT, Check.NULL_RATE})
 """The checks that a file of the run fails, so that a file shows the fault."""

@@ -81,6 +81,7 @@ from lawc.collectors.base import (
     blank_counts,
     with_integrity,
 )
+from lawc.collectors.marks import UnknownMarkError, read_decided
 from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings, get_settings
 from lawc.db.missing import MAX_ID_BYTES, Missing
@@ -119,6 +120,7 @@ from lawc.runs.failures import (
     READ_STAGES,
     REFUSALS,
     TOO_LARGE,
+    UNKNOWN_MARK,
     UNKNOWN_SCHEMA,
     WEB_PAGE,
     made_from,
@@ -465,7 +467,8 @@ class _Tally:
             and len(self.failed_expressions) < MAX_FAILED_SNAPSHOTS
         ):
             kind = TOO_LARGE if stage == "fetch" and too_large(reason) else stage
-            self.failed_expressions.append([ref.expression_native_id, kind, made_from(ref)])
+            checks = self.source.collector_class.checks if stage == UNKNOWN_MARK else None
+            self.failed_expressions.append([ref.expression_native_id, kind, made_from(ref, checks)])
         if (
             len(self.failed_versions) < MAX_FAILED_SNAPSHOTS
             and (missing := self._missing(stage, ref, reason)) is not None
@@ -678,7 +681,13 @@ class _Tally:
             self.fail(UNKNOWN_SCHEMA, raw.ref, f"undeclared version {declared}", raw.sha256)
             return
         try:
-            document = collector.parse(raw)
+            document = read_decided(
+                self.source.collector_class.checks, raw.body, partial(collector.parse, raw)
+            )
+        except UnknownMarkError as error:
+            self.note_version(declared)
+            await self._unread(UNKNOWN_MARK, raw, reading_failed(error))
+            return
         except ValidationError as error:
             self.note_version(declared)
             await self._unread("invalid_document", raw, reading_failed(error))

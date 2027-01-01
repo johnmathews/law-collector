@@ -228,7 +228,7 @@ def failing_fixture_deleted(repo: Path) -> dict[str, str | None]:
     return changes
 
 
-FIXTURE_NAMES = ("basic", "challenge_page", "future_dated", "schema_v2")
+FIXTURE_NAMES = ("basic", "challenge_page", "future_dated", "marked", "schema_v2")
 _FAKE_REPORT = """
 
 import json as _json
@@ -326,7 +326,7 @@ class StubAgent:
             {
                 "diff": unified(repo, self.edit(repo)),
                 "report": self.report,
-                "replay": "toy_source: 4/4 fixtures match (the agent's own claim)",
+                "replay": "toy_source: 5/5 fixtures match (the agent's own claim)",
             },
         )
         assert reply.ok, reply.text
@@ -496,13 +496,13 @@ async def test_a_stub_agent_with_a_patch_opens_exactly_one_pr_with_the_evidence(
     assert "The feed renamed `titel` to `title`" in body  # the evidence report's summary
     assert "changed its JSON field name on 2026-12-13" in body  # its root cause
     assert "https://toy.example.test/all" in body  # its evidence
-    assert "**5 of 5 fixtures pass**" in body  # the host's replay
+    assert "**6 of 6 fixtures pass**" in body  # the host's replay
     assert "@​someone" in body  # an agent-written mention pings no one
     assert list(world.github.refs) == ["heal/toy_source/20261215-abcdef"]
     assert (healed.pr_number, healed.branch) == (1, "heal/toy_source/20261215-abcdef")
     assert healed.pr_url == pull["html_url"]
     assert healed.replay is not None
-    assert (healed.replay["passed"], healed.replay["total"]) == (5, 5)
+    assert (healed.replay["passed"], healed.replay["total"]) == (6, 6)
     assert healed.proposal is not None
     assert healed.proposal["files"][0] == f"{PACKAGE}/collector.py"
     # With the patch, and with the old code: neither sees an expected file.
@@ -581,7 +581,7 @@ async def test_a_partial_fix_is_partly_healed(world: World) -> None:
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (4, 5)
     failed = [f for f in result.replay["fixtures"] if not f["ok"]]
     assert [f["fixture"] for f in failed] == ["schema_v2"]
     assert "provisions[0].heading" in failed[0]["detail"]
@@ -589,7 +589,7 @@ async def test_a_partial_fix_is_partly_healed(world: World) -> None:
     (pull,) = world.github.pulls
     assert pull["draft"] is True
     assert "(partial)" in pull["title"]
-    assert "**3 of 4 fixtures pass**" in pull["body"]
+    assert "**4 of 5 fixtures pass**" in pull["body"]
     no_merge(world.github)
 
 
@@ -806,7 +806,7 @@ async def test_a_patch_that_passes_no_fixture_is_unhealed_without_a_pr(world: Wo
     world.agent.edit = broken_parse
     result = await world.driver.heal(await world.incident())
     assert result.state is S.UNHEALED
-    assert result.detail == "the patch passes none of 4 fixtures"
+    assert result.detail == "the patch passes none of 5 fixtures"
     assert result.replay is not None
     assert result.replay["passed"] == 0
     assert result.proposal is not None  # kept for the person who fixes it
@@ -1062,7 +1062,7 @@ async def test_a_pr_that_cannot_be_opened_leaves_it_unhealed(world: World) -> No
     result = await world.driver.heal(await world.incident())
     assert result.state is S.UNHEALED
     assert result.detail is not None
-    assert "5 of 5 fixtures pass with the patch, but the pull request could not" in result.detail
+    assert "6 of 6 fixtures pass with the patch, but the pull request could not" in result.detail
     assert world.metrics.value(TOY, S.UNHEALED) == 1
 
 
@@ -1182,7 +1182,7 @@ async def test_a_patch_that_rewrites_an_expected_file_is_no_fix(world: World) ->
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (4, 5)
     (pull,) = world.github.pulls
     assert pull["draft"] is True
     body = pull["body"]
@@ -1200,7 +1200,7 @@ async def test_a_patch_that_deletes_a_failing_fixture_is_no_fix(world: World) ->
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (4, 5)
     assert [f["fixture"] for f in result.replay["fixtures"] if not f["ok"]] == ["schema_v2"]
     (pull,) = world.github.pulls
     assert pull["draft"] is True
@@ -1242,9 +1242,9 @@ async def test_a_replay_that_reports_fewer_fixtures_than_there_are_is_no_fix(
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (2, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (2, 5)
     missing = {f["fixture"]: f["detail"] for f in result.replay["fixtures"] if not f["ok"]}
-    assert set(missing) == {"challenge_page", "schema_v2"}
+    assert set(missing) == {"challenge_page", "marked", "schema_v2"}
     assert all("no result" in detail for detail in missing.values())
 
 

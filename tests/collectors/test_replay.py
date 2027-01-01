@@ -35,6 +35,7 @@ def test_the_toy_fixtures_replay_clean(toy: RegisteredSource) -> None:
         "basic",
         "challenge_page",
         "future_dated",
+        "marked",
         "schema_v2",
     ]
     assert all(r.ok for r in results), format_report(results)
@@ -267,5 +268,6 @@ def test_the_toy_sniffs_its_schema_version_without_parsing(toy: RegisteredSource
         "basic": "toy-1",
         "challenge_page": None,
         "future_dated": "toy-1",
+        "marked": "toy-1",
         "schema_v2": "toy-2",
     }

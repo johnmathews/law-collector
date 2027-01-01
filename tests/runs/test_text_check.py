@@ -67,6 +67,13 @@ class Found:
 
 
 @pytest.fixture
+def unchecked(toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> RegisteredSource:
+    """A source of milestone 1 that has no second reading yet."""
+    monkeypatch.setattr(toy.collector_class, "checks", None)
+    return toy
+
+
+@pytest.fixture
 def checked(toy: RegisteredSource) -> RegisteredSource:
     """The toy source with a second reading: the words `WRONG`, `BROKEN` and so on in a file
     make it say so, unless `right` has them."""
@@ -278,10 +285,10 @@ async def test_an_unknown_name_in_a_file_that_the_reader_refuses(
 
 
 async def test_a_source_without_a_second_reading_says_nothing(
-    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+    run_env: RunEnvironment, unchecked: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
     toy_api.add("A")
-    outcome = await collect(run_env, toy, daily=True)
+    outcome = await collect(run_env, unchecked, daily=True)
     async with run_env.session_factory() as session:
         assert "second_reading" not in (await session.get_one(Run, outcome.run.run_id)).stats
 
@@ -1435,9 +1442,9 @@ async def test_a_mistake_in_the_command(
 
 
 async def test_a_source_that_cannot_be_compared(
-    toy: RegisteredSource, command: Command, monkeypatch: pytest.MonkeyPatch
+    unchecked: RegisteredSource, command: Command, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli, "load_registry", lambda: Registry([toy]))
+    monkeypatch.setattr(cli, "load_registry", lambda: Registry([unchecked]))
     code, _, error = await command("A")
     assert code == 2 and "no second way" in error
 
@@ -1518,11 +1525,11 @@ async def test_figures_that_cannot_be_read_keep_their_values_and_stop_no_others(
 
 
 async def test_a_source_that_compares_nothing_has_no_figures(
-    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+    run_env: RunEnvironment, unchecked: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
     toy_api.add("A")
-    await collect(run_env, toy, daily=True)
-    assert set((await alerts(run_env, toy)).values()) == {None}
+    await collect(run_env, unchecked, daily=True)
+    assert set((await alerts(run_env, unchecked)).values()) == {None}
 
 
 @pytest.mark.parametrize("how", [SettledHow.RIGHT, SettledHow.BY_HAND])

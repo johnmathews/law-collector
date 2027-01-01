@@ -1,0 +1,6 @@
+{
+  "ref": {"native_id": "7-2026", "url": "https://api.example.invalid/7-2026.txt", "route": "list"},
+  "source_url": "https://api.example.invalid/7-2026.txt",
+  "retrieved_at": "2026-12-14T03:00:00+00:00",
+  "media_type": "text/plain"
+}

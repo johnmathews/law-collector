@@ -155,8 +155,9 @@ async def test_a_source_without_figures_in_the_metrics_keeps_its_alerts(
 
 
 async def test_a_source_that_compares_nothing_keeps_its_alert(
-    sessions: Sessions, source: RegisteredSource
+    sessions: Sessions, source: RegisteredSource, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(source.collector_class, "checks", None)
     plain = Texts(sessions, source, "eu_cellar")
     await plain.add()
     assert "[Unresolved]" in await plain.said(firing(CheckState.FAILED))

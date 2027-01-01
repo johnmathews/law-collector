@@ -144,6 +144,7 @@ def test_secrets_links_and_caches_never_go_in(tmp_path: Path) -> None:
         "src/lawc/code.py",
         "src/lawc/collectors/toy_source/__init__.py",
         "src/lawc/collectors/toy_source/collector.py",
+        "src/lawc/collectors/toy_source/second_reading.py",
         "src/lawc/collectors/toy_source/source.toml",
     }
     assert not [data for data in files.values() if b"PLACEHOLDER-NOT-A-SECRET" in data]

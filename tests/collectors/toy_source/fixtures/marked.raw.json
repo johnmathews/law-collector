@@ -1,0 +1,13 @@
+{
+  "schema": "toy-1",
+  "id": "TOY-5",
+  "version": "TOY-5@2026-04-01",
+  "language": "en",
+  "title": "Toy Safety Act",
+  "valid_from": "2026-04-01",
+  "articles": [
+    {"number": "1", "heading": "Scope", "text": "This Act applies to wooden toys{{del: and to tin soldiers}}{{ins: and to kites}}."},
+    {"number": "2", "heading": "Fees", "text": "The maker pays a yearly fee. {{table:small workshop | 12 euros\nlarge factory | 250 euros}}"},
+    {"number": "A", "heading": "Annex", "text": "{{annex:Approved paints are listed here: red lead is {{del:allowed}}{{ins:forbidden}} everywhere.}}"}
+  ]
+}

@@ -1,6 +1,7 @@
 """The toy collector: a change feed with withdrawals, two schema versions, a backfill."""
 
 import json
+import re
 from collections.abc import AsyncIterator, Sequence
 from datetime import date, datetime
 from typing import Any
@@ -17,10 +18,24 @@ from lawc.collectors.base import (
     Route,
 )
 
+from .second_reading import CHECKS
+
 HOST = "toy.example.test"
+_INNERMOST = re.compile(r"\{\{(\w+):((?:(?!\{\{|\}\}).)*)\}\}", re.DOTALL)
+
+
+def _without_marks(text: str) -> str:
+    """The text in force. A mark that nobody knows is shown as text, without a word: that is the
+    fault which `checks` are there to stop."""
+    while found := _INNERMOST.search(text):
+        kept = "" if found[1] == "del" else found[2]
+        text = text[: found.start()] + kept + text[found.end() :]
+    return text
 
 
 class ToyCollector(BaseCollector):
+    checks = CHECKS
+
     def routes(self) -> Sequence[Route]:
         return (
             Route(name="changes", description="the daily change feed", hosts=(HOST,)),
@@ -137,7 +152,7 @@ class ToyCollector(BaseCollector):
                         "path": f"art{article['number']}",
                         "number": article["number"],
                         "heading": article.get("heading"),
-                        "text": article["text"],
+                        "text": _without_marks(article["text"]),
                     }
                     for article in articles
                 ],

@@ -777,7 +777,7 @@ schedules it, and a run in progress finishes. Then count the public figures agai
 page no longer calls it live. To stop all collection at once, without a
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries
 too; the API keeps serving. A source that blocks us is never worked around (`CLAUDE.md`).
-Switching a source on: [sources §5](sources/README.md#5-launch). **First run every
+Switching a source on: [sources §6](sources/README.md#6-launch). **First run every
 planned `lawc reparse` of that source's earlier windows**: once its daily runs see a
 withdrawal of a work never published, the re-parse refuses them for good (§2,
 "Re-parse before a source's daily schedule is enabled").

@@ -57,6 +57,7 @@ from lawc.fetch.request import json_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
+    from lawc.collectors.marks import FileChecks
     from lawc.collectors.source_config import SourceConfig
 
 log = logging.getLogger("lawc.collectors")
@@ -985,9 +986,14 @@ class BaseCollector(ABC):
     that died without recording its withdrawal count does not block a re-parse
     (`lawc.runs.reparse.refuse_later_runs`). Leave it True unless the source has no signal
     for a withdrawal at all.
+
+    `checks`: the marks in the source's files with a decision for each, and a second reading
+    (`lawc.collectors.marks.FileChecks`). A source that publishes needs it; the contract suite
+    names the few that do not have it yet.
     """
 
     emits_withdrawals: ClassVar[bool] = True
+    checks: ClassVar["FileChecks | None"] = None
 
     def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
         self.config = config

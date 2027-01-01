@@ -18,9 +18,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.base import DocRef
+from lawc.collectors.marks import FileChecks
 from lawc.db.models import Run
 
-PARSE_STAGES = frozenset({"parse", "invalid_document"})
+UNKNOWN_MARK = "unknown_mark"
+"""The file has a mark without a decision, or one that is refused (`lawc.collectors.marks`), so the
+reader never saw it."""
+PARSE_STAGES = frozenset({"parse", "invalid_document", UNKNOWN_MARK})
 TOO_LARGE = "too_large"
 """How a run's row calls a file over the download limit: a `fetch` failure like another in its
 counts, and a refusal here."""
@@ -74,10 +78,14 @@ def too_large(reason: str) -> bool:
     return _OVER_THE_LIMIT in reason
 
 
-def made_from(ref: DocRef) -> str:
+def made_from(ref: DocRef, checks: FileChecks | None = None) -> str:
     """A short digest of what a document is read from: the source's description of it and the
-    format asked for. A refusal holds only as long as this is the same."""
-    described = json.dumps([ref.accept, ref.hints], sort_keys=True)
+    format asked for. A refusal holds only as long as this is the same. For an `UNKNOWN_MARK` the
+    list of marks belongs to it (`checks`): once that is mended, the document is tried again."""
+    described = json.dumps(
+        [ref.accept, ref.hints] + ([sorted(checks.marks.items())] if checks else []),
+        sort_keys=True,
+    )
     return hashlib.sha256(described.encode()).hexdigest()[:16]
 
 

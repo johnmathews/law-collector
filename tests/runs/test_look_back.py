@@ -19,6 +19,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError
 
 from lawc.collectors.base import DocRef, Listed, LookBackBatch
+from lawc.collectors.marks import Decision
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import ChangeEvent, Expression, Run, RunKind, RunStatus, RunVerdict, Work
 from lawc.digest.collect import collect as read_facts
@@ -589,6 +590,30 @@ async def test_a_refused_document_is_tried_again_when_it_is_described_otherwise(
     older.hints = {"A": {"format": "fmx4", "dates": ["2026-01-01"]}}
     offer(toy_api, "A")
     await collect()
+    assert await published(env) == ["A"]
+
+
+async def test_a_document_with_an_unknown_mark_is_tried_again_once_the_mark_is_decided(
+    env: RunEnvironment,
+    toy_api: "ToyApi",
+    older: Older,
+    collect: Collect,
+    source: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing changed at the portal, and the reader did not change either: the list did (W7)."""
+    toy_api.documents["A"] = toy_api.document("A", text="Tekst{{note:zie art. 2}}.")
+    older.batches = [["A"]]
+    first = await looked(env, await collect())
+    assert first["failures"] == {"unknown_mark": 1}
+    second = await looked(env, await collect())
+    assert (downloads(toy_api), second["refused_before"]) == (["A"], 1)
+
+    checks = source.collector_class.checks
+    assert checks is not None
+    mended = replace(checks, marks={**checks.marks, "note": Decision.SHOW})
+    monkeypatch.setattr(source.collector_class, "checks", mended)
+    assert (await looked(env, await collect()))["collected"] == 1
     assert await published(env) == ["A"]
 
 

@@ -1,0 +1,49 @@
+{
+  "work": {
+    "jurisdiction": "XX",
+    "native_id": "TOY-5",
+    "type": "act",
+    "aliases": [],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "TOY-5@2026-04-01",
+    "language": "en",
+    "title": "Toy Safety Act",
+    "valid_from": "2026-04-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://toy.example.test/docs/TOY-5.json",
+    "retrieved_at": "2026-12-14T03:30:04Z",
+    "raw_sha256": "1037660ca80605382dc0a6b0c1a67bfc3b01b2a4fa9e164e874bb2266f9862ad",
+    "source_format": "toy-json",
+    "schema_version": "toy-1",
+    "metadata": {}
+  },
+  "provisions": [
+    {
+      "path": "art1",
+      "number": "1",
+      "heading": "Scope",
+      "text": "This Act applies to wooden toys and to kites."
+    },
+    {
+      "path": "art2",
+      "number": "2",
+      "heading": "Fees",
+      "text": "The maker pays a yearly fee. small workshop | 12 euros\nlarge factory | 250 euros"
+    },
+    {
+      "path": "artA",
+      "number": "A",
+      "heading": "Annex",
+      "text": "Approved paints are listed here: red lead is forbidden everywhere."
+    }
+  ]
+}

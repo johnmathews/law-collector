@@ -2,6 +2,8 @@
 # Unknown keys are errors. Replace every example.invalid value with the source's own.
 key = "template_source"
 name = "template_source"
+# The country's code in ISO 3166-1, such as GB (not UK), or EU. `[about].country` is its name and
+# `[schedule].timezone` its time zone: the API needs them to know what is in force today.
 jurisdiction = "XX"
 # The worker schedules only enabled sources. Enable it once the contract suite passes
 # on real fixtures and the source's licence and robots.txt have been checked.

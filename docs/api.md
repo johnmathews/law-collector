@@ -398,7 +398,7 @@ their response models in `lawc.api.schemas`.
   latest observation ([data model §4](data-model.md#4-reading-a-version-as-of-a-date)).
   Without `as_of`, the date is **today in the work's jurisdiction** (`NL`:
   Europe/Amsterdam, `EU`: Europe/Brussels, `DE`: Europe/Berlin, `GB`: Europe/London,
-  any other: UTC), because a law takes effect at local midnight, not at 00:00 UTC.
+  any other: the zone of its source), because a law takes effect at local midnight, not at 00:00 UTC.
   Every response states the `as_of` it used.
 - **Languages.** `lang` is an ISO 639-1 code (`nl`, `en`) in any case. Without it, a
   work's document is in English when the work has an English version valid on the

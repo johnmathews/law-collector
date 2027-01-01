@@ -2,7 +2,8 @@
 
 A document that Postgres refuses, or that the publish could not store, counts as one
 failed document: the others are staged and the run goes on. A database that is down, full
-or out of memory still stops the run. On a private Postgres with the toy source; the
+or out of memory still stops the run. The same goes for a document with a mark that nobody has
+decided about, which never comes to the reader (W7). On a private Postgres with the toy source; the
 faults of the database are real ones, raised by a trigger on `staged_item`.
 """
 
@@ -10,26 +11,37 @@ import json
 import logging
 import random
 import string
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from lawc.collectors.base import DocRef, DocRefKind
+from lawc.collectors.base import DocRef, DocRefKind, NormalizedDocument, RawSnapshot
+from lawc.collectors.marks import Decision, FileChecks
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import FetchState, ProvisionVersion, Run, RunKind, RunVerdict
 from lawc.db.models.staging import StagedItem
+from lawc.digest.collect import collect as read_facts
+from lawc.digest.facts import Alerts, Why
+from lawc.digest.render import text as text_of
+from lawc.digest.view import build
 from lawc.fetch import PriorSnapshot
+from lawc.health.causes import cause
 from lawc.pipeline import StagingSink, run_pipeline
 from lawc.pipeline.staging import _SEARCH_INDEX_SIZE, MAX_PROVISIONS
 from lawc.runs.fetch_state import DbFetchState
+from lawc.runs.reparse import reparse_run
 from lawc.runs.service import DocumentRefusedError, RunEnvironment, ensure_source, refusal
+from lawc.runs.source_metrics import SourceFigures, show_sources
 
 if TYPE_CHECKING:
-    from tests.runs.conftest import ToyApi
+    from tests.runs.conftest import NoNetwork, ToyApi
 
 RANDOM = random.Random(54)  # noqa: S311 - not for secrets
 
@@ -470,3 +482,173 @@ async def test_a_connection_lost_before_a_download_stops_the_run(
 
     assert (outcome.status, outcome.failed) == ("failed", 0)
     assert await _staged(run_env) == ["A"]
+
+
+# --- a mark that nobody has decided about (W7) ------------------------------------------------ #
+
+UNKNOWN = "Tekst{{footnote:zie art. 2}} en{{footnote:zie art. 3}} meer."
+WINDOW = (date(2026, 1, 1), date(2026, 1, 31))
+type Mend = Callable[[], None]
+
+
+def _checks(toy: RegisteredSource) -> FileChecks:
+    checks = toy.collector_class.checks
+    assert checks is not None
+    return checks
+
+
+@pytest.fixture
+def mend(toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> Mend:
+    """Somebody decides about the mark, as a new version of the code would say."""
+    mended = replace(_checks(toy), marks={**_checks(toy).marks, "footnote": Decision.SHOW})
+    return lambda: monkeypatch.setattr(toy.collector_class, "checks", mended)
+
+
+@pytest.fixture
+def read(toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The documents that came to the reader."""
+    names: list[str] = []
+    parse = toy.collector_class.parse
+
+    def noted(self: Any, raw: RawSnapshot) -> NormalizedDocument:
+        names.append(raw.ref.native_id)
+        return parse(self, raw)
+
+    monkeypatch.setattr(toy.collector_class, "parse", noted)
+    return names
+
+
+async def _figures(env: RunEnvironment, toy: RegisteredSource) -> tuple[float | None, ...]:
+    """What two alerts read: unknown names in the files, and published without documents."""
+    registry = CollectorRegistry()
+    daily = replace(toy, config=toy.config.model_copy(update={"enabled": True}))
+    await show_sources(env.session_factory, [daily], [], SourceFigures(registry))
+    names = ("lawc_source_unknown_names", "lawc_source_new_failures")
+    return tuple(registry.get_sample_value(name, {"source": toy.key}) for name in names)
+
+
+@pytest.mark.parametrize(
+    ("text_", "why", "figures"),
+    [
+        (UNKNOWN, "unknown mark: footnote (2)", (1, 1)),
+        ("Tekst{{secret:geheim}}.", "refused mark: secret (1)", (0, 1)),
+    ],
+    ids=["unknown", "refused"],
+)
+async def test_a_document_with_an_undecided_mark_fails_alone_and_is_told(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    read: list[str],
+    text_: str,
+    why: str,
+    figures: tuple[int, int],
+) -> None:
+    for name in ("A", "M", "Z"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    toy_api.documents["M"] = toy_api.document("M", text=text_)
+
+    outcome = await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED)
+
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    assert (await _staged(run_env), read) == (["A", "Z"], ["A", "Z"])
+    stats = (await _run_row(run_env)).stats
+    assert stats["failures"] == {"unknown_mark": 1}
+    [failed] = stats["failed_documents"]
+    assert (failed["native_id"], failed["stage"]) == ("M", "unknown_mark")
+    assert why in failed["reason"]
+    assert stats["failed_snapshots"] == [["M@2026-01-01", failed["raw_sha256"]]]
+    assert await run_env.blobstore.get(failed["raw_sha256"]) == toy_api.documents["M"]
+    assert await _figures(run_env, toy) == figures
+
+    enabled = replace(toy, config=toy.config.model_copy(update={"enabled": True}))
+    at = datetime.now(UTC)
+    facts = await read_facts(
+        run_env.session_factory, [enabled], Alerts(), at - timedelta(days=1), at
+    )
+    assert [(m.document, m.why) for m in facts.missing] == [("M@2026-01-01", Why.UNREADABLE)]
+    assert "could not be read. It will not come until" in text_of(build(facts))
+
+
+async def test_many_undecided_marks_keep_the_run_back_as_unreadable_files(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for number in range(8):
+        toy_api.add(f"M{number}", toy_api.document(f"M{number}", text=UNKNOWN))
+
+    outcome = await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED)
+
+    verdict, reason = outcome.publish.verdict, outcome.publish.reason
+    assert verdict is RunVerdict.QUARANTINED
+    assert cause(verdict, reason, corrects=False) == "parse_failures"
+
+
+async def test_a_file_whose_marks_cannot_be_counted_is_not_published(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file that is no document at all still says so in the reader's words."""
+
+    def count(body: bytes) -> dict[str, int]:
+        if b"Wet M" in body or b"{" not in body:
+            raise ValueError("half a mark")
+        return {}
+
+    monkeypatch.setattr(toy.collector_class, "checks", replace(_checks(toy), count_marks=count))
+    toy_api.add("A")
+    toy_api.add("M")
+    toy_api.add("N", b"no JSON")
+
+    await run_pipeline(run_env, toy)
+
+    assert await _staged(run_env) == ["A"]
+    failed = (await _run_row(run_env)).stats["failed_documents"]
+    assert [(f["native_id"], f["stage"]) for f in failed] == [("M", "unknown_mark"), ("N", "parse")]
+    assert "its marks could not be counted: ValueError: half a mark" in failed[0]["reason"]
+
+
+@pytest.mark.parametrize("since", [None, datetime(2026, 1, 1, tzinfo=UTC)], ids=["daily", "since"])
+async def test_a_mended_list_lets_the_document_in_although_the_portal_did_not_change_it(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    mend: Mend,
+    since: datetime | None,
+) -> None:
+    """The next run that lists it gets a 304, and reads the file that was kept."""
+    toy_api.add("M", toy_api.document("M", text=UNKNOWN), version="M@2026-01-01")
+    toy_api.etags["M"] = '"one"'
+    await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED)
+    assert await _staged(run_env) == []
+    mend()
+    assert (await _figures(run_env, toy))[0] == 0, "the alert ends with the decision"
+
+    await run_pipeline(run_env, toy, since=since)
+
+    assert (await _run_row(run_env)).stats["fetch_outcomes"] == {"ok": 1, "not_modified": 1}
+    async with run_env.session_factory() as session:
+        shown = list(await session.scalars(select(ProvisionVersion.text)))
+    assert shown == ["Tekstzie art. 2 enzie art. 3 meer."]
+
+
+async def test_a_backfill_with_an_unknown_mark_is_read_again_from_its_stored_files(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    mend: Mend,
+    no_network: "NoNetwork",
+) -> None:
+    for name in [*(f"G{number}" for number in range(40)), "M"]:
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    toy_api.documents["M"] = toy_api.document("M", text=UNKNOWN)
+    past = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    assert past.publish.verdict is RunVerdict.PUBLISHABLE, past.publish.reason
+    mend()
+    run_env.transport = no_network
+
+    again = await reparse_run(run_env, toy, past.run.run_id)
+
+    assert (again.run.discovered, again.run.parsed, no_network.calls) == (1, 1, [])
+    assert again.publish.verdict is RunVerdict.PUBLISHABLE, again.publish.reason
