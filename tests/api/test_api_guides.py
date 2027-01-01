@@ -210,8 +210,10 @@ def test_a_source_that_only_keeps_copies_has_no_page(build: ModuleType, tmp_path
     build.build_site(out, registry=registry)
     pages = [path for path in out.rglob("*.html") if toy.key in path.read_text(encoding="utf-8")]
     assert pages == []
-    assert not (out / "coverage" / f"{toy.key}.html").exists()
-    (out / "coverage" / f"{toy.key}.html").write_text("left over", encoding="utf-8")
+    page = out / "coverage" / toy.key / "index.html"
+    assert not page.parent.exists()
+    page.parent.mkdir()
+    page.write_text("left over", encoding="utf-8")
     [problem] = build.check_coverage(out, registry)
     assert f"{toy.key} only keeps daily copies" in problem
 
@@ -220,7 +222,7 @@ def test_a_source_that_only_keeps_copies_has_no_page(build: ModuleType, tmp_path
     shown = tmp_path / "shown"
     build.build_site(shown, registry=registry)
     assert build.check_coverage(shown, registry) == []
-    assert (shown / "coverage" / f"{toy.key}.html").exists()
+    assert (shown / "coverage" / toy.key / "index.html").exists()
 
 
 def test_the_build_fails_when_the_check_fails(
