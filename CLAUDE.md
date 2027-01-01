@@ -145,8 +145,10 @@ article level, and serves them through a paid API. The global rules in
     deploys whatever `latest` names, within a few minutes. **A merge is not a deploy:**
     `AUTO_DEPLOY` is `false` since 2027-01-01, while long backfills run, so `latest` moves only
     through `gh workflow run deploy.yml` (`-f sha=<sha>` for one commit). A deploy restarts the
-    worker and the runs in it: start one, or change `AUTO_DEPLOY`, only when the owner asks
-    (ADR-0023, `docs/operations.md` §2).
+    worker and the runs in it (ADR-0023, `docs/operations.md` §2). The coordinating session may
+    start a deploy for planned changes that passed every check, never during a long run, and
+    tells the owner each time. Any other session deploys only when the owner asks. Only the
+    owner changes `AUTO_DEPLOY`.
     Check: `gh run list --workflow deploy.yml --limit 1` is the last deploy asked for;
     `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
     `docker compose -f compose.prod.yml ps --all`

@@ -16,3 +16,6 @@ the backfills in it. Decision: [ADR-0023](../docs/adr/0023-deploy-on-request.md)
   commit is named.
 - **Checked:** the script's dry run against the real registry, and with a throwaway local registry that
   moving a tag keeps the image's digest.
+- **Who may deploy.** The owner decided the same evening that the coordinating session may start deploys:
+  planned changes that passed every check, never during a long run, and telling the owner each time. Any
+  other session asks first. The rule is in `CLAUDE.md`, "Shipping".
