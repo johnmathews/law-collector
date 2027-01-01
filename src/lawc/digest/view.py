@@ -150,6 +150,10 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _needing(count: int) -> str:
+    return "1 thing needs you" if count == 1 else f"{count} things need you"
+
+
 def _red(found: Sequence[Problem], at: datetime) -> str:
     """The oldest thing that needs the owner, and how many more there are."""
     oldest = min(found, key=lambda problem: problem.began)
@@ -158,10 +162,10 @@ def _red(found: Sequence[Problem], at: datetime) -> str:
 
 
 def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
-    """A source: what needs the owner, else what became of its daily run."""
+    """A source: what became of its daily run, and what needs the owner. When today's run was
+    published the line says so and counts the rest, which is told in full below the board."""
     about = [problem for problem in found if problem.source == source.key]
-    if acting := [problem for problem in about if problem.needs]:
-        return Line(State.ACT, source.name, _red(acting, facts.at))
+    acting = [problem for problem in about if problem.needs]
     going = [run for run in facts.going_on if run.source == source.key]
     now = [run for run in going if run.kind is not RunKind.BACKFILL]
     still = f"still going since {clock(now[-1].started, facts.at)}" if now else ""
@@ -181,8 +185,12 @@ def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
     # not good news.
     recent = day_before(facts.at)
     if last is not None and last > recent and not wrong:
-        published = f"Published {clock(last, facts.at)}"
-        return Line(State.OK, source.name, f"{published}, next run {still}" if now else published)
+        published = f"Published {clock(last, facts.at)}{f', next run {still}' if now else ''}"
+        if acting:
+            return Line(State.ACT, source.name, f"{published}. {_needing(len(acting))}")
+        return Line(State.OK, source.name, published)
+    if acting:
+        return Line(State.ACT, source.name, _red(acting, facts.at))
     if now:
         return Line(State.NONE, source.name, _capital(still))
     if source.key not in facts.scheduled:
@@ -210,7 +218,7 @@ def _server(facts: Facts, found: Iterable[Problem]) -> Line:
 
 def _title(needs: int, gap: str | None) -> str:
     if needs:
-        return "1 thing needs you" if needs == 1 else f"{needs} things need you"
+        return _needing(needs)
     return "Nothing needs you" if gap is None else "Could not check everything"
 
 

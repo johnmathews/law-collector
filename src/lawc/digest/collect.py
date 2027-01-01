@@ -2,7 +2,8 @@
 
 Everything is read in one transaction, so all of it is about one state of the tables. When a
 query fails the whole reading fails, and the email is tried again: half a reading would say that
-nothing happened. Only the missing documents may fail alone, and then the email says so.
+nothing happened. The missing documents may fail alone, and then the email says so. So may the
+figures of the compared texts: then their alerts decide.
 """
 
 import logging
@@ -39,6 +40,7 @@ from lawc.db.repository import expression_is_visible
 from lawc.digest.facts import (
     AMSTERDAM,
     SOME,
+    AlertFact,
     Alerts,
     ClosedPortal,
     Facts,
@@ -63,9 +65,15 @@ from lawc.runs.service import SHORT, STARTS_LATE, on_primary_route
 
 # The dashboard's own rules: how long a run may be publishing, and which held run a later run made
 # needless. The email and the dashboard must not differ about them, so these are no copies.
-from lawc.runs.source_metrics import PUBLISHING, _came_back, _Judged
+from lawc.runs.source_metrics import PUBLISHING, _came_back, _Judged, open_text_figures
 
 log = logging.getLogger("lawc.digest")
+
+TEXT_ALERTS = {
+    "law-collector: text differs from its file": "lawc_source_differing_texts",
+    "law-collector: texts could not be compared": "lawc_source_uncompared_texts",
+}
+"""Alerts that fire while a figure is above 0. Each follows its figure some minutes late."""
 
 LOOK_BACK = timedelta(days=90)
 """How far back a missed run is looked for. Runs and missing documents have no limit: one that
@@ -950,6 +958,35 @@ async def _missing_if_read(
         return None
 
 
+async def _as_the_tables_say(
+    session: AsyncSession, sources: Iterable[RegisteredSource], alerts: Alerts, at: datetime
+) -> Alerts:
+    """The alerts, where those about compared texts say what the tables say at this moment. Such an
+    alert looks back ten minutes, so it would still ask the owner for what is done. When the
+    figures cannot be read, the alert decides."""
+    found = list(alerts.found)
+    for source in sources:
+        try:
+            async with session.begin_nested():
+                figures = await open_text_figures(session, source)
+        except Exception:
+            log.exception("the compared texts of %s cannot be read: its alerts decide", source.key)
+            continue
+        for rule, figure in TEXT_ALERTS.items():
+            firing = [
+                alert
+                for alert in found
+                if (alert.rule, alert.labels.get("source")) == (rule, source.key)
+                and alert.ended is None
+            ]
+            count = figures.get(figure)
+            if count == 0:
+                found = [replace(a, ended=at) if a in firing else a for a in found]
+            elif count and not firing and alerts.gap is None:  # the alert is about to fire
+                found.append(AlertFact(rule, {"source": source.key}, at, None))
+    return replace(alerts, found=tuple(found))
+
+
 async def collect(
     sessions: async_sessionmaker[AsyncSession],
     sources: Iterable[RegisteredSource],
@@ -982,6 +1019,8 @@ async def collect(
         )
         records = tuple(_incident(row, at) for row in incidents)
         closed = await _closed(session, at) if live else ()
+        if live:
+            alerts = await _as_the_tables_say(session, by_key.values(), alerts, at)
     return Facts(
         since=since,
         at=at,

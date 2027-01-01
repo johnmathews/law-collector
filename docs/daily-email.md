@@ -23,7 +23,8 @@ The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
 1. **The answer:** "Nothing needs you", "2 things need you", or "Could not check everything". Above it is the
    period, with its time zone, and which days had no email.
 2. **A board** with a line for each source and one for the server. Green is good, grey is waiting or not
-   daily yet, red needs the owner. Red lines are last.
+   daily yet, red needs the owner. Red lines are last. When today's run of a source was published, its red line
+   says that too: "Published 07:47. 1 thing needs you". Else it names the oldest problem.
 3. **Needs you:** at most three problems, each with what to do: a command or a link. The commands are typed on
    the server, in the app's folder, and are whole: short ones run in the worker, and long collections in a
    container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). That container has no
@@ -85,11 +86,27 @@ the email, such as "run held for review", adds no second line. But it never join
 one about something else (`_about` in `problems.py`): then it has a line of its own. So the same thing can be
 there twice for a while, for example when a run was released minutes ago.
 
+**Two alerts also ask the tables:** "text differs from its file" and "texts could not be compared". Such an alert
+looks back ten minutes, so after the last text is settled it still fires for about twelve. So the email reads the
+figure that the worker gives to Prometheus (`open_text_figures` in `source_metrics.py`):
+
+| The figure | The alert | The email says |
+| --- | --- | --- |
+| 0 | still fires | Resolved |
+| above 0 | does not fire yet | Unresolved, since the time of the email |
+| above 0 | not known: Grafana did not answer | that alerts are missing, as always |
+| cannot be read | any | what the alert says; the worker's log has the error |
+
+An email about a day long ago leaves the alerts as they are, since the tables know only now.
+
 ## 4. What counts, and when it is resolved
 
-Everything else is read from Postgres in one read-only transaction. When that fails, the email is tried again. Only
-the missing documents may fail alone: the email then goes without them, says "the missing documents could not be
-read" as a problem that needs the owner, and the worker's log has the error.
+Everything else is read from Postgres in one read-only transaction. When that fails, the email is tried again. Two
+parts may fail alone, and the worker's log then has the error:
+
+- the figures of the two alerts in section 3;
+- the missing documents: the email goes without them, and says "the missing documents could not be read" as a
+  problem that needs the owner.
 
 **One rule holds for all: a problem is resolved only when the tables show that its own work is done and
 published.** Without that proof it stays in, sometimes longer than needed. A line takes in another problem only
