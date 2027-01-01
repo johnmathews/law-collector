@@ -1,6 +1,6 @@
 # Terms of service (draft for legal review)
 
-**Status:** draft for legal review, not in force. **Last updated:** 2026-12-31 (the product's name only). **Last verified:** 2026-12-30 (re-read against W71's diff, which adds `look_back_days` only; licence tables unchanged; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
+**Status:** draft for legal review, not in force. **Last updated:** 2026-12-31 (the product's name only). **Last verified:** 2027-01-01 (section 5's table compared with the three sources' licences and attributions, after the EU licence's public name lost its internal note; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
 
 > Purpose
 >

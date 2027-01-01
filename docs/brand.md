@@ -84,8 +84,8 @@ Its source lives in this repository, at the same paths the artifact uses:
 
 The components: AppShell, Card, Button, LanguageSwitch, TextField, SignIn, KeyList,
 KeyReveal, UsageChart, WatchList, WatchForm, ChangeHighlight, Notice, Dialog,
-EmptyState, Landing (the public page at `/`) and HowItWorks (the public page at
-`/how-it-works`), plus the Cover.
+EmptyState, Landing (the public page at `/`), HowItWorks (`/how-it-works`) and Updates
+(`/updates`), plus the Cover.
 
 ### 2.1 The calls the brand makes
 
@@ -146,6 +146,15 @@ copy is behind. Fixes go to the skill, then are copied here.
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2027-01-01, for the new Updates card, the links to it on the Landing and HowItWorks cards,
+and the wider use of `chart-bar`:
+
+- The gate with `--complete` passes with Updates among the required components. No colour
+  value changed, so the measured pairs hold.
+- The built page passed axe in both themes at 1280px and 375px in both languages, and does
+  not scroll sideways. The images were looked at.
+- The artifact is republished after the merge ([§3](#3-changing-it), step 5).
 
 On 2027-01-01, for the voice's new section "Limits and disclaimers" and the reworded footer
 of the Landing and HowItWorks cards:

@@ -82,6 +82,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
 
 @media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
 
+@media (max-width: 1000px) { .lp-tools { column-gap: var(--space-4); } .lp-nav { column-gap: var(--space-3); } }
 @media (max-width: 860px) { .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 @media (max-width: 640px) {

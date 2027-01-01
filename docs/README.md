@@ -53,9 +53,9 @@
 - [Terms of service, draft](legal/terms-of-service-draft.md): a draft for legal review,
   not in force: no warranty, the liability cap, attribution duties, keys, quotas and
   acceptable use, with the open questions for the lawyer.
-- [Landing page](landing-page.md): the page at `/` and the how-it-works page at
-  `/how-it-works`: their words in English and Dutch, how the server picks the language, how its action learns that the visitor is signed
-  in, and its headers and files.
+- [Landing page](landing-page.md): the public pages at `/`, `/how-it-works` and
+  `/updates`: their words in English and Dutch, how the server picks the language, how its action learns that the visitor is signed
+  in, their headers and files, and how the updates page's figures are counted.
 - [Subscriber web app](web-app.md): accounts and the `lawc accounts` command, sign-in
   and its throttling, sessions and their lifetimes, the cookie, the CSRF and `Origin`
   checks, the local demo account, the `/app/api` endpoints for keys, usage and watches,

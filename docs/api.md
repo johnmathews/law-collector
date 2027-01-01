@@ -49,6 +49,7 @@ and what to do.
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /` | no | no | the landing page, in English or Dutch, with links to the reference, the guides and the web app ([landing page](landing-page.md)) |
 | `GET /how-it-works` | no | no | the how-it-works page, in English or Dutch: what the service does and how it stays reliable, in plain words ([landing page](landing-page.md)) |
+| `GET /updates` | no | no | the updates page, in English or Dutch: how much Constanto holds and how fast it grows ([landing page §7](landing-page.md#7-the-updates-page)) |
 | `GET /docs` | no | no | the Scalar reference |
 | `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for `/` |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
@@ -832,7 +833,8 @@ The API guides are a static site built by Zensical from `docs-site/`
 
 - **Build:** `uv run python docs-site/build.py` writes the site to
   `src/lawc/api/guides/` (git-ignored). It generates each source's coverage page from
-  its `source.toml`, runs `zensical build --strict`, and fails (exit 1) if a registered
+  its `source.toml`, puts the updates page's figures and portals chart on the coverage page
+  ([landing page §7](landing-page.md#7-the-updates-page)), runs `zensical build --strict`, and fails (exit 1) if a registered
   source lacks its page, licence or attribution, or a page loads a file from another
   host. It moves every inline script the theme writes into a file under
   `assets/javascripts/inline/`, named by its SHA-256, and fails on an inline script it

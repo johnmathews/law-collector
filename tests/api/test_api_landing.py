@@ -21,7 +21,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lawc.api.app import DOCS_CSP, GUIDES_CSP, STATIC_DIR, WEBAPP_CSP, create_app
-from lawc.api.landing import COPY, HOW_IT_WORKS_PAGES, LANGUAGES, PAGES, choose_language
+from lawc.api.landing import (
+    COPY,
+    HOW_IT_WORKS_PAGES,
+    LANGUAGES,
+    PAGES,
+    UPDATES_PAGES,
+    choose_language,
+)
 from lawc.config import Settings
 
 REPO = Path(__file__).resolve().parents[2]
@@ -265,7 +272,7 @@ def test_the_page_and_its_files_load_nothing_from_another_host(client: TestClien
             assert url.startswith(("/", "#")) and not url.startswith("//"), url
     texts = {
         name: (LANDING_STATIC / name).read_text(encoding="utf-8")
-        for name in ("landing.css", "landing.js", "tokens.css")
+        for name in ("landing.css", "landing.js", "coverage.css", "coverage.js", "tokens.css")
     }
     for name, text in texts.items():
         assert not ABSOLUTE_URL.search(text), (name, ABSOLUTE_URL.search(text))
@@ -464,3 +471,70 @@ def test_the_how_it_works_page_has_every_word_and_does_not_name_ai() -> None:
         assert "$" not in html, language
         text = re.sub(r"<[^>]+>", " ", html)
         assert not re.search(r"\bAI\b|\bKI\b|artificial|kunstmatig", text), language
+
+
+# --- 7. The updates page --------------------------------------------------------------------
+
+UPDATES = "/updates"
+
+
+@pytest.mark.parametrize(
+    ("language", "headline"),
+    [
+        ("en", "Dutch and EU law, and growing fast"),
+        ("nl", "Nederlands en Europees recht, en het groeit snel"),
+    ],
+)
+def test_the_updates_page_answers_in_each_language(
+    client: TestClient, language: str, headline: str
+) -> None:
+    response = client.get(UPDATES, params={"lang": language})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert response.headers["content-language"] == language
+    assert response.headers["vary"] == "Accept-Language"
+    assert f'<h1 id="hero-h">{headline}</h1>' in response.text
+    page = _parse(response.text)
+    assert page.lang == language
+    assert page.action is not None
+    assert page.action["href"] == "/app/"
+    assert page.inline_scripts == 0
+    assert page.inline_styles == 0
+    for url in page.urls:
+        assert url.startswith(("/", "#")) and not url.startswith("//"), url
+    files = [url for url in page.urls if url.startswith("/static/")]
+    assert len(files) == 5
+    for url in files:
+        assert client.get(url).status_code == 200, url
+
+
+def test_the_updates_page_follows_the_browser_and_never_reflects_lang(client: TestClient) -> None:
+    dutch = client.get(UPDATES, headers={"Accept-Language": "nl-NL,nl;q=0.9"})
+    assert dutch.text == UPDATES_PAGES["nl"]
+    response = client.get(UPDATES, params={"lang": "zz<b>probe</b>"})
+    assert response.text == UPDATES_PAGES["en"]
+
+
+def test_the_updates_page_sends_the_landing_pages_headers(client: TestClient) -> None:
+    get = client.get(UPDATES)
+    head = client.head(UPDATES)
+    assert head.status_code == 200
+    assert head.content == b""
+    assert get.headers["content-security-policy"] == WEBAPP_CSP
+    assert get.headers["cache-control"] == "no-cache"
+    for name in ("content-type", "content-length", "content-language", "vary", "cache-control"):
+        assert head.headers.get(name) == get.headers.get(name), name
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_updates_page_is_linked_from_the_others(client: TestClient, language: str) -> None:
+    """The landing page links to it twice: the top row, and under "What we cover", which is
+    the one phones see. The page marks its own link, and its switch stays on the page."""
+    link = f'href="{UPDATES}?lang={language}"'
+    assert client.get("/", params={"lang": language}).text.count(link) == 2
+    assert client.get(HOW, params={"lang": language}).text.count(link) == 1
+    updates = client.get(UPDATES, params={"lang": language}).text
+    assert f'<a {link} aria-current="page">' in updates
+    assert updates.count('aria-current="page"') == 1
+    for other in LANGUAGES:
+        assert f'<a href="{UPDATES}?lang={other}" lang="{other}"' in updates

@@ -44,6 +44,7 @@ article level, and serves them through a paid API. The global rules in
 | `uv run lawc accounts create\|set-password\|disable\|list\|demo\|prune` | subscriber accounts for the web app (`docs/web-app.md` §2) |
 | `uv run lawc digest preview [--at TIME] --out DIR` | write the daily email to files and send nothing (`docs/daily-email.md` §8) |
 | `uv run lawc keys create\|list\|revoke\|demo` | API keys from the command line (`docs/api.md` §9) |
+| `uv run python scripts/coverage_figures.py --prometheus URL` or `--check` | count the updates page's figures again, or compare them with git (`docs/landing-page.md` §7) |
 
 ## Layout
 

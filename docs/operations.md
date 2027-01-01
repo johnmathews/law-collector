@@ -632,7 +632,8 @@ Change the value there, let it write the file, then `up --detach --wait api work
 
 ## 6. Disabling a source
 
-A source runs on schedule only with `enabled = true` in its `source.toml`. To stop one,
+A source runs on schedule only with `enabled = true` in its `source.toml`. Once a new source
+is live, count the public figures again ([landing page §7](landing-page.md#7-the-updates-page)). To stop one,
 set `enabled = false` in a pull request; once merged, the next image's worker no longer
 schedules it, and a run in progress finishes. To stop all collection at once, without a
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries

@@ -18,7 +18,7 @@ Constanto is in an invite-only beta.
 | [Changes and cursors](changes.md) | how to follow the change feed without missing or repeating an event |
 | [Webhooks](webhooks.md) | how to get changes pushed to you, and how to verify each delivery's signature |
 | [Provenance](provenance.md) | which official source a text came from, and how to trace it to the original file |
-| [Coverage](coverage/index.md) | each source, its licence, and the attribution text you must show |
+| [Coverage](coverage/index.md) | what is in the collection and how it grows, and each source's licence and attribution text |
 
 ## 2. What is covered
 

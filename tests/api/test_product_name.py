@@ -194,7 +194,14 @@ def test_no_text_made_at_request_time_shows_a_former_name() -> None:
 
 
 def test_the_api_names_the_product_and_keeps_its_realm(client: TestClient) -> None:
-    for page in ("/", "/how-it-works", "/docs", "/problems/internal-error", OPENAPI_URL):
+    for page in (
+        "/",
+        "/how-it-works",
+        "/updates",
+        "/docs",
+        "/problems/internal-error",
+        OPENAPI_URL,
+    ):
         assert PRODUCT in client.get(page).text, page
     assert client.get(OPENAPI_URL).json()["info"]["title"] == f"{PRODUCT} API"
     refused = client.get("/v1/sources")
