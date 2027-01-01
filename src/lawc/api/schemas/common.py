@@ -205,8 +205,8 @@ class Version(BaseModel):
         "inferred them)."
     )
     provenance: Provenance = Field(
-        description=f"Where the text came from and on what terms. {PRODUCT}'s copy is "
-        "never the authentic text: rely on `provenance.authentic_url` where one exists."
+        description="The official source the text came from, the original file, and the "
+        "licence and attribution."
     )
 
     @classmethod

@@ -1,6 +1,6 @@
 # Voice
 
-Constanto writes calmly, plainly and exactly, like a colleague who knows the law and the API and has time for you. Facts first, then the next step. It says what it does and what it doesn't, and never raises its voice. The same voice serves a developer wiring up a webhook and a compliance officer choosing which laws to follow, so every sentence works for both: no jargon that only one of them knows, and no hand-holding the other would skip.
+Constanto writes calmly, plainly and exactly, like a colleague who knows the law and the API and has time for you. Facts first, then the next step. It is sure of what it delivers, says so, and never raises its voice. The same voice serves a developer wiring up a webhook and a compliance officer choosing which laws to follow, so every sentence works for both: no jargon that only one of them knows, and no hand-holding the other would skip.
 
 ## Rules
 
@@ -12,7 +12,8 @@ Constanto writes calmly, plainly and exactly, like a colleague who knows the law
 - **Dates written out.** "2 December 2026", "2 december 2026". Quotas and usage are counted per UTC day and say so. A time shows in the reader's own zone with the zone's name: "16:40 CET".
 - **An error says what happened, then what to do.** Two sentences at most, no error code first, no blame. "We couldn't sign you in. Check your email address and password and try again."
 - **Say what stays, not only what goes.** A confirm dialog names what stops and what keeps working: "Code that uses this key stops working at once. Your other keys keep working."
-- **Say the limit plainly.** "The first one may take a day or more." "Guides (in English)." A stated limit earns more trust than a promise.
+- **Lead with what we deliver.** We sell reliable access to official documents and their history, and every public page says so with confidence. See [Limits and disclaimers](#limits-and-disclaimers).
+- **State a limit when it changes what the reader does next.** "The first one may take a day or more." "Guides (in English)." Say it once, where it matters, and stop.
 - **Never translate law text.** The interface speaks the reader's language. An article is shown in the language it was published in, with `lang` set.
 - **No exclamation marks, no hype.** Not "Success!", not "seamless", not "powerful". Quiet confirmation: "Watch created."
 - **Sentence case everywhere**, buttons, headings, tabs and email subjects included. Contractions are welcome in English ("you'll", "can't").
@@ -55,6 +56,26 @@ The left column is what the API or a template says today. The right columns are 
 | last_used: 2026-12-09 | Last used 9 December 2026 | Laatst gebruikt op 9 december 2026 |
 | Watch disabled (consecutive failures) | Stopped on 9 December 2026. This URL failed every request for three days. Create a new watch to start again. | Gestopt op 9 december 2026. Deze URL weigerde drie dagen lang elk verzoek. Maak een nieuwe volgopdracht om opnieuw te beginnen. |
 
+## Limits and disclaimers
+
+The owner's rule of 1 January 2027, after the landing page and the provenance guide spent more words on what Constanto isn't than on what it does. It covers every text a visitor or customer reads: public pages, guides, API descriptions, the app, emails.
+
+- **Don't tell readers what we are not.** Nobody mistakes Constanto for the government's portal. Say where the texts come from instead.
+- **Don't warn that a text can be wrong or late.** The owner took even one calm sentence about it out of the provenance guide. A known gap in one law is a fact, and stays where its field is explained.
+- **Don't send readers elsewhere to check our work.** Link to the original as a service, never as a warning.
+- **Don't add duties for customers** beyond what a source's licence asks: show the attribution, delete withdrawn texts.
+- **Keep facts that code depends on**, and word them neutrally. `missing_versions`, `authoritative` and a law's known gaps stay documented where the field is explained.
+- **Legal protection belongs in the terms of service**, not in product copy.
+- **Confident is still true.** Never promise that the data is complete or free of errors.
+
+| Instead of | Write |
+| --- | --- |
+| Our copy of a text is never the authentic version. | Every text comes from an official source. |
+| Onze kopie van een tekst is nooit de authentieke versie. | Elke tekst komt van een officiële bron. |
+| Before anyone relies on a text, check it against the authentic version. | Every answer names its official source and its licence. |
+
+Before you publish a page, read only its headings and first sentences. If they say more about what can go wrong than about what the reader gets, rewrite it.
+
 ## Words we use
 
 | English | Dutch | Note |
@@ -88,3 +109,4 @@ These are in `checks.json` `forbidden_words`, so the gate fails a preview that u
 - "click here", "klik hier": a link says where it goes.
 - The formal Dutch "alstublieft" and " uw ", because the product says "je".
 - "lorem": previews use real copy.
+- Disclaimers: "never the authentic", "not an official source", "nooit de authentieke", "geen officiële bron". `tests/api/test_product_voice.py` checks the landing pages, the guides and the API descriptions for these and a few more.

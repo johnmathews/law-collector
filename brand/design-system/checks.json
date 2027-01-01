@@ -18,6 +18,7 @@
   "forbidden_words": [
     "seamless", "effortless", "powerful", "revolutionary", "cutting-edge", "real-time", "AI-powered",
     "oops", "whoops", "uh-oh", "invalid input", "is invalid", "invalid email", "click here", "lorem",
+    "never the authentic", "not an official source", "nooit de authentieke", "geen officiële bron",
     "naadloos", "moeiteloos", "krachtig", "oeps", "ongeldig", "klik hier", "alstublieft", " uw "
   ],
   "group_order": ["Layout", "Actions", "Forms", "Keys and usage", "Watches and changes", "Messages"]

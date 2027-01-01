@@ -52,12 +52,12 @@ CDN_HOSTS = (
 )
 GUIDE_PAGES = (
     "index.html",
-    "getting-started.html",
-    "authentication.html",
-    "versions.html",
-    "changes.html",
-    "webhooks.html",
-    "provenance.html",
+    "getting-started/index.html",
+    "authentication/index.html",
+    "versions/index.html",
+    "changes/index.html",
+    "webhooks/index.html",
+    "provenance/index.html",
     "coverage/index.html",
 )
 
@@ -127,7 +127,7 @@ def test_every_registered_source_has_a_coverage_page_with_its_licence_and_attrib
     assert set(registry.keys()) >= M1_SOURCES_HERE
     assert build.check_coverage(site, registry) == []
     for source in registry:
-        page = (site / "coverage" / f"{source.key}.html").read_text(encoding="utf-8")
+        page = (site / "coverage" / source.key / "index.html").read_text(encoding="utf-8")
         licence = source.config.licence
         for text in (licence.name, licence.attribution):
             assert html.escape(text, quote=False) in page, (source.key, text)
@@ -139,13 +139,13 @@ def test_every_registered_source_has_a_coverage_page_with_its_licence_and_attrib
         assert html.escape(source.config.name, quote=False) in page
     index = (site / "coverage" / "index.html").read_text(encoding="utf-8")
     for source in registry:
-        assert f'href="{source.key}.html"' in index, source.key
+        assert f'href="{source.key}/"' in index, source.key
 
 
 def test_the_coverage_check_fails_when_a_page_is_missing(
     build: ModuleType, site_copy: Path
 ) -> None:
-    (site_copy / "coverage" / "nl_op.html").unlink()
+    (site_copy / "coverage" / "nl_op" / "index.html").unlink()
     problems = build.check_coverage(site_copy, Registry.discover())
     assert any("nl_op" in problem and "no coverage page" in problem for problem in problems)
 
@@ -155,7 +155,7 @@ def test_the_coverage_check_fails_when_a_page_lacks_the_attribution_or_licence(
 ) -> None:
     registry = Registry.discover()
     licence = registry.get("nl_bwb").config.licence
-    page = site_copy / "coverage" / "nl_bwb.html"
+    page = site_copy / "coverage" / "nl_bwb" / "index.html"
     text = page.read_text(encoding="utf-8")
     page.write_text(text.replace(html.escape(licence.attribution, quote=False), "Bron: ?"))
     problems = build.check_coverage(site_copy, registry)
@@ -173,7 +173,7 @@ def test_a_source_added_later_gets_a_page(build: ModuleType, tmp_path: Path) -> 
     out = tmp_path / "site"
     build.build_site(out, registry=registry)
     assert build.check_coverage(out, registry) == []
-    page = (out / "coverage" / f"{toy.key}.html").read_text(encoding="utf-8")
+    page = (out / "coverage" / toy.key / "index.html").read_text(encoding="utf-8")
     assert "Toy data, no attribution needed." in page
 
 
@@ -190,7 +190,9 @@ def test_the_build_fails_when_the_check_fails(
         return pages
 
     monkeypatch.setattr(build, "coverage_pages", broken_pages)
-    with pytest.raises(build.SiteCheckError, match=r"nl_op\.html: the page lacks the attribution"):
+    with pytest.raises(
+        build.SiteCheckError, match=r"nl_op/index\.html: the page lacks the attribution"
+    ):
         build.build_site(tmp_path / "site", registry=Registry.discover())
     assert not (tmp_path / "site").exists(), "a site that fails a check is not written"
 
@@ -262,7 +264,7 @@ def test_no_guide_page_loads_anything_from_another_host(build: ModuleType, site:
 def test_the_external_resource_check_catches_a_cdn_script_and_a_web_font(
     build: ModuleType, site_copy: Path
 ) -> None:
-    page = site_copy / "changes.html"
+    page = site_copy / "changes/index.html"
     page.write_text(
         page.read_text(encoding="utf-8").replace(
             "</head>",
@@ -275,7 +277,7 @@ def test_the_external_resource_check_catches_a_cdn_script_and_a_web_font(
         + '@import url("https://fonts.googleapis.com/css?family=Inter");'
     )
     problems = build.check_no_external_resources(site_copy)
-    assert any("changes.html" in p and "unpkg.com" in p for p in problems), problems
+    assert any("changes/index.html" in p and "unpkg.com" in p for p in problems), problems
     assert any(css.name in p and "fonts.googleapis.com" in p for p in problems), problems
 
 
@@ -358,9 +360,9 @@ def _inject(page: Path, html_text: str) -> None:
 def test_the_inline_script_check_catches_what_the_policy_would_block(
     build: ModuleType, site_copy: Path, injected: str, problem: str
 ) -> None:
-    _inject(site_copy / "changes.html", injected)
+    _inject(site_copy / "changes/index.html", injected)
     problems = build.check_no_inline_script(site_copy)
-    assert any("changes.html" in p and problem in p for p in problems), problems
+    assert any("changes/index.html" in p and problem in p for p in problems), problems
     assert build.check_site(site_copy, Registry.discover()) != []
 
 
@@ -368,7 +370,7 @@ def test_the_inline_script_check_lets_data_blocks_and_empty_scripts_be(
     build: ModuleType, site_copy: Path
 ) -> None:
     _inject(
-        site_copy / "changes.html",
+        site_copy / "changes/index.html",
         '<script type="application/ld+json">{"@type": "WebPage"}</script><script> </script>',
     )
     assert build.check_no_inline_script(site_copy) == []
@@ -378,8 +380,8 @@ def test_an_inline_script_a_theme_upgrade_adds_is_moved_into_a_file(
     build: ModuleType, site_copy: Path
 ) -> None:
     script = "document.body.dataset.upgraded = 'yes'"
-    _inject(site_copy / "coverage" / "nl_op.html", f"<script>{script}</script>")
-    _inject(site_copy / "changes.html", f'<script type="module">{script}</script>')
+    _inject(site_copy / "coverage" / "nl_op" / "index.html", f"<script>{script}</script>")
+    _inject(site_copy / "changes/index.html", f'<script type="module">{script}</script>')
     assert build.check_no_inline_script(site_copy) != []
 
     assert build.move_inline_scripts(site_copy) == 2
@@ -387,10 +389,10 @@ def test_an_inline_script_a_theme_upgrade_adds_is_moved_into_a_file(
     files = [p for p in (site_copy / build.INLINE_SCRIPTS).glob("*.js") if p.read_text() == script]
     assert len(files) == 1, "a script repeated on several pages is one file"
     name = files[0].name
-    nl_op = (site_copy / "coverage" / "nl_op.html").read_text(encoding="utf-8")
-    assert f'<script src="../{build.INLINE_SCRIPTS}/{name}"></script>' in nl_op
-    changes = (site_copy / "changes.html").read_text(encoding="utf-8")
-    assert f'<script type="module" src="{build.INLINE_SCRIPTS}/{name}"></script>' in changes
+    nl_op = (site_copy / "coverage" / "nl_op" / "index.html").read_text(encoding="utf-8")
+    assert f'<script src="../../{build.INLINE_SCRIPTS}/{name}"></script>' in nl_op
+    changes = (site_copy / "changes/index.html").read_text(encoding="utf-8")
+    assert f'<script type="module" src="../{build.INLINE_SCRIPTS}/{name}"></script>' in changes
     # A second pass finds nothing left to move.
     assert build.move_inline_scripts(site_copy) == 0
 
@@ -400,7 +402,7 @@ def test_a_custom_element_named_like_script_is_left_in_the_page(
 ) -> None:
     # `<script-x>` is not a script: the rewrite must not take it for one and carry the
     # page's HTML from there to the next real script off into a .js file.
-    page = site_copy / "changes.html"
+    page = site_copy / "changes/index.html"
     _inject(page, "<script-x>kept</script-x><p>still here</p><script>var moved = 1</script>")
     build.move_inline_scripts(site_copy)
     text = page.read_text(encoding="utf-8")
@@ -414,12 +416,12 @@ def test_a_classic_script_marked_defer_or_async_stays_inline_and_fails_the_check
 ) -> None:
     # Inline, `defer` and `async` do nothing; on a moved script they would change when it
     # runs. So the build leaves it inline, and the check stops the build.
-    page = site_copy / "changes.html"
+    page = site_copy / "changes/index.html"
     _inject(page, f"<script {flag}>var late = 1</script>")
     build.move_inline_scripts(site_copy)
     assert f"<script {flag}>var late = 1</script>" in page.read_text(encoding="utf-8")
     problems = build.check_no_inline_script(site_copy)
-    assert any("changes.html" in p and "an inline script" in p for p in problems), problems
+    assert any("changes/index.html" in p and "an inline script" in p for p in problems), problems
 
 
 def test_a_script_the_build_cannot_move_fails_the_build(
@@ -434,7 +436,9 @@ def test_a_script_the_build_cannot_move_fails_the_build(
         encoding="utf-8",
     )
     monkeypatch.setattr(build, "SITE_SOURCE", source)
-    with pytest.raises(build.SiteCheckError, match=r"changes\.html: an event-handler attribute"):
+    with pytest.raises(
+        build.SiteCheckError, match=r"changes/index\.html: an event-handler attribute"
+    ):
         build.build_site(tmp_path / "site", registry=Registry.discover())
     assert not (tmp_path / "site").exists()
 
@@ -444,7 +448,7 @@ def test_check_mode_fails_on_an_inline_script(
 ) -> None:
     """`build.py --check` only checks: it moves nothing, so an inline script fails it."""
     assert build.main(["--check", str(site_copy)]) == 0
-    _inject(site_copy / "changes.html", "<script>go()</script>")
+    _inject(site_copy / "changes/index.html", "<script>go()</script>")
     assert build.main(["--check", str(site_copy)]) == 1
     assert "an inline script" in capsys.readouterr().err
 
@@ -532,7 +536,7 @@ def test_the_sample_runs_as_written() -> None:
 
 
 def test_the_webhooks_guide_shows_the_sample_from_its_file(site: Path) -> None:
-    page = (site / "webhooks.html").read_text(encoding="utf-8")
+    page = (site / "webhooks/index.html").read_text(encoding="utf-8")
     text = html.unescape(re.sub(r"<[^>]+>", "", page))
     assert "def verify_delivery(" in text
     # The spec example comes from the sample file's own include, not the page's table.
@@ -563,6 +567,47 @@ def test_the_api_serves_the_guides(site: Path) -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     for page in GUIDE_PAGES:
         assert client.get(f"/guides/{page}").status_code == 200, page
+
+
+def test_a_guides_address_has_no_html_and_the_old_one_redirects(site: Path) -> None:
+    """The owner's rule (2027-01-01): no `.html` in an address. Links made before then, in
+    a bookmark or a client's own docs, still open the page."""
+    client = _client(site)
+    for page in GUIDE_PAGES:
+        folder = page.removesuffix("index.html")
+        assert client.get(f"/guides/{folder}", follow_redirects=False).status_code == 200, page
+        olds = [page, f"{folder.removesuffix('/')}.html"] if folder else [page]
+        for old in olds:
+            response = client.get(f"/guides/{old}?h=x", follow_redirects=False)
+            assert response.status_code == 301, old
+            # No host or scheme: behind the TLS proxy the app would name `http`.
+            assert response.headers["location"] == f"/guides/{folder}?h=x"
+    for path in _pages(site):
+        for link in re.findall(r'<a [^>]*href="([^"]*)"', path.read_text(encoding="utf-8")):
+            assert ".html" not in link, (path, link)
+
+
+def test_a_guides_address_without_its_last_slash_redirects(site: Path) -> None:
+    response = _client(site).get("/guides/coverage/nl_bwb?h=x", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/guides/coverage/nl_bwb/?h=x"
+
+
+def test_every_link_to_a_guide_in_the_product_opens_without_a_redirect(site: Path) -> None:
+    """The landing pages and the web app link into the guides; the web app's link to the
+    webhooks guide was a 404 until 2027-01-01."""
+    files = [*(ROOT / "web" / "src").rglob("*.vue"), *(ROOT / "web" / "src").rglob("*.ts")]
+    files += (ROOT / "src" / "lawc" / "api" / "landing").glob("*")
+    links = {
+        link
+        for file in files
+        if file.is_file()
+        for link in re.findall(r"""["'](/guides/[^"'#?]*)""", file.read_text(encoding="utf-8"))
+    }
+    assert {"/guides/", "/guides/webhooks/", "/guides/provenance/"} <= links
+    client = _client(site)
+    for link in sorted(links):
+        assert client.get(link, follow_redirects=False).status_code == 200, link
 
 
 def test_every_resource_a_guide_page_loads_is_served(site: Path) -> None:
@@ -632,7 +677,9 @@ def test_the_default_guides_folder_is_in_the_package() -> None:
 
 def test_a_guide_page_answers_only_get_and_head(site: Path) -> None:
     client = _client(site)
-    assert client.head("/guides/index.html").status_code == 200
-    response = client.post("/guides/index.html")
-    assert response.status_code == 405
+    assert client.head("/guides/").status_code == 200
+    assert client.head("/guides/index.html", follow_redirects=False).status_code == 301
+    for path in ("/guides/", "/guides/index.html"):
+        assert client.post(path).status_code == 405, path
+    response = client.post("/guides/provenance.html")
     assert response.json()["type"] == "/problems/method-not-allowed"

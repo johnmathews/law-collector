@@ -299,7 +299,7 @@ def check_coverage(site: Path, registry: Registry) -> list[str]:
     if not index.is_file():
         problems.append(f"{COVERAGE}/index.html: the coverage index is missing")
     for source in registry:
-        name = f"{COVERAGE}/{source.key}.html"
+        name = f"{COVERAGE}/{source.key}/index.html"
         path = site / name
         if not path.is_file():
             problems.append(f"{name}: no coverage page for source {source.key}")
@@ -313,7 +313,7 @@ def check_coverage(site: Path, registry: Registry) -> list[str]:
             problems.append(f"{name}: the page does not link the licence ({licence.url})")
         if _plain(licence.attribution) not in text:
             problems.append(f"{name}: the page lacks the attribution text {licence.attribution!r}")
-        if index.is_file() and f"{source.key}.html" not in index_links:
+        if index.is_file() and f"{source.key}/" not in index_links:
             problems.append(f"{COVERAGE}/index.html: the index does not link {source.key}")
     return problems
 

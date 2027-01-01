@@ -3,12 +3,11 @@
 Every response that carries law text, a work, an expression or a provision, attaches a
 `Provenance`: the source and the URL law-collector fetched, when, the SHA-256 of the
 bytes it got (the raw snapshot kept in object storage), the source's licence and the
-attribution clients must show, and whether a legally authentic version exists and where.
+attribution clients must show, and the publication with legal force, when there is one.
 
-law-collector is a copy. Its text is never the authentic one; `authoritative` repeats
-what the source says of its own document, and `authentic_url` links to the authentic
-publication when the source names one. Licence and attribution come from the source's
-`source.toml`, so they change in one place.
+`authoritative` repeats what the source says of its own document, and `authentic_url`
+links to the publication with legal force when the source names one. Licence and
+attribution come from the source's `source.toml`, so they change in one place.
 
 `integrity` says whether the bytes matched the hash the source declared for them (W34):
 `verified`, `unverified` (the source's declared size and hash both describe another,
@@ -58,8 +57,8 @@ class Licence(BaseModel):
 class Provenance(BaseModel):
     """Where this document came from, when, and on what terms.
 
-    The copy served here is never the authentic text: for legal certainty, rely on the
-    authentic version the source designates (`authentic_url`, when there is one).
+    `source_url` and `sha256` trace the text to the exact file the official source served;
+    `authentic_url` links to the publication with legal force, when the source names one.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -82,12 +81,13 @@ class Provenance(BaseModel):
         description="The attribution the source asks for. Show it wherever the text is shown."
     )
     authoritative: bool = Field(
-        description="Whether the source declares its own document legally authentic. Even "
-        f"then, {PRODUCT}'s copy is not: follow `authentic_url`."
+        description="Whether the source gives its own publication legal force: true for an "
+        "act in the Official Journal, for example, and false for a consolidated text, which "
+        "its publisher provides for information."
     )
     authentic_url: str | None = Field(
-        description="The legally authentic publication (an official journal, say), when the "
-        "source names one; null otherwise."
+        description="A link to the publication with legal force (an official journal, say), "
+        "when the source names one; null otherwise."
     )
     integrity: IntegrityStatus = Field(
         description="Whether the fetched bytes matched the hash the source declared for "

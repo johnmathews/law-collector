@@ -1,7 +1,8 @@
 """The words of the landing page and the how-it-works page, one dictionary per language
 (docs/landing-page.md §2).
 
-The owner approved the landing page's English on 2026-12-17 and the how-it-works page's
+The owner approved the landing page's English on 2026-12-17 (the words on provenance changed
+on 2027-01-01, at the owner's request: docs/landing-page.md §2) and the how-it-works page's
 (the `how_` keys) on 2026-12-21, without naming AI, and its Dutch on the live page the same
 day. The Dutch follows the design system's voice
 (`brand/design-system/project/voice.md`): "je", and "(Engels)" beside every link to the
@@ -55,9 +56,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         "get_changes": "Changes by article",
         "get_changes_text": "Follow the change feed, or have each change sent to your webhook.",
         "get_provenance": "Where each text came from",
-        "get_provenance_text": (
-            "Every answer names its source, its licence and where the authentic version is."
-        ),
+        "get_provenance_text": "Every answer names its official source and its licence.",
         "cover": "What we cover",
         "cover_nl": "Netherlands",
         "cover_nl_text": (
@@ -173,8 +172,8 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "foot_beta": f"{PRODUCT} is in an invite-only beta. Accounts are by invitation.",
         "foot_provenance": (
-            'Our copy of a text is never the authentic version. <a href="/guides/provenance.html">'
-            "Read about provenance</a>."
+            "Every text comes from an official source. "
+            '<a href="/guides/provenance/">Read about provenance</a>.'
         ),
     },
     "nl": {
@@ -220,9 +219,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
             "Volg de wijzigingenfeed, of laat elke wijziging naar je webhook sturen."
         ),
         "get_provenance": "Waar elke tekst vandaan komt",
-        "get_provenance_text": (
-            "Elk antwoord noemt de bron, de licentie en waar de authentieke versie staat."
-        ),
+        "get_provenance_text": "Elk antwoord noemt de officiële bron en de licentie.",
         "cover": "Wat we verzamelen",
         "cover_nl": "Nederland",
         "cover_nl_text": (
@@ -342,8 +339,8 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "foot_beta": "Tijdens de bèta krijg je een account op uitnodiging.",
         "foot_provenance": (
-            "Onze kopie van een tekst is nooit de authentieke versie. "
-            '<a href="/guides/provenance.html" hreflang="en">Lees meer over herkomst (Engels)</a>.'
+            "Elke tekst komt van een officiële bron. "
+            '<a href="/guides/provenance/" hreflang="en">Lees meer over herkomst (Engels)</a>.'
         ),
     },
 }

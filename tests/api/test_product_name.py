@@ -139,7 +139,7 @@ def test_no_served_file_shows_a_former_name(app: FastAPI, client: TestClient, gu
     files += [
         f"/guides/{p.relative_to(guides)}" for p in guides.rglob("*") if p.suffix in TEXT_FILES
     ]
-    assert {"/static/docs.js", "/guides/webhooks.html", "/guides/search.json"} <= set(files)
+    assert {"/static/docs.js", "/guides/webhooks/index.html", "/guides/search.json"} <= set(files)
     found = {}
     for path in [*files, "/app/", "/app/sign-in"]:
         response = client.get(path)

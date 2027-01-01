@@ -147,6 +147,13 @@ copy is behind. Fixes go to the skill, then are copied here.
 
 ## 5. Verification
 
+On 2027-01-01, for the voice's new section "Limits and disclaimers" and the reworded footer
+of the Landing and HowItWorks cards:
+
+- The gate with `--complete` passes, and refuses the old footer's words.
+- No token or layout changed, so the cards were not rendered again.
+- The artifact is republished after the merge ([§3](#3-changing-it), step 5).
+
 On 2027-01-01, after the switch to `constanto.eu`. No card or token changed, so the renders
 and axe of the day before still hold:
 

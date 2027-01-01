@@ -1,6 +1,6 @@
 # Landing page
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the API tests, and the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (the footer's words: [the API tests](#6-checks)); 2026-12-31 ([the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
 
 > Purpose
 >
@@ -36,7 +36,7 @@ approved its English and, on the live page, its Dutch on 2026-12-21
 | Under the headline | a link, "How Constanto works" | "Zo werkt Constanto" |
 | Start here | three cards: API reference, Guides, Your account | three cards: API-referentie (Engels), Handleidingen (Engels), Je account |
 | Then | What you get (three facts), What we cover (the two jurisdictions) | Wat je krijgt, Wat we verzamelen |
-| Footer | the invite-only beta, and a link to provenance in the guides | the same |
+| Footer | the invite-only beta, and that every text comes from an official source, with a link to provenance in the guides | the same |
 
 The how-it-works page:
 
@@ -44,6 +44,11 @@ The how-it-works page:
 | --- | --- | --- |
 | Headline | Official law, checked and kept current for you | Officieel recht, gecontroleerd en actueel voor je |
 | Sections | What we do for you, What happens every day (four steps), When a source breaks, What you can count on, Who it's for, What we cover, Start here | Wat we voor je doen, Wat er elke dag gebeurt, Als een bron hapert, Waar je op kunt rekenen, Voor wie, Wat we verzamelen, Begin hier |
+
+The pages say what Constanto delivers and carry no disclaimers
+([voice](../brand/design-system/project/voice.md#limits-and-disclaimers)). The footer said
+"Our copy of a text is never the authentic version" until 2027-01-01, when the owner asked
+for it to go.
 
 The how-it-works page is written for someone who is not a developer, and it does not
 name AI: the repair agent appears as "we prepare a fix, with the evidence for it", which
@@ -136,4 +141,5 @@ A test fails when any copy differs from what these commands make.
 | Where | What it checks |
 | --- | --- |
 | `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI |
+| `tests/api/test_product_voice.py` | that no public text carries a disclaimer, and only the provenance guide says that a text can be wrong |
 | `web/e2e/landing.spec.ts` (CI's `e2e` job) | in a browser: "Sign in" for a visitor and with scripts off, "Open your account" after signing in (then signing out), the Dutch page, axe in light and dark at 1280px and 375px in both languages with no serious finding, no sideways scroll, no CSP violation, and no request to another host; the same audit for the how-it-works page in both languages, reached by the link under the landing page's headline |
