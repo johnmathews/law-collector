@@ -994,9 +994,12 @@ async def _as_the_tables_say(
 ) -> Alerts:
     """The alerts, where those about compared texts say what the tables say at this moment. Such an
     alert looks back ten minutes, so it would still ask the owner for what is done. When the
-    figures cannot be read, the alert decides."""
+    figures cannot be read, the alert decides. So it does for a source of which the worker gives
+    no figures (`show_sources`)."""
     found = list(alerts.found)
     for source in sources:
+        if not (source.config.enabled and source.config.is_public):
+            continue
         try:
             async with session.begin_nested():
                 figures = await open_text_figures(session, source)

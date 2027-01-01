@@ -201,6 +201,8 @@ def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
     }
     wrong = any(problem.daily and not problem.resolved for problem in about)
     if source.copies:
+        if acting:
+            return Line(State.ACT, source.name, _red(acting, facts.at))
         return _copied(source, facts, still, wrong=wrong)
     last = max(ends[True], default=None)
     # Always a day: after days without an email the period is longer, and a run of days ago is

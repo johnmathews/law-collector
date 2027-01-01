@@ -104,6 +104,12 @@ def test_a_complete_copy_by_hand_of_a_source_that_is_switched_off_is_no_problem(
             State.ACT,
             "No complete copy since 07:00",
         ),
+        (
+            # Red, also on a day with a complete copy.
+            copies(copied(1, 4), alerts=(alert("portal key ends soon", 1, source="daily"),)),
+            State.ACT,
+            "Our key for the portal ends soon since 10:00",
+        ),
     ],
 )
 def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said: str) -> None:
