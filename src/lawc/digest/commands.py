@@ -10,8 +10,15 @@ COMPOSE = "docker compose -f compose.prod.yml"
 WHERE = "Type the commands on the server, in the app's folder."
 
 
+APART = {"check-texts": "lawc-check-texts"}
+"""The commands that would share the memory of a run in the worker. Each has a container of its own,
+with a name, so that only one goes at a time. `--rm` frees the name when it ends."""
+
+
 def lawc(*words: str) -> str:
-    """A command that ends in seconds, in the worker that runs."""
+    """A command that ends in seconds, in the worker that runs; or one of `APART`."""
+    if name := APART.get(words[0]):
+        return f"{COMPOSE} run --rm --name {name} worker {shlex.join(words)}"
     return f"{COMPOSE} exec worker lawc {shlex.join(words)}"
 
 

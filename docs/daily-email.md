@@ -1,6 +1,6 @@
 # The daily email
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([its tests](../tests/digest/), against Postgres 17; the emails of past days, made from the home server's own rows). No email was sent yet. **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([its tests](../tests/digest/), against Postgres 17; the emails of past days, made from the home server's own rows). No email was sent yet. **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
 
 > Purpose
 >

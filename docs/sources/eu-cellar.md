@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py); §3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py)); on 2026-12-30 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§5: [second reading](../../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py); §3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py)); on 2026-12-30 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -760,6 +760,16 @@ the language has XHTML, it asks for XHTML instead. The request is never conditio
 the URL is the same for all four languages, so a stored ETag of one language must not
 answer for another. The raw snapshot is the ZIP or the XHTML, byte for byte; its
 `source_url` is the manifestation the redirect reached.
+
+**A second reading (W88).** [`second_reading.py`](../../src/lawc/collectors/eu_cellar/second_reading.py)
+compares each Formex text with its file and shares no code with the reader
+([health §9](../health.md#9-does-our-text-say-the-same-as-the-file)). It has the lists of the kinds of
+change and the elements that stored files had by 2026-12-31. Some files contradict themselves: an
+article's title and its `IDENTIFIER` disagree. We show the number of the `IDENTIFIER`; the comparison
+names the article and raises no alarm (`contradicts`). Nor does an annex or recital whose title has another
+number than the reader gives it (`other_number`). In one act of 1987, of 179,082 files compared, the ZIP's
+list and the files' own numbers put the annexes in a different order. That one does raise an alarm (`order`);
+a person can settle it with `--right`.
 
 **XHTML in several files (W50).** For some acts CELLAR stores a language's XHTML as
 several files: in the one read in full, a Council decision and the agreement it signs. It answers the XHTML

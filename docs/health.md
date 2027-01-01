@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py), [jobs](../tests/runs/test_run_jobs.py); §7: [figures](../tests/runs/test_source_metrics.py), [reasons](../tests/health/test_health_reasons.py)); 2026-12-30 (§7: [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§7: [figures](../tests/runs/test_source_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py); §9: [the comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 ([machine](../tests/runs/test_machine_metrics.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -457,6 +457,10 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing, however many documents were due |
 | `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in the lists of so many days, after which the latest whole run moved on; absent when it lacked none |
 | `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, or that a run which was not published had listed (section 4), and that the published runs before it had not named, back to the last whole one (20 at most) |
+| `lawc_source_differing_texts` | `source` | live texts of published runs that do not say the same as the source's file and are not settled (section 9) |
+| `lawc_source_uncompared_texts` | `source` | live texts of published runs of which the comparison failed and that are not settled, with the rows that could not be written |
+| `lawc_source_unread_texts` | `source` | live texts of published runs whose file nothing read a second time, as it is too large or not Formex, and that nobody compared by hand. No alert reads it; `lawc check-texts <source> --not-checked` names them |
+| `lawc_source_unknown_names` | `source` | marks and elements in the files of published runs that today's code does not know. A run keeps 50 names at most |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
@@ -497,7 +501,7 @@ seconds, for every registered source, scheduled or not:
 
 **How it behaves:**
 
-- **A source adds 69 series, four or five more with a schedule (W77), 1 per portal and 2 per document type** with W67, whatever happens: 109
+- **A source adds 69 series, four or five more with a schedule (W77), four more with a second way of reading its files and a schedule (W88), 1 per portal and 2 per document type** with W67, whatever happens: 109
   for nl_bwb, the most. A place in a list is a label (`nth`), never a run's id.
 - **The hourly count has a loop of its own.** The worker's start, its runs and the readings of every 30
   seconds never wait for it; a stop cuts it off and gives it one second to close its connection. The database ends it after 50 seconds, for that transaction
@@ -506,8 +510,8 @@ seconds, for every registered source, scheduled or not:
 - **A type without a name** in `[about.types]` counts as `other`, so a new one is noticed. A type
   without documents has no series.
 
-- **Alerts read only the last five of `lawc_source_`** in the first table, from `start` to `new_failures`
-  (a test checks). Those exist only for a source with a schedule; with the others, a source without one
+- **Alerts read only eight of the last nine of `lawc_source_`** in the first table, from `start` to `unknown_names`
+  (a test checks): none reads `unread_texts`. All nine exist only for a source with a schedule; with the others, a source without one
   would alert for nothing.
 - **No label holds text from the database.** A verdict's reason can quote a document, and some name
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
@@ -707,7 +711,12 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 series (here: each source) that passes it. Firing sends a Pushover notification whose
 text is the rule's `summary` annotation; when the series no longer passes, Grafana sends
 a "resolved" one. "No data" means the query returned nothing (no source judged yet);
-these rules treat that as normal, except "portals not read" and "daily email not sent".
+these rules treat that as normal, except "portals not read" and "daily email not sent", which fire, and
+the three about texts and unknown names (section 9). Those keep the state that they had (`KeepLast`): their
+figures fall only when a text is settled, so a figure that is away proves nothing, and the daily email does
+not call the alert resolved. That holds while all sources are away together. With a second source that has these
+figures, one source's figure could go while the other stays, and Grafana may then call the first one's alert
+resolved: not tried, as only eu_cellar has them today. Look at this before a second source gets them.
 
 | Rule | Query `A` | Fires when | What to do |
 | --- | --- | --- | --- |
@@ -726,6 +735,9 @@ these rules treat that as normal, except "portals not read" and "daily email not
 | law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
 | law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. An id under `unpublished` did not come back, or changed again, after a held, quarantined or failed run listed it. That list can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
 | law-collector: web page in place of a document | `lawc_health_run_web_pages` | above 0 | look at the page: its address and title are in the run's `error` (for a list), `failed_documents`, `look_back.failed_documents` or `look_back.error`. A notice of maintenance passes by itself; a page that asks for payment does not ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). It resolves at the next run without one |
+| law-collector: text differs from its file | `lawc_source_differing_texts` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --open` names the texts, shows what differs and gives the official page. Our reader has a fault: correct it, then `lawc reparse --expressions`. Or the comparison is wrong: `--right` with a reason, and mend the comparison. Or the kind is `absent_file`: the source's own ZIP lacks a text that it names, so report it to the source, and then `--right` with that reason. It resolves when every text is right or settled (section 9) |
+| law-collector: texts could not be compared | `lawc_source_uncompared_texts` | above 0 | nobody knows whether these texts are right. The same command gives the reason for each. It resolves when a later comparison of each works and finds no difference, or when a person compared it by hand (`--right`) |
+| law-collector: unknown names in the files | `lawc_source_unknown_names` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --unknown` gives each name and the first document with it. Look what it means, then add it to the lists in `second_reading.py`. It resolves when the lists have each name |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand. `lawc agent list` shows its sessions, and `lawc agent show N` prints what it reported |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
@@ -760,7 +772,139 @@ test, duplicate the rule in Grafana's UI under another title, set the copy's thr
 good run is older than that, then delete the copy. The rule in `alerts/health.json` stays
 at 36 hours: never commit a shorter threshold.
 
-## 9. Known limits
+## 9. Does our text say the same as the file?
+
+A file can be read without an error and still be misunderstood, for example when the source adds a mark
+that the reader does not know, or leaves a cell of a table empty. No check above sees that. So a source can have a second
+way of reading its files, which **shares no code with its reader**
+([`lawc.runs.text_check`](../src/lawc/runs/text_check.py)). Only `eu_cellar` has one
+([`second_reading.py`](../src/lawc/collectors/eu_cellar/second_reading.py)). Every run of it, also a
+backfill or a correction, compares each text that it read with the file.
+
+The comparison goes **in order**: each article, recital, annex and note of the file beside ours, and the text around
+them, as one row of letters, figures and signs. The signs that count are a point, a comma or a colon between two
+figures, a dash in front of a figure or between a figure and a word of its line, and, everywhere, `%`, `‰`, `°`, `+`, `±`, `×`, `÷`, `=`, `≠`, `≈`, `<`, `>`, `≤`, `≥`, `√`, `/`, `^`, `_`, `∑`, `∏`, `∫`, `∆`, `∂`, `∞`, `∈`, `∃`, `∝`, `∼`, `~`, `≅`, `≡`, `≝`, `≪`, `≫`, `⩽`, `⩾`, `→`, `←`, `↑`, `↓`, `⇒`, `↔`, `●`, `○`, `□`, `■`, `☐`, `☑`, `☒`, `★`, `♂`, `♀`, `′`, `″`, `†`, `‡`, `§`, `&`, `*`, `#`, `@`, `№`, `®`, `©`, `™`, `¢`, `\`, `▌`, the signs
+of the euro, pound, dollar and yen, and those of a font of its own (U+E000 to U+F8FF, such as boxes to tick). Any other sign does not count (see the end of this section). What cannot be placed is a difference. An alert gives the article and the words around the place, from the file and from our text.
+
+| It finds | Example |
+| --- | --- |
+| `missing`: words or figures in force in the file that we do not show | a paragraph is dropped |
+| `extra`: words or figures that we show and that are not in force in the file | text inside a deletion |
+| `order`: the same letters in another order, or an article, recital or annex with another number or path than the file gives it | 12 and 21; two paragraphs, lines or rows changed places; `art_5` as `art_50` |
+| `deleted`: the line of an article, recital or annex that a later act deleted | it is left out, names another act, or has the old text under it; or the line stands where nobody deleted anything |
+| `signs`: the same letters with another sign | 12,5 and 125; 5 and −5 |
+| `rows`: a row of a table with a value that is not in its column | an empty cell is dropped |
+| `absent_file`: the ZIP includes a text by name and does not hold it, so our text lacks it | two annexes with only their titles. Only the source can mend it: report it there, then close it with `--right` and the reason |
+| `contradicts`: the title of an article and its hidden number (`IDENTIFIER`) disagree in the file itself | "Article 2" with the number 3; "Article 9 ter" with 9AA |
+| `other_number`: we give an annex or recital another number than its title has, by a rule of the reader | "ANNEX Ia" is `anx_2`, by its place; recital "27 bis" is 27, and one in bold has none |
+| unknown names: a kind of change or an element that no stored file had before | the EU adds a mark |
+
+**A text that differs is published all the same, with an alert** (the owner's choice, 2026-12-31). An
+unknown name is no difference; the names of a file that the reader refused are looked at too.
+
+**A sign of a formula that we show by its name** (`[IE]`, [eu-cellar](sources/eu-cellar.md)) is no difference
+either, but it does not count as good: `signs_by_name` in the run's row has the number of texts with one,
+and `check-texts` says how many the text has. The name must stand in a formula of the file, once for each time that we show it.
+
+**A file that contradicts itself is no difference either.** When the title and the hidden number disagree, we
+show the hidden one, and the comparison takes that as the file's number. The run counts it, the table has a
+row with the article, which is never open, and `lawc check-texts <source> --contradicts` lists them. An article with a number that is neither the title's nor the hidden one is a
+difference (`order`).
+
+**Nor is a number that the reader chooses.** An annex has the number at the end of its title's first line, and its
+place when there is none. Where the title names another one ("ANNEX III Vessels" in the second place), the run counts
+the text under `other_number`, and `lawc check-texts <source> --other-number` lists them: 905 of 12,262 consolidated
+files on 2026-12-31.
+
+**What a later act deleted** has one line in our text: "Deleted by" and the act, in the text's language. The
+comparison works out from the file which articles, recitals and annexes that are and which act took the last piece,
+and compares the whole line. The name must be the beginning of that act's title in the file, up to its number, or its
+CELEX number.
+
+**What is written down.** The run's row has the counts (`stats.second_reading`,
+[collectors §6](collectors.md#6-runs)). The table `text_check` has a row for each text that differs,
+failed or could not be compared ([data model](data-model.md)). A row counts from when its run is
+published, and **it stays open until the text is right**:
+
+- after each daily run the open texts are compared again, as they are live at that moment, for at most
+  three minutes; those first that waited longest. What was not reached stays open;
+- a newer file settles a row only when it was compared and published;
+- a text that was withdrawn has no open row;
+- a person can say that our text is right. That counts for this file and this text of ours only (the row
+  keeps the hash of both), and until a comparison finds another difference. One that fails finds none, so it
+  leaves that word as it is. It is refused when the comparison now finds something else than what was
+  written down, or when our text has changed since;
+- when the comparison itself fails, a person can compare the text by hand and say so in the same way. The row
+  then says "compared by hand";
+- a text that could not even be tried, such as one whose file the store does not give, goes to the end of the
+  queue, so that it does not take the three minutes each day;
+- a row that opens while a comparison goes stays open: it speaks of a newer text;
+- of two files of one document in one run the worst finding counts;
+- a document that stands under two laws can have two live texts (none had on 2027-01-01). When both differ, one
+  word cannot cover them, and `--right` says so: correct the reader or the comparison, and compare again.
+
+```
+lawc check-texts eu_cellar DOCUMENT [DOCUMENT ...]    compare these now
+lawc check-texts eu_cellar --open                     all that are open, without a limit in time
+lawc check-texts eu_cellar --contradicts              all whose file is at odds with itself
+lawc check-texts eu_cellar --other-number             all with another number than a title in the file
+lawc check-texts eu_cellar --not-checked              all whose file nothing read a second time
+lawc check-texts eu_cellar --unknown                  the names in the files that the code does not know
+lawc check-texts eu_cellar DOCUMENT --right --by WHO --why TEXT
+```
+
+On the server it goes in a container of its own ([operations](operations.md)), never with `exec` in the
+worker's: with a run in the same 1 GB, the two could fill it. In a run, one text is read and compared at a
+time, and the worker does one run at a time.
+
+It also gives the title and the official page of each text, or its number when it has no page.
+
+The command asks the source for nothing, changes no published text, and writes what it finds into the
+table. After a correction of many texts, `--open` settles them at once; the daily three minutes would take
+days.
+
+**A fault in the check never stops, holds or fails a run.** It is counted (`failed`) and has an alert of its
+own. A comparison that takes more than 30 seconds, or meets a table that would fill the worker's memory, fails
+as well. Those are seconds on the clock, so on a busy server a long text can fail that would pass on a quiet
+one: its text is published, its row is open, the next daily run tries it again, and no earlier word of a person is lost. It goes in a thread, so the worker's other work goes on. A worker that stops waits at most 30 seconds
+for it; a stop while the open texts are compared again leaves the run published and ended.
+
+**What it cannot see:**
+
+- a file that the reader refuses, for example one that is too large. It has no text to compare, is not
+  counted as `checked`, and shows as a failed document of the run (section 4);
+- a file above 128 MiB (`MAX_FILE`; 50 of 211,234 stored files on 2026-12-31, nearly all pictures). Its size is
+  looked at before it is loaded, and it is written down as `not_checked`: a figure (`lawc_source_unread_texts`) and no alarm. The
+  figure began at 0 and grows only when a run or `check-texts` reads such a text again, so 0 does not say that
+  every text was compared. After a change that makes such a file readable, `check-texts DOCUMENT` takes it out of
+  the figure; a run does not;
+- more than 50 unknown names in one run: `unknown_left_out` in its row counts the times that a text had another
+  one, and `--unknown` says so;
+- what both ways of reading misunderstand: the rules for deleted text are written twice, from one
+  understanding of them;
+- a file that is itself wrong at the source;
+- XHTML files, and the other sources (`not_checked`; no key in the run's row);
+- a sign that is not in the list above: any bracket or quotation mark, a semicolon, a multiplication dot, a space
+  between two words, and where a line ends. Of those in it, a point, comma or colon that is not between two figures
+  (also `.5` as `5`), and a dash with no figure beside it (`B − A`, a cell of a table with only a dash, the dash of a list)
+  or behind a figure at the end of a line, a cell or a text (`1994- | oil`, `From 2005 –`);
+- in which cell of a row a sign stands (`5 % | 7` as `5 | % 7`);
+- two articles with one number that have changed their paths (`art_5` and `art_5@2`);
+- the place of the text around the articles: it is compared as one text, also when it stands behind them all;
+- words of an article's title that we leave out (`Article 7 (new)` without `(new)`);
+- another number than the title has, when the article has no hidden number and its title a Roman one or more than one
+  (`Article IV`, `Articles 4 and 5`);
+- a heading of an annex that has no title of its own, when the words stand somewhere in it;
+- a heading that we made up from the end of the article's own title, when the article's text begins with the same words;
+- a sign that is lost in a heading, when the article's text begins with that heading;
+- how a formula is built: its brackets, and what is above and below a line. An index and a power are compared;
+- whether a figure outside a formula is an index or a power, unless our text shows one in that article as such
+  (`10^7`): then all of them are compared;
+- to which word a note belongs: our text does not say it either;
+- in which column a value stands when its table is inside a cell of another one, or sets whole articles or
+  recitals side by side, as opinions do. The words are compared; we give one version after the other.
+
+## 10. Known limits
 
 - **A quiet day cannot be checked.** With fewer than 20 documents due, after a weekend for example, a list
   that lacks some of them is taken as whole. Two or three runs read the same document, so it is lost
@@ -790,7 +934,7 @@ at 36 hours: never commit a shorter threshold.
   the first backfill of a new one, sends no message except "portal closed" (section 8): watch its log
   and its run row.
 
-## 10. Verification
+## 11. Verification
 
 Verified on 2026-12-14 against Postgres 17 in the local stack with
 `uv run pytest tests/health tests/pipeline/test_verdicts.py tests/pipeline/test_publish.py`:

@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([marks](../tests/health/test_health_triage.py), [reader](../tests/pipeline/test_read_again.py)); 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py)); before ([holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([reader](../tests/pipeline/test_read_again.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -73,6 +73,11 @@ the fetch layer stamps `retrieved_at` with, so the two compare (section 7).
   `provision_version`. A daily run is small. A large backfill adds gigabytes, so
   the worker's hourly retention job deletes staging rows of finished runs after
   `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` ([operations](operations.md)).
+
+**After the publish** `run_pipeline` compares the source's open texts with their files again, unless the
+run is a backfill, for at most three minutes and outside the source's run lock
+([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). A fault or a stop there changes
+nothing about the run: it is published and its job ends as done.
 
 **The code.** `lawc.pipeline` holds `normalize` (section 4), `align` (section 5),
 `staging` (`StagingSink`, `stream_staged`, `load_staged`), `verdicts` (section 2),

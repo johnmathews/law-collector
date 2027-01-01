@@ -118,7 +118,7 @@ docker compose -f compose.prod.yml run --rm worker \
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they
 end `busy`). A run outside the worker is not triaged, so no incident follows from it. A held or
 rejected one sends a Pushover notification only while it is the latest judged run of an enabled
-source ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
+source ([health §10](health.md#10-known-limits)). So watch its log and its run's verdict.
 
 **A run that goes quiet** may be waiting because the source asked it to. A run waits up
 to an hour at a time and three hours in all ([fetch layer §3.3](fetch-layer.md#33-pauses)),
@@ -274,6 +274,39 @@ withdrawal tombstoned (`publishable` with `unknown_withdrawals` 0), and when the
 itself withdrew works that way. It checks the later runs again under the source's
 run lock when it starts reading. Collect the window again instead
 ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse), step 1).
+
+**A text that differs from its file.** Every run of `eu_cellar` compares its texts with their files a
+second time ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). After the alert:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-check-texts \
+  worker check-texts eu_cellar --open
+```
+
+In a container of its own, with its own 1 GB: with `exec worker` it would share the memory of a run. It
+runs beside the worker and takes the server's memory on top of it, so look at `free -m` first. The name
+lets only one go at a time.
+
+It names each text that is not settled, shows what differs and gives the address of the official page, or
+the document's number when it has none. Compare the two.
+
+- **Our text is wrong:** the reader needs a fix, and then a correction (below). After its release run the
+  command again: it settles every text that is right now.
+- **Our text is right**, or the comparison fails and you compared the text by hand:
+
+  ```bash
+  docker compose -f compose.prod.yml run --rm --name lawc-check-texts \
+    worker check-texts eu_cellar DOCUMENT --right --by WHO --why "HOW IT IS KNOWN"
+  ```
+
+  It holds for this file and this text only, and refuses when nothing is open.
+
+After the alert about unknown names, this lists them, each with the first document that has it:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-check-texts \
+  worker check-texts eu_cellar --unknown
+```
 
 **Correcting published documents (`--expressions`).** After a parser fix, `lawc reparse
 <source> --expressions FILE` reads the named published documents again from storage, with no

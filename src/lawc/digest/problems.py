@@ -853,6 +853,8 @@ GUIDE = (
 PULLS = "https://github.com/johnmathews/law-collector/pulls"
 _NOW = ("run", "{source}", "--defer")
 _RATES = ("rates",)
+_TEXTS = ("check-texts", "{source}", "--open")
+_UNKNOWN_NAMES = ("check-texts", "{source}", "--unknown")
 
 RULES = {
     "source stale": _Rule("nothing published for 36 hours", "To try now:", command=_NOW),
@@ -900,6 +902,21 @@ RULES = {
         "the portal sent web pages in place of documents",
         "Look at the page that it sent. Where its address is:",
         command=GUIDE,
+    ),
+    "text differs from its file": _Rule(
+        "a published text does not say the same as the source's file",
+        "This names each text and shows what differs:",
+        command=_TEXTS,
+    ),
+    "texts could not be compared": _Rule(
+        "texts are published that could not be compared with the source's files",
+        "This names each text and says why:",
+        command=_TEXTS,
+    ),
+    "unknown names in the files": _Rule(
+        "the source's files have marks that we do not know",
+        "This names each mark and the first document that has it:",
+        command=_UNKNOWN_NAMES,
     ),
     "incident unhealed": _Rule(
         "the repair agent could not repair it",

@@ -482,6 +482,9 @@ def test_an_alert_reads_only_figures_of_sources_with_a_schedule() -> None:
         ("moved on without documents", "lawc_source_never_came_back", 0),
         ("published without documents", "lawc_source_new_failures", 0),
         ("web page in place of a document", "lawc_health_run_web_pages", 0),
+        ("text differs from its file", "lawc_source_differing_texts", 0),
+        ("texts could not be compared", "lawc_source_uncompared_texts", 0),
+        ("unknown names in the files", "lawc_source_unknown_names", 0),
     ],
 )
 def test_the_alerts_about_a_sources_lists(title: str, metric: str, limit: int) -> None:
@@ -491,7 +494,14 @@ def test_the_alerts_about_a_sources_lists(title: str, metric: str, limit: int) -
     assert f"max_over_time({metric}[10m])" in query
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
     assert threshold["conditions"][0]["evaluator"] == {"params": [limit], "type": "gt"}
-    assert rule["noDataState"] == "OK"
+    # A figure that falls only when a text is settled says nothing when it is away: the alert stays
+    # as it was, and the daily email does not call it resolved.
+    settled = {
+        "text differs from its file",
+        "texts could not be compared",
+        "unknown names in the files",
+    }
+    assert rule["noDataState"] == ("KeepLast" if title in settled else "OK")
     assert "{{ $labels.source }}" in rule["annotations"]["summary"]
 
 

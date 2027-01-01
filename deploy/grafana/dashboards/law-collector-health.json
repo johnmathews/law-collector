@@ -1291,13 +1291,136 @@
       }
     },
     {
+      "id": 26,
+      "type": "table",
+      "title": "Do our texts say the same as the files?",
+      "description": "Every run of a source with a second way of reading its files compares each text with its file again. Differ: live texts that do not say the same and that are not settled. Comparison failed: live texts of which nobody knows whether they are right. Not read again: live texts whose file is too large or not Formex; no alert. It counts only texts that a run has read since this check began, so 0 does not say that every text was compared. Unknown names: marks and elements in the files that our code does not know. Each stays until it is right, or until a person says that our text is right. lawc check-texts <source> --open names the first two, --not-checked those that were not read again, --unknown the names. A source without a schedule, or without a second way of reading, is not shown.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_differing_texts{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "differs",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_uncompared_texts{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "uncompared",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_unread_texts{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "unread",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_unknown_names{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "unknown",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "name": 0,
+              "Value #differs": 1,
+              "Value #uncompared": 2,
+              "Value #unread": 3,
+              "Value #unknown": 4
+            },
+            "renameByName": {
+              "Value #differs": "differ",
+              "Value #uncompared": "comparison failed",
+              "Value #unread": "not read again",
+              "Value #unknown": "unknown names",
+              "name": "source"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "si: "
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 310
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "source",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "id": 4,
       "type": "row",
       "title": "What was collected?",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 34,
         "w": 24,
         "h": 1
       },
@@ -1314,7 +1437,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 35,
         "w": 8,
         "h": 8
       },
@@ -1465,7 +1588,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 30,
+        "y": 35,
         "w": 8,
         "h": 8
       },
@@ -1616,7 +1739,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 30,
+        "y": 35,
         "w": 8,
         "h": 8
       },
@@ -1763,7 +1886,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 43,
         "w": 24,
         "h": 1
       },
@@ -1780,7 +1903,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -1984,7 +2107,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 39,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -2133,7 +2256,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 52,
         "w": 24,
         "h": 1
       },
@@ -2150,7 +2273,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 53,
         "w": 24,
         "h": 7
       },
@@ -2426,7 +2549,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 55,
+        "y": 60,
         "w": 12,
         "h": 8
       },
@@ -2613,7 +2736,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 55,
+        "y": 60,
         "w": 12,
         "h": 8
       },
@@ -2819,7 +2942,7 @@
       "maxPerRow": 2,
       "gridPos": {
         "x": 0,
-        "y": 63,
+        "y": 68,
         "w": 12,
         "h": 8
       },
@@ -3000,7 +3123,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 79,
+        "y": 84,
         "w": 24,
         "h": 1
       },
@@ -3017,7 +3140,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 80,
+        "y": 85,
         "w": 8,
         "h": 4
       },
@@ -3086,7 +3209,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 80,
+        "y": 85,
         "w": 5,
         "h": 4
       },
@@ -3211,7 +3334,7 @@
       },
       "gridPos": {
         "x": 5,
-        "y": 80,
+        "y": 85,
         "w": 5,
         "h": 4
       },
@@ -3277,7 +3400,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 80,
+        "y": 85,
         "w": 6,
         "h": 4
       },
@@ -3331,7 +3454,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 89,
         "w": 16,
         "h": 12
       },
@@ -3792,7 +3915,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 84,
+        "y": 89,
         "w": 8,
         "h": 12
       },

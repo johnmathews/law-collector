@@ -5,6 +5,8 @@ import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from lawc import cli
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
@@ -115,6 +117,36 @@ def test_lawc_takes_every_command() -> None:
         args = parser.parse_args([w.replace("DATE", "2026-12-01") for w in words[start + 1 :]])
         taken.add(args.command)
     assert taken >= {"release", "runs", "rates", "run", "backfill", "reparse", "discover", "agent"}
+
+
+@pytest.mark.parametrize("what", ["--open", "--unknown"])
+def test_texts_are_compared_in_a_container_of_their_own(what: str) -> None:
+    """In the worker it would share the memory of a run. The email, the alert and the docs give one
+    and the same command."""
+    typed = lawc("check-texts", "SOURCE", what)
+    assert typed == f"{COMPOSE} run --rm --name lawc-check-texts worker check-texts SOURCE {what}"
+    alerts = (REPO / "deploy" / "grafana" / "alerts" / "health.json").read_text(encoding="utf-8")
+    assert f"`{typed.replace('SOURCE', '{{ $labels.source }}')}`" in alerts
+    health = (REPO / "docs" / "health.md").read_text(encoding="utf-8")
+    assert f"`{typed.replace('SOURCE', '<source>')}`" in health
+    whole = (REPO / "docs" / "operations.md").read_text(encoding="utf-8")
+    assert typed.replace("SOURCE", "eu_cellar") in re.sub(r" \\\n\s+", " ", whole)
+    rules = (
+        "text differs from its file",
+        "texts could not be compared",
+        "unknown names in the files",
+    )
+    fired = tuple(
+        AlertFact(f"law-collector: {rule}", {"source": "SOURCE"}, AT - HOUR, None) for rule in rules
+    )
+    assert typed in {problem.command for problem in problems(facts(alerts=fired))}
+
+
+def test_nothing_says_to_compare_texts_in_the_worker() -> None:
+    files = [*(REPO / "docs").rglob("*.md"), *(REPO / "deploy").rglob("*.json")]
+    for path in files:
+        text = re.sub(r" \\\n\s+", " ", path.read_text(encoding="utf-8"))
+        assert not re.search(r"exec (-\S+ )*worker lawc check-texts", text), path
 
 
 def test_what_comes_from_outside_cannot_add_a_command() -> None:

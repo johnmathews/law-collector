@@ -46,6 +46,7 @@ from lawc.runs.service import (
     holding_source,
     run_source,
 )
+from lawc.runs.text_check import check_open
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -144,6 +145,17 @@ async def run_pipeline(
             config=source.config,
             provider=verdicts if verdicts is not None else default_verdict_provider(),
         )
+    if kind is not RunKind.BACKFILL:  # after the publish, with the texts that are live now
+        try:
+            await check_open(env.session_factory, env.blobstore, source)
+        except asyncio.CancelledError:
+            # The worker is stopping. This run is done and published, so its job ends as done
+            # and nobody runs it again. The open texts wait for the next run.
+            log.info(
+                "stopped while the open texts were compared again", extra={"source": source.key}
+            )
+            if (task := asyncio.current_task()) is not None:
+                task.uncancel()
     return PipelineOutcome(run=run, publish=publish)
 
 
