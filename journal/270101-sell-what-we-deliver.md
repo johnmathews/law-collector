@@ -21,9 +21,9 @@ for attribution.
 - The guides no longer ask customers to tell their users that a text is a copy.
 - The rule is in the voice ("Limits and disclaimers") and in `CLAUDE.md`, and
   `tests/api/test_product_voice.py` fails when a disclaimer comes back.
-- The terms of service draft keeps its legal wording, because exclusions belong there. It
-  still asks customers to say that a text is a copy (§5), which is for the owner and the
-  lawyer to decide.
+- The terms of service draft keeps its legal exclusions, because they belong there. The owner
+  decided the same evening that it no longer asks customers to say that a text is a copy
+  (§5). Showing the attribution stays, as the sources' licences ask.
 
 **Addresses:** the guides moved from `/guides/provenance.html` to `/guides/provenance/`, and
 the old addresses redirect for good (301). This also repaired the web app's link to the
