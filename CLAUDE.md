@@ -66,7 +66,8 @@ documents, consultation papers). So:
 ## Layout
 
 - `src/lawc/`: the package. `cli.py` is the `lawc` command and the image's entry point;
-  `roles.py` serves the API (`lawc/api/`, `docs/api.md`) with uvicorn.
+  `roles.py` serves the API (`lawc/api/`, `docs/api.md`) with uvicorn, and with it the public
+  pages (`lawc/api/landing/`, `docs/landing-page.md`).
   - `db/`: SQLAlchemy models, the async session and the `Repository` read and write paths;
     every read excludes tombstoned works and expressions. Schema: `docs/data-model.md`.
   - `blobstore/`: content-addressed raw snapshots in Garage. `fetch/`: the only way to make

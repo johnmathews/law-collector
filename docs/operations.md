@@ -27,7 +27,7 @@ command below runs in that directory.
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
 | `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping, [the daily email](daily-email.md) | 1 GiB |
-| `api` | `lawc api`: the API, `/guides`, `/healthz`, `/readyz`; its `/metrics` on a port of its own | 512 MiB |
+| `api` | `lawc api`: the API, the public pages at `/`, `/guides`, `/healthz`, `/readyz`; its `/metrics` on a port of its own | 512 MiB |
 
 Three ports are published, all on the VM's LAN address (`LAWC_BIND_ADDRESS`): the API
 (8000), which Traefik forwards the public hostname to, and the API's and the worker's
