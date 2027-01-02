@@ -8,23 +8,24 @@
    ["added", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", null, null, {"expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl", "language": "nl", "provisions": 1, "scope": "expression", "valid_from": "2026-12-11"}],
    ["added", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", null, null, {"expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en", "language": "en", "provisions": 7, "scope": "work", "valid_from": "2027-08-13"}]
   ],
+  "works": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "resource_legal", ["celex:32008D0331", "cellar:3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "eli:http://data.europa.eu/eli/dec/2008/331/oj", "oj:JOL_2008_114_R_0097_01"], {"cdm_types": ["decision", "legislation_secondary", "resource_legal"], "celex": "32008D0331", "class": "resource_legal", "date_document": "2008-04-23", "dates_entry_into_force": ["2008-04-22"], "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (154, 66c708a51f7f238c)", "oj_collection": "OJ-L", "sector": "3", "titles": "{\"BUL\": \"2008/331/ЕО: Решение на Комисия... (6469, a8d2262485c4c403)"}],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1", "official-journal-act", ["celex:52026M12631(01)", "cellar:642e787c-f503-11f1-a9c0-01aa75ed71a1", "eli:http://data.europa.eu/eli/C/2026/6591/oj", "oj:C/2026/6591", "oj:C_202606591"], {"cdm_types": ["official-journal-act", "resource_legal"], "celex": "52026M12631(01)", "class": "official-journal-act", "date_document": "2026-12-08", "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (168, 69ddbb60db92d87b)", "oj_collection": "OJ-C", "sector": "5", "titles": "{\"BUL\": \"Непротивопоставяне на концентра... (2225, 92426b43091836a6)"}],
+   ["consolidated:32022D1954", "act_consolidated", ["celex:02022D1954-20270813", "cellar:2cc3afed-e2c6-11f1-aefc-01aa75ed71a1", "consolidation:2022D1954/20270813", "eli:http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13"], {"base_act": "{\"celex\": \"32022D1954\", \"cellar\": \"19f48... (131, c9aba43e1175805a)", "cdm_types": ["act_consolidated"], "class": "act_consolidated", "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (168, 69ddbb60db92d87b)", "legal_value": "\"none: a consolidated text is a document... (136, 7bdbe784668a514c)", "sector": "0", "titles": "{\"BUL\": \"Решение за изпълнение (ЕС) 2022... (6616, 9aa72411275ccf8a)"}]
+  ],
   "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"]
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2008-04-26", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2026-12-11", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2026-12-11", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-08-13", null, "public"]
   ]
  },
  "second reading": {
   "verdict": "publishable",
   "counts": {"computed": true, "documents": 4, "published_works": 3, "unchanged": 4},
   "events": [],
-  "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"]
-  ]
+  "works": [],
+  "versions": []
  },
  "correction in place": {
   "verdict": "publishable",
@@ -35,16 +36,21 @@
    ["modified", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "txt", {"change_class": "correction", "correction": true, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl", "language": "nl", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2026-12-11"}],
    ["modified", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "txt", {"change_class": "correction", "correction": true, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-08-13"}]
   ],
+  "works": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "resource_legal", ["celex:32008D0331", "cellar:3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "eli:http://data.europa.eu/eli/dec/2008/331/oj", "oj:JOL_2008_114_R_0097_01", "test:3120c714-9a00-49e8-bc93-4d6dbe2a8f6c corrected"], {"cdm_types": ["decision", "legislation_secondary", "resource_legal"], "celex": "32008D0331", "class": "resource_legal", "date_document": "2008-04-23", "dates_entry_into_force": ["2008-04-22"], "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (154, 66c708a51f7f238c)", "oj_collection": "OJ-L", "sector": "3", "test": "corrected", "titles": "{\"BUL\": \"2008/331/ЕО: Решение на Комисия... (6469, a8d2262485c4c403)"}],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1", "official-journal-act", ["celex:52026M12631(01)", "cellar:642e787c-f503-11f1-a9c0-01aa75ed71a1", "eli:http://data.europa.eu/eli/C/2026/6591/oj", "oj:C/2026/6591", "oj:C_202606591", "test:642e787c-f503-11f1-a9c0-01aa75ed71a1 corrected"], {"cdm_types": ["official-journal-act", "resource_legal"], "celex": "52026M12631(01)", "class": "official-journal-act", "date_document": "2026-12-08", "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (168, 69ddbb60db92d87b)", "oj_collection": "OJ-C", "sector": "5", "test": "corrected", "titles": "{\"BUL\": \"Непротивопоставяне на концентра... (2225, 92426b43091836a6)"}],
+   ["consolidated:32022D1954", "act_consolidated", ["celex:02022D1954-20270813", "cellar:2cc3afed-e2c6-11f1-aefc-01aa75ed71a1", "consolidation:2022D1954/20270813", "eli:http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13", "test:consolidated:32022D1954 corrected"], {"base_act": "{\"celex\": \"32022D1954\", \"cellar\": \"19f48... (131, c9aba43e1175805a)", "cdm_types": ["act_consolidated"], "class": "act_consolidated", "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (168, 69ddbb60db92d87b)", "legal_value": "\"none: a consolidated text is a document... (136, 7bdbe784668a514c)", "sector": "0", "test": "corrected", "titles": "{\"BUL\": \"Решение за изпълнение (ЕС) 2022... (6616, 9aa72411275ccf8a)"}]
+  ],
   "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"]
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "\"2008/331/EC: Commission Decision of 23 ... (279, af4193b52008259d)", "2008-04-26", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "\"Non-opposition to a notified concentrat... (87, 0c61e7a5b2426547)", "2026-12-11", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "\"Besluit om geen bezwaar aan te tekenen ... (117, 9855e087e38334c0)", "2026-12-11", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "\"Commission Implementing Decision (EU) 2... (266, cedb6e7665f76fe2)", "2027-08-13", null, "public"]
   ]
  },
  "new version": {
   "verdict": "publishable",
-  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 4, "modified": 4, "renumbered": 2}, "new_versions": 4, "published_works": 3},
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 4, "modified": 4, "renumbered": 2}, "lost": {"work.metadata.test": 3}, "new_versions": 4, "published_works": 3},
   "events": [
    ["modified", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "txt", {"change_class": "text", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2008-06-25"}],
    ["renumbered", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "anx_1-moved-2", {"change_class": "moved", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2", "language": "en", "number": "92", "path": "anx_1-moved-2", "previous_number": "1", "previous_path": "anx_1", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2008-06-25"}],
@@ -57,31 +63,24 @@
    ["renumbered", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "anx_II-moved-2", {"change_class": "moved", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2", "language": "en", "number": "92", "path": "anx_II-moved-2", "previous_number": "II", "previous_path": "anx_II", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-10-12"}],
    ["added", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "new-2", {"change_class": "added", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2", "language": "en", "number": "99", "path": "new-2", "scope": "provision", "valid_from": "2027-10-12"}]
   ],
+  "works": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "resource_legal", ["celex:32008D0331", "cellar:3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "eli:http://data.europa.eu/eli/dec/2008/331/oj", "oj:JOL_2008_114_R_0097_01", "test:3120c714-9a00-49e8-bc93-4d6dbe2a8f6c corrected"], {"cdm_types": ["decision", "legislation_secondary", "resource_legal"], "celex": "32008D0331", "class": "resource_legal", "date_document": "2008-04-23", "dates_entry_into_force": ["2008-04-22"], "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (154, 66c708a51f7f238c)", "oj_collection": "OJ-L", "sector": "3", "titles": "{\"BUL\": \"2008/331/ЕО: Решение на Комисия... (6469, a8d2262485c4c403)"}],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1", "official-journal-act", ["celex:52026M12631(01)", "cellar:642e787c-f503-11f1-a9c0-01aa75ed71a1", "eli:http://data.europa.eu/eli/C/2026/6591/oj", "oj:C/2026/6591", "oj:C_202606591", "test:642e787c-f503-11f1-a9c0-01aa75ed71a1 corrected"], {"cdm_types": ["official-journal-act", "resource_legal"], "celex": "52026M12631(01)", "class": "official-journal-act", "date_document": "2026-12-08", "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (168, 69ddbb60db92d87b)", "oj_collection": "OJ-C", "sector": "5", "titles": "{\"BUL\": \"Непротивопоставяне на концентра... (2225, 92426b43091836a6)"}],
+   ["consolidated:32022D1954", "act_consolidated", ["celex:02022D1954-20270813", "cellar:2cc3afed-e2c6-11f1-aefc-01aa75ed71a1", "consolidation:2022D1954/20270813", "eli:http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13", "test:consolidated:32022D1954 corrected"], {"base_act": "{\"celex\": \"32022D1954\", \"cellar\": \"19f48... (131, c9aba43e1175805a)", "cdm_types": ["act_consolidated"], "class": "act_consolidated", "languages": "[\"BUL\", \"CES\", \"DAN\", \"DEU\", \"ELL\", \"ENG... (168, 69ddbb60db92d87b)", "legal_value": "\"none: a consolidated text is a document... (136, 7bdbe784668a514c)", "sector": "0", "titles": "{\"BUL\": \"Решение за изпълнение (ЕС) 2022... (6616, 9aa72411275ccf8a)"}]
+  ],
   "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "2008-06-25", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "2027-02-09", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "2027-02-09", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2027-10-12", null, "public"]
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2008-06-25", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2027-02-09", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2027-02-09", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-10-12", null, "public"]
   ]
  },
  "late older copy": {
   "verdict": "publishable",
   "counts": {"computed": true, "documents": 4, "published_works": 3, "stale": 4},
   "events": [],
-  "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "2008-06-25", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "2027-02-09", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "2027-02-09", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2027-10-12", null, "public"]
-  ]
+  "works": [],
+  "versions": []
  },
  "withdrawal of a work and of a version": {
   "verdict": "publishable",
@@ -90,15 +89,11 @@
    ["withdrawn", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", null, null, null, {"note": "Verwijderd", "reason": "source_withdrawn", "scope": "work"}],
    ["withdrawn", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", null, null, {"language": "en", "note": "Verwijderd", "reason": "source_withdrawn", "scope": "expression", "valid_from": "2027-10-12"}]
   ],
+  "works": [],
   "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "hidden"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "2008-06-25", null, "hidden"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "2027-02-09", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "2027-02-09", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2027-10-12", null, "hidden"]
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "\"2008/331/EC: Commission Decision of 23 ... (279, af4193b52008259d)", "2008-04-26", null, "hidden"],
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2008-06-25", null, "hidden"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-10-12", null, "hidden"]
   ]
  },
  "return": {
@@ -107,35 +102,35 @@
   "events": [
    ["added", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", null, null, {"expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2", "language": "en", "provisions": 10, "restored": true, "scope": "work", "valid_from": "2008-06-25"}]
   ],
+  "works": [],
   "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "2008-06-25", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "2027-02-09", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "2027-02-09", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2027-10-12", null, "hidden"]
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "\"2008/331/EC: Commission Decision of 23 ... (279, af4193b52008259d)", "2008-04-26", null, "public"],
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2008-06-25", null, "public"]
+  ]
+ },
+ "before a hidden one": {
+  "verdict": "publishable",
+  "counts": {"changed": 1, "changed_share": 0.3333, "changed_works": 1, "computed": true, "documents": 1, "events": {"added": 1, "modified": 1, "renumbered": 1}, "new_versions": 1, "published_works": 3},
+  "events": [
+   ["modified", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "txt", {"change_class": "text", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-09-12"}],
+   ["renumbered", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "anx_II-moved-1", {"change_class": "moved", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1", "language": "en", "number": "91", "path": "anx_II-moved-1", "previous_number": "II", "previous_path": "anx_II", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-12"}],
+   ["added", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "new-1", {"change_class": "added", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1", "language": "en", "number": "99", "path": "new-1", "scope": "provision", "valid_from": "2027-09-12"}]
+  ],
+  "works": [],
+  "versions": [
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-09-12", null, "public"]
   ]
  },
  "held": {
   "verdict": "held",
-  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 1, "modified": 4, "renumbered": 5}, "new_versions": 4, "published_works": 3},
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"modified": 4, "renumbered": 6}, "new_versions": 4, "published_works": 3},
   "events": [],
-  "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "2008-06-25", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "2027-02-09", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "2027-02-09", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2027-10-12", null, "hidden"]
-  ]
+  "works": [],
+  "versions": []
  },
  "released": {
   "verdict": "publishable",
-  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 1, "modified": 4, "renumbered": 5}, "new_versions": 4, "published_works": 3},
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"modified": 4, "renumbered": 6}, "new_versions": 4, "published_works": 3},
   "events": [
    ["modified", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2008-07-25"}],
    ["renumbered", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "anx_1-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3", "language": "en", "number": "93", "path": "anx_1-moved-3", "previous_number": "92", "previous_path": "anx_1-moved-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2008-07-25"}],
@@ -144,23 +139,84 @@
    ["renumbered", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3 en", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3", "language": "en", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-2", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-03-11"}],
    ["modified", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3", "language": "nl", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-03-11"}],
    ["renumbered", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-2", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-03-11"}],
-   ["modified", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "txt", {"change_class": "text", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-11-11"}],
-   ["renumbered", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "anx_II-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3", "language": "en", "number": "93", "path": "anx_II-moved-3", "previous_number": "II", "previous_path": "anx_II", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-11-11"}],
-   ["added", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "new-3", {"change_class": "added", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3", "language": "en", "number": "99", "path": "new-3", "scope": "provision", "valid_from": "2027-11-11"}]
+   ["modified", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-11-11"}],
+   ["renumbered", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "anx_II-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3", "language": "en", "number": "93", "path": "anx_II-moved-3", "previous_number": "91", "previous_path": "anx_II-moved-1", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-11-11"}],
+   ["renumbered", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.1 en", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3", "language": "en", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-1", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-11-11"}]
   ],
+  "works": [],
   "versions": [
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en en", "2008-04-26", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "2026-12-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "2026-12-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "2027-08-13", null, "public"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.2 en", "2008-06-25", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.2 en", "2027-02-09", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.2 nl", "2027-02-09", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.2 en", "2027-10-12", null, "hidden"],
-   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "2008-07-25", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3 en", "2027-03-11", null, "public"],
-   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "2027-03-11", null, "public"],
-   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "2027-11-11", null, "public"]
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2008-07-25", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3 en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2027-03-11", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2027-03-11", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-11-11", null, "public"]
+  ]
+ },
+ "closed by the source": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "metadata_updates": 4, "published_works": 3},
+  "events": [],
+  "works": [],
+  "versions": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2008-07-25", "2009-08-29", "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3 en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2027-03-11", "2028-04-14", "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2027-03-11", "2028-04-14", "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.3 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-11-11", "2028-12-15", "public"]
+  ]
+ },
+ "starts later": {
+  "verdict": "publishable",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 1, "modified": 4, "renumbered": 5}, "new_versions": 4, "published_works": 3},
+  "events": [
+   ["modified", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "anx_1-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10", "language": "en", "number": "910", "path": "anx_1-moved-10", "previous_number": "93", "previous_path": "anx_1-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10", "language": "en", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.10 en", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3 en", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.10", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.10 en", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.3 en", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.10", "language": "en", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.10 nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.10", "language": "nl", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.10 nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "txt", {"change_class": "text", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "anx_II-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10", "language": "en", "number": "910", "path": "anx_II-moved-10", "previous_number": "II", "previous_path": "anx_II", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["added", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10 en", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en en", "new-10", {"change_class": "added", "correction": false, "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10", "language": "en", "number": "99", "path": "new-10", "scope": "provision", "valid_from": "2027-09-01"}]
+  ],
+  "works": [],
+  "versions": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.10 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2027-09-01", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.10 en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2027-09-01", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.10 nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2027-09-01", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.10 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-09-01", null, "public"]
+  ]
+ },
+ "in force before that": {
+  "verdict": "publishable",
+  "counts": {"changed": 3, "changed_share": 0.6667, "changed_works": 2, "computed": true, "documents": 4, "events": {"added": 3, "modified": 3, "renumbered": 2}, "new_expressions": 1, "new_versions": 3, "published_works": 3},
+  "events": [
+   ["modified", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "txt", {"change_class": "figures", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "anx_1-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11", "language": "en", "number": "911", "path": "anx_1-moved-11", "previous_number": "93", "previous_path": "anx_1-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["renumbered", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11 en", "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.3 en", "new-11", {"change_class": "figures", "correction": false, "expression_native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11", "language": "en", "number": "99", "path": "new-11", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-01-10"}],
+   ["modified", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.11 en", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "txt", {"change_class": "text", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.11", "language": "en", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["added", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.11 en", "642e787c-f503-11f1-a9c0-01aa75ed71a1.en en", "new-11", {"change_class": "added", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en.11", "language": "en", "number": "99", "path": "new-11", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["modified", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.11 nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "txt", {"change_class": "text", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.11", "language": "nl", "number": null, "path": "txt", "previous_number": null, "previous_path": "txt", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["added", "642e787c-f503-11f1-a9c0-01aa75ed71a1", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.11 nl", "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl nl", "new-11", {"change_class": "added", "correction": false, "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.11", "language": "nl", "number": "99", "path": "new-11", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["added", "consolidated:32022D1954", "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.11 en", null, null, {"expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.11", "language": "en", "provisions": 8, "scope": "expression", "valid_from": "2027-01-10"}]
+  ],
+  "works": [],
+  "versions": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.11 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2027-01-10", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.11 en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2027-01-10", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.11 nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2027-01-10", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.11 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2027-01-10", null, "public"]
+  ]
+ },
+ "a later one is in force": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "historical": 4, "published_works": 3},
+  "events": [],
+  "works": [],
+  "versions": [
+   ["3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en.12 en", "\"2008/331/EC: Commission Decision of 23 ... (267, 364590be31acde53)", "2026-12-20", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.en.12 en", "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)", "2026-12-20", null, "public"],
+   ["642e787c-f503-11f1-a9c0-01aa75ed71a1.nl.12 nl", "\"Besluit om geen bezwaar aan te tekenen ... (105, 0c5ad75fa4f90c4d)", "2026-12-20", null, "public"],
+   ["2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en.12 en", "\"Commission Implementing Decision (EU) 2... (254, 3c89c0e4f29a2cf9)", "2026-12-20", null, "public"]
   ]
  }
 }

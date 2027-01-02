@@ -605,6 +605,17 @@ async def test_only_the_row_of_this_run_and_this_file_gets_the_published_id(
     assert (await rows(run_env))[0].native_id == "v1"
 
 
+async def test_a_run_can_name_more_texts_than_a_query_has_room_for(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    outcome = await read_page(run_env, checked, toy_api, "v1", "Is WRONG")
+    [row] = await rows(run_env)
+    names = {(f"v{n}", row.raw_sha256): f"v{n}~2" for n in range(70_000)}
+    async with run_env.session_factory.begin() as session:
+        await name_as_published(session, row.source_id, outcome.run.run_id, names)
+    assert [found.native_id for found in await rows(run_env)] == ["v1~2"]
+
+
 async def test_a_row_of_a_held_run_gets_its_id_when_the_run_is_released(
     run_env: RunEnvironment,
     checked: RegisteredSource,

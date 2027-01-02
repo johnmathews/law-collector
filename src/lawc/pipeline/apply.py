@@ -363,9 +363,11 @@ class Applier:
     def _note_name(
         self, normalized: NormalizedExpression, raw_sha256: str, version: Expression
     ) -> None:
-        if normalized.first_seen and version.native_id != normalized.native_id:
-            own = str(normalized.native_id)
-            self.published_as[own, raw_sha256] = str(version.native_id)
+        """Remember the id that this text is published under, if it is not the source's own. An
+        outdated copy can belong to a version with another text: that is not its id."""
+        own, published = normalized.native_id, version.native_id
+        if normalized.first_seen and published != own and has_content(published, own):
+            self.published_as[str(own), raw_sha256] = str(published)
 
     async def _end_before(
         self, work_id: int, expression: NormalizedExpression, *, read: int | None = None
@@ -437,15 +439,16 @@ class Applier:
         """Whether a visible expression in the language starts after this one and is in
         force on the run's date. Versions this run inserted do not count: applied by
         start date, they would come after this one. A `first_seen` version starts when it is
-        read, so a later one is public already, whatever the date of a run that waited."""
+        read, so the source has moved on when there is a later one, whatever the date of a run
+        that waited, and also when that one is hidden."""
         query = select(Expression.id).where(
             Expression.work_id == work_id,
             Expression.language == expression.language,
             Expression.valid_from > expression.valid_from,
-            expression_not_tombstoned(Expression.id),
         )
         if not expression.first_seen:
-            query = query.where(Expression.valid_from <= await self._run_date())
+            in_force = Expression.valid_from <= await self._run_date()
+            query = query.where(in_force, expression_not_tombstoned(Expression.id))
         later = await self.session.scalars(query)
         return any(found not in self._created for found in later)
 

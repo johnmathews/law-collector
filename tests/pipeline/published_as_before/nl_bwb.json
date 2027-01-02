@@ -7,23 +7,24 @@
    ["added", "BWBR0039792", "BWBR0039792_2026-08-11_1 nl", null, null, {"expression_native_id": "BWBR0039792_2026-08-11_1", "language": "nl", "provisions": 8, "scope": "work", "valid_from": "2026-08-11"}],
    ["added", "BWBR0004769", "BWBR0004769_1998-04-01_0 nl", null, null, {"expression_native_id": "BWBR0004769_1998-04-01_0", "language": "nl", "provisions": 6, "scope": "work", "valid_from": "1998-04-01"}]
   ],
+  "works": [
+   ["BWBR0051895", "zbo", ["bwb:BWBR0051895", "juriconnect:jci1.3:c:BWBR0051895"], {}],
+   ["BWBR0039792", "ministeriele-regeling", ["bwb:BWBR0039792", "juriconnect:jci1.3:c:BWBR0039792"], {}],
+   ["BWBR0004769", "ministeriele-regeling", ["bwb:BWBR0004769", "juriconnect:jci1.3:c:BWBR0004769"], {}]
+  ],
   "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"]
+   ["BWBR0051895_2025-12-05_0 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2025-12-05", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_0 nl", "Regeling vergoedingen militairen DSI", "2026-08-11", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_1 nl", "Regeling vergoedingen militairen DSI", "2026-08-11", "2026-12-05", "public"],
+   ["BWBR0004769_1998-04-01_0 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "1998-04-01", null, "public"]
   ]
  },
  "second reading": {
   "verdict": "publishable",
   "counts": {"computed": true, "documents": 4, "published_works": 3, "unchanged": 4},
   "events": [],
-  "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"]
-  ]
+  "works": [],
+  "versions": []
  },
  "correction in place": {
   "verdict": "publishable",
@@ -34,11 +35,16 @@
    ["modified", "BWBR0039792", "BWBR0039792_2026-08-11_1 nl", "BWBR0039792_2026-08-11_1 nl", "/Aanhef", {"change_class": "correction", "correction": true, "expression_native_id": "BWBR0039792_2026-08-11_1", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2026-08-11"}],
    ["modified", "BWBR0004769", "BWBR0004769_1998-04-01_0 nl", "BWBR0004769_1998-04-01_0 nl", "/Aanhef", {"change_class": "correction", "correction": true, "expression_native_id": "BWBR0004769_1998-04-01_0", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "1998-04-01"}]
   ],
+  "works": [
+   ["BWBR0051895", "zbo", ["bwb:BWBR0051895", "juriconnect:jci1.3:c:BWBR0051895", "test:BWBR0051895 corrected"], {"test": "corrected"}],
+   ["BWBR0039792", "ministeriele-regeling", ["bwb:BWBR0039792", "juriconnect:jci1.3:c:BWBR0039792", "test:BWBR0039792 corrected"], {"test": "corrected"}],
+   ["BWBR0004769", "ministeriele-regeling", ["bwb:BWBR0004769", "juriconnect:jci1.3:c:BWBR0004769", "test:BWBR0004769 corrected"], {"test": "corrected"}]
+  ],
   "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"]
+   ["BWBR0051895_2025-12-05_0 nl", "\"Beleidsregel toetsing erkenningen aan d... (156, f9bf35d8ebfcb578)", "2025-12-05", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_0 nl", "Regeling vergoedingen militairen DSI [corrected]", "2026-08-11", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_1 nl", "Regeling vergoedingen militairen DSI [corrected]", "2026-08-11", "2026-12-05", "public"],
+   ["BWBR0004769_1998-04-01_0 nl", "\"Regelen voeren technische administratie... (92, 9d6f1e21ec2fe293)", "1998-04-01", null, "public"]
   ]
  },
  "new version": {
@@ -55,31 +61,20 @@
    ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.2 nl", "BWBR0004769_1998-04-01_0 nl", "/SlotformulierEnOndertekening-moved-2", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.2", "language": "nl", "number": "92", "path": "/SlotformulierEnOndertekening-moved-2", "previous_number": null, "previous_path": "/SlotformulierEnOndertekening", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "1998-05-31"}],
    ["added", "BWBR0004769", "BWBR0004769_1998-04-01_0.2 nl", "BWBR0004769_1998-04-01_0 nl", "new-2", {"change_class": "added", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.2", "language": "nl", "number": "99", "path": "new-2", "scope": "provision", "valid_from": "1998-05-31"}]
   ],
+  "works": [],
   "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"],
-   ["BWBR0051895_2025-12-05_0.2 nl", "2026-02-03", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.2 nl", "1998-05-31", null, "public"]
+   ["BWBR0051895_2025-12-05_0.2 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2026-02-03", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_0.2 nl", "Regeling vergoedingen militairen DSI", "2026-10-10", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_1.2 nl", "Regeling vergoedingen militairen DSI", "2026-10-10", "2026-12-05", "public"],
+   ["BWBR0004769_1998-04-01_0.2 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "1998-05-31", null, "public"]
   ]
  },
  "late older copy": {
   "verdict": "publishable",
   "counts": {"computed": true, "documents": 4, "published_works": 3, "stale": 4},
   "events": [],
-  "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"],
-   ["BWBR0051895_2025-12-05_0.2 nl", "2026-02-03", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.2 nl", "1998-05-31", null, "public"]
-  ]
+  "works": [],
+  "versions": []
  },
  "withdrawal of a work and of a version": {
   "verdict": "publishable",
@@ -88,15 +83,11 @@
    ["withdrawn", "BWBR0051895", null, null, null, {"note": "Verwijderd", "reason": "source_withdrawn", "scope": "work"}],
    ["withdrawn", "BWBR0004769", "BWBR0004769_1998-04-01_0.2 nl", null, null, {"language": "nl", "note": "Verwijderd", "reason": "source_withdrawn", "scope": "expression", "valid_from": "1998-05-31"}]
   ],
+  "works": [],
   "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "hidden"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"],
-   ["BWBR0051895_2025-12-05_0.2 nl", "2026-02-03", "2026-12-05", "hidden"],
-   ["BWBR0039792_2026-08-11_0.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.2 nl", "1998-05-31", null, "hidden"]
+   ["BWBR0051895_2025-12-05_0 nl", "\"Beleidsregel toetsing erkenningen aan d... (156, f9bf35d8ebfcb578)", "2025-12-05", "2026-12-05", "hidden"],
+   ["BWBR0051895_2025-12-05_0.2 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2026-02-03", "2026-12-05", "hidden"],
+   ["BWBR0004769_1998-04-01_0.2 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "1998-05-31", null, "hidden"]
   ]
  },
  "return": {
@@ -105,35 +96,35 @@
   "events": [
    ["added", "BWBR0051895", "BWBR0051895_2025-12-05_0.2 nl", null, null, {"expression_native_id": "BWBR0051895_2025-12-05_0.2", "language": "nl", "provisions": 13, "restored": true, "scope": "work", "valid_from": "2026-02-03"}]
   ],
+  "works": [],
   "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"],
-   ["BWBR0051895_2025-12-05_0.2 nl", "2026-02-03", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.2 nl", "1998-05-31", null, "hidden"]
+   ["BWBR0051895_2025-12-05_0 nl", "\"Beleidsregel toetsing erkenningen aan d... (156, f9bf35d8ebfcb578)", "2025-12-05", "2026-12-05", "public"],
+   ["BWBR0051895_2025-12-05_0.2 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2026-02-03", "2026-12-05", "public"]
+  ]
+ },
+ "before a hidden one": {
+  "verdict": "publishable",
+  "counts": {"changed": 1, "changed_share": 0.3333, "changed_works": 1, "computed": true, "documents": 1, "events": {"added": 1, "modified": 1, "renumbered": 1}, "new_versions": 1, "published_works": 3},
+  "events": [
+   ["modified", "BWBR0004769", "BWBR0004769_1998-04-01_0.1 nl", "BWBR0004769_1998-04-01_0 nl", "/Aanhef", {"change_class": "text", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.1", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "1998-05-01"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.1 nl", "BWBR0004769_1998-04-01_0 nl", "/SlotformulierEnOndertekening-moved-1", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.1", "language": "nl", "number": "91", "path": "/SlotformulierEnOndertekening-moved-1", "previous_number": null, "previous_path": "/SlotformulierEnOndertekening", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "1998-05-01"}],
+   ["added", "BWBR0004769", "BWBR0004769_1998-04-01_0.1 nl", "BWBR0004769_1998-04-01_0 nl", "new-1", {"change_class": "added", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.1", "language": "nl", "number": "99", "path": "new-1", "scope": "provision", "valid_from": "1998-05-01"}]
+  ],
+  "works": [],
+  "versions": [
+   ["BWBR0004769_1998-04-01_0.1 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "1998-05-01", null, "public"]
   ]
  },
  "held": {
   "verdict": "held",
-  "counts": {"changed": 3, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 1, "modified": 3, "renumbered": 5}, "historical": 1, "new_versions": 3, "published_works": 3},
+  "counts": {"changed": 3, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"modified": 3, "renumbered": 6}, "historical": 1, "new_versions": 3, "published_works": 3},
   "events": [],
-  "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"],
-   ["BWBR0051895_2025-12-05_0.2 nl", "2026-02-03", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.2 nl", "1998-05-31", null, "hidden"]
-  ]
+  "works": [],
+  "versions": []
  },
  "released": {
   "verdict": "publishable",
-  "counts": {"changed": 3, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"added": 1, "modified": 3, "renumbered": 5}, "historical": 1, "new_versions": 3, "published_works": 3},
+  "counts": {"changed": 3, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"modified": 3, "renumbered": 6}, "historical": 1, "new_versions": 3, "published_works": 3},
   "events": [
    ["modified", "BWBR0051895", "BWBR0051895_2025-12-05_0.3 nl", "BWBR0051895_2025-12-05_0.2 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.3", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2026-03-05"}],
    ["renumbered", "BWBR0051895", "BWBR0051895_2025-12-05_0.3 nl", "BWBR0051895_2025-12-05_0.2 nl", "/SlotformulierEnOndertekening-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.3", "language": "nl", "number": "93", "path": "/SlotformulierEnOndertekening-moved-3", "previous_number": "92", "previous_path": "/SlotformulierEnOndertekening-moved-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2026-03-05"}],
@@ -141,23 +132,84 @@
    ["modified", "BWBR0039792", "BWBR0039792_2026-08-11_1.3 nl", "BWBR0039792_2026-08-11_1.2 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.3", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2026-11-09"}],
    ["renumbered", "BWBR0039792", "BWBR0039792_2026-08-11_1.3 nl", "BWBR0039792_2026-08-11_1.2 nl", "/Artikel7-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.3", "language": "nl", "number": "93", "path": "/Artikel7-moved-3", "previous_number": "92", "previous_path": "/Artikel7-moved-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2026-11-09"}],
    ["renumbered", "BWBR0039792", "BWBR0039792_2026-08-11_1.3 nl", "BWBR0039792_2026-08-11_1.2 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-2", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2026-11-09"}],
-   ["modified", "BWBR0004769", "BWBR0004769_1998-04-01_0.3 nl", "BWBR0004769_1998-04-01_0 nl", "/Aanhef", {"change_class": "text", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.3", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "1998-06-30"}],
-   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.3 nl", "BWBR0004769_1998-04-01_0 nl", "/SlotformulierEnOndertekening-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.3", "language": "nl", "number": "93", "path": "/SlotformulierEnOndertekening-moved-3", "previous_number": null, "previous_path": "/SlotformulierEnOndertekening", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "1998-06-30"}],
-   ["added", "BWBR0004769", "BWBR0004769_1998-04-01_0.3 nl", "BWBR0004769_1998-04-01_0 nl", "new-3", {"change_class": "added", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.3", "language": "nl", "number": "99", "path": "new-3", "scope": "provision", "valid_from": "1998-06-30"}]
+   ["modified", "BWBR0004769", "BWBR0004769_1998-04-01_0.3 nl", "BWBR0004769_1998-04-01_0.1 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.3", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "1998-06-30"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.3 nl", "BWBR0004769_1998-04-01_0.1 nl", "/SlotformulierEnOndertekening-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.3", "language": "nl", "number": "93", "path": "/SlotformulierEnOndertekening-moved-3", "previous_number": "91", "previous_path": "/SlotformulierEnOndertekening-moved-1", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "1998-06-30"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.3 nl", "BWBR0004769_1998-04-01_0.1 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-1", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "1998-06-30"}]
   ],
+  "works": [],
   "versions": [
-   ["BWBR0051895_2025-12-05_0 nl", "2025-12-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1 nl", "2026-08-11", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0 nl", "1998-04-01", null, "public"],
-   ["BWBR0051895_2025-12-05_0.2 nl", "2026-02-03", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.2 nl", "2026-10-10", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.2 nl", "1998-05-31", null, "hidden"],
-   ["BWBR0051895_2025-12-05_0.3 nl", "2026-03-05", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_0.3 nl", "2026-11-09", "2026-12-05", "public"],
-   ["BWBR0039792_2026-08-11_1.3 nl", "2026-11-09", "2026-12-05", "public"],
-   ["BWBR0004769_1998-04-01_0.3 nl", "1998-06-30", null, "public"]
+   ["BWBR0051895_2025-12-05_0.3 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2026-03-05", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_0.3 nl", "Regeling vergoedingen militairen DSI", "2026-11-09", "2026-12-05", "public"],
+   ["BWBR0039792_2026-08-11_1.3 nl", "Regeling vergoedingen militairen DSI", "2026-11-09", "2026-12-05", "public"],
+   ["BWBR0004769_1998-04-01_0.3 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "1998-06-30", null, "public"]
+  ]
+ },
+ "closed by the source": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "lost": {"expression.valid_to": 3}, "metadata_updates": 4, "published_works": 3},
+  "events": [],
+  "works": [],
+  "versions": [
+   ["BWBR0051895_2025-12-05_0.3 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2026-03-05", "2027-04-09", "public"],
+   ["BWBR0039792_2026-08-11_0.3 nl", "Regeling vergoedingen militairen DSI", "2026-11-09", "2027-12-14", "public"],
+   ["BWBR0039792_2026-08-11_1.3 nl", "Regeling vergoedingen militairen DSI", "2026-11-09", "2027-12-14", "public"],
+   ["BWBR0004769_1998-04-01_0.3 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "1998-06-30", "1999-08-04", "public"]
+  ]
+ },
+ "starts later": {
+  "verdict": "publishable",
+  "counts": {"changed": 3, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"modified": 3, "renumbered": 6}, "historical": 1, "new_versions": 3, "published_works": 3},
+  "events": [
+   ["modified", "BWBR0051895", "BWBR0051895_2025-12-05_0.10 nl", "BWBR0051895_2025-12-05_0.3 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.10", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "BWBR0051895", "BWBR0051895_2025-12-05_0.10 nl", "BWBR0051895_2025-12-05_0.3 nl", "/SlotformulierEnOndertekening-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.10", "language": "nl", "number": "910", "path": "/SlotformulierEnOndertekening-moved-10", "previous_number": "93", "previous_path": "/SlotformulierEnOndertekening-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "BWBR0051895", "BWBR0051895_2025-12-05_0.10 nl", "BWBR0051895_2025-12-05_0.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "BWBR0039792", "BWBR0039792_2026-08-11_1.10 nl", "BWBR0039792_2026-08-11_1.3 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.10", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "BWBR0039792", "BWBR0039792_2026-08-11_1.10 nl", "BWBR0039792_2026-08-11_1.3 nl", "/Artikel7-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.10", "language": "nl", "number": "910", "path": "/Artikel7-moved-10", "previous_number": "93", "previous_path": "/Artikel7-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "BWBR0039792", "BWBR0039792_2026-08-11_1.10 nl", "BWBR0039792_2026-08-11_1.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "BWBR0004769", "BWBR0004769_1998-04-01_0.10 nl", "BWBR0004769_1998-04-01_0.3 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.10", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.10 nl", "BWBR0004769_1998-04-01_0.3 nl", "/SlotformulierEnOndertekening-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.10", "language": "nl", "number": "910", "path": "/SlotformulierEnOndertekening-moved-10", "previous_number": "93", "previous_path": "/SlotformulierEnOndertekening-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.10 nl", "BWBR0004769_1998-04-01_0.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}]
+  ],
+  "works": [],
+  "versions": [
+   ["BWBR0051895_2025-12-05_0.10 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2027-09-01", null, "public"],
+   ["BWBR0039792_2026-08-11_0.10 nl", "Regeling vergoedingen militairen DSI", "2027-09-01", null, "public"],
+   ["BWBR0039792_2026-08-11_1.10 nl", "Regeling vergoedingen militairen DSI", "2027-09-01", null, "public"],
+   ["BWBR0004769_1998-04-01_0.10 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "2027-09-01", null, "public"]
+  ]
+ },
+ "in force before that": {
+  "verdict": "publishable",
+  "counts": {"changed": 3, "changed_share": 1.0, "changed_works": 3, "computed": true, "documents": 4, "events": {"modified": 3, "renumbered": 6}, "historical": 1, "new_versions": 3, "published_works": 3},
+  "events": [
+   ["modified", "BWBR0051895", "BWBR0051895_2025-12-05_0.11 nl", "BWBR0051895_2025-12-05_0.3 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.11", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "BWBR0051895", "BWBR0051895_2025-12-05_0.11 nl", "BWBR0051895_2025-12-05_0.3 nl", "/SlotformulierEnOndertekening-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.11", "language": "nl", "number": "911", "path": "/SlotformulierEnOndertekening-moved-11", "previous_number": "93", "previous_path": "/SlotformulierEnOndertekening-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["renumbered", "BWBR0051895", "BWBR0051895_2025-12-05_0.11 nl", "BWBR0051895_2025-12-05_0.3 nl", "new-11", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0051895_2025-12-05_0.11", "language": "nl", "number": "99", "path": "new-11", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-01-10"}],
+   ["modified", "BWBR0039792", "BWBR0039792_2026-08-11_1.11 nl", "BWBR0039792_2026-08-11_1.3 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.11", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "BWBR0039792", "BWBR0039792_2026-08-11_1.11 nl", "BWBR0039792_2026-08-11_1.3 nl", "/Artikel7-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.11", "language": "nl", "number": "911", "path": "/Artikel7-moved-11", "previous_number": "93", "previous_path": "/Artikel7-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["renumbered", "BWBR0039792", "BWBR0039792_2026-08-11_1.11 nl", "BWBR0039792_2026-08-11_1.3 nl", "new-11", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0039792_2026-08-11_1.11", "language": "nl", "number": "99", "path": "new-11", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-01-10"}],
+   ["modified", "BWBR0004769", "BWBR0004769_1998-04-01_0.11 nl", "BWBR0004769_1998-04-01_0.3 nl", "/Aanhef", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.11", "language": "nl", "number": null, "path": "/Aanhef", "previous_number": null, "previous_path": "/Aanhef", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.11 nl", "BWBR0004769_1998-04-01_0.3 nl", "/SlotformulierEnOndertekening-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.11", "language": "nl", "number": "911", "path": "/SlotformulierEnOndertekening-moved-11", "previous_number": "93", "previous_path": "/SlotformulierEnOndertekening-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["renumbered", "BWBR0004769", "BWBR0004769_1998-04-01_0.11 nl", "BWBR0004769_1998-04-01_0.3 nl", "new-11", {"change_class": "figures", "correction": false, "expression_native_id": "BWBR0004769_1998-04-01_0.11", "language": "nl", "number": "99", "path": "new-11", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-01-10"}]
+  ],
+  "works": [],
+  "versions": [
+   ["BWBR0051895_2025-12-05_0.11 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2027-01-10", null, "public"],
+   ["BWBR0039792_2026-08-11_0.11 nl", "Regeling vergoedingen militairen DSI", "2027-01-10", null, "public"],
+   ["BWBR0039792_2026-08-11_1.11 nl", "Regeling vergoedingen militairen DSI", "2027-01-10", null, "public"],
+   ["BWBR0004769_1998-04-01_0.11 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "2027-01-10", null, "public"]
+  ]
+ },
+ "a later one is in force": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "historical": 4, "published_works": 3},
+  "events": [],
+  "works": [],
+  "versions": [
+   ["BWBR0051895_2025-12-05_0.12 nl", "\"Beleidsregel toetsing erkenningen aan d... (144, 597deb7d8211a9be)", "2026-12-20", null, "public"],
+   ["BWBR0039792_2026-08-11_0.12 nl", "Regeling vergoedingen militairen DSI", "2026-12-20", null, "public"],
+   ["BWBR0039792_2026-08-11_1.12 nl", "Regeling vergoedingen militairen DSI", "2026-12-20", null, "public"],
+   ["BWBR0004769_1998-04-01_0.12 nl", "Regelen voeren technische administratie en bepaling administratieve onderdelen", "2026-12-20", null, "public"]
   ]
  }
 }

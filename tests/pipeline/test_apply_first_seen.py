@@ -14,7 +14,9 @@ from sqlalchemy import select, update
 
 from lawc.collectors.base import NormalizedDocument, RawSnapshot
 from lawc.db.models import ChangeKind, Expression, Run, RunVerdict, Tombstone
+from lawc.db.models.text_check import CheckState, TextCheck
 from lawc.db.repository import Repository
+from lawc.db.text_check import Finding, record_findings
 from lawc.pipeline import PublishOutcome, release_run, takedown
 from lawc.pipeline.first_seen import next_id, source_id
 from lawc.pipeline.verdicts import CORRECTS
@@ -271,6 +273,60 @@ async def test_a_version_released_after_the_next_one_is_history(
     assert (outcome.changes.historical, outcome.changes.changed_works) == (1, 0)
     assert await harness.events() == events
     assert await stored(harness) == [("A", 1, 2), ("B", 2, 3), ("C", 3, None)]
+
+
+@pytest.mark.parametrize("hidden_by", ["us", "the source"])
+async def test_a_version_released_after_a_hidden_one_is_history(
+    harness: "PipelineHarness", fixed_verdict: "type[FixedVerdict]", hidden_by: str
+) -> None:
+    """Nobody can see C, but the source did show it after B: B is over."""
+    await publish(harness, page(harness, "A", 1))
+    held = await harness.run(page(harness, "B", 2), staged_at=at(2))
+    await harness.publish(held, fixed_verdict(RunVerdict.HELD))
+    await publish(harness, page(harness, "C", 3))
+    if hidden_by == "us":
+        await take_down(harness, "C")
+    else:
+        withdrawal = harness.withdrawal("P", expression_native_id="C", language="nl")
+        await harness.publish_items(withdrawal, staged_at=at(4))
+    events = await harness.events()
+
+    outcome = await release_run(harness.env.session_factory, held)
+
+    assert (outcome.changes.historical, outcome.changes.changed_works) == (1, 0)
+    assert await harness.events() == events
+    assert await stored(harness) == [("A", 1, 2), ("B", 2, 3), ("C", 3, None)]
+
+
+@pytest.mark.parametrize(
+    ("read", "named"), [(("B",), {"B"}), (("A", "B"), {"A~2", "B"})], ids=["one", "both"]
+)
+async def test_an_outdated_copy_does_not_get_the_id_of_another_text(
+    harness: "PipelineHarness",
+    fixed_verdict: "type[FixedVerdict]",
+    read: tuple[str, ...],
+    named: set[str],
+) -> None:
+    """A held run read B while the source had it for a moment. By its release A is known to have
+    been there before and after. The row about the text of B stays the row of B."""
+    for day, text in ((1, "A"), (2, "B"), (3, "A")):
+        await publish(harness, page(harness, text, day))
+    pages = [page(harness, text, {"A": 4, "B": 5}[text]) for text in read]
+    held = await harness.run(*pages, staged_at=at(5))
+    found = [
+        Finding(t, raw.sha256, CheckState.DIFFERS, "x")
+        for t, (raw, _) in zip(read, pages, strict=True)
+    ]
+    async with harness.env.session_factory.begin() as session:
+        await record_findings(session, await harness.source_id(), held, found)
+    await harness.publish(held, fixed_verdict(RunVerdict.HELD))
+    await publish(harness, page(harness, "A", 7))
+
+    outcome = await release_run(harness.env.session_factory, held)
+
+    assert outcome.changes.stale == len(read)
+    async with harness.env.session_factory() as session:
+        assert set(await session.scalars(select(TextCheck.native_id))) == named
 
 
 async def test_a_correction_that_waited_keeps_the_end_of_its_version(

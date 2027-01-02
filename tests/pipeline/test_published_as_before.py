@@ -1,7 +1,9 @@
-"""The sources of before W10 are published as they were: the same events, versions and counts.
+"""The sources of before W10 are published as they were: the same events, works, versions and
+counts.
 
 `published_as_before/<source>.json` holds what the release before W10 (commit 5339682) made of a few
-golden documents, step by step. W10's own columns and details are not in it.
+golden documents, step by step. A work or version is in a step when its row is new or another one
+than in the step before. W10's own columns and details are not in it.
 
 To make the files again: check out the commit whose publishing is the right one, copy this module
 into its `tests/pipeline`, run it there with `PUBLISHED_AS_BEFORE=write`, and copy the files back.
@@ -10,20 +12,30 @@ or after a change of the publishing rules that was meant for these sources. It i
 make them with the code that a failure is about: then the test only says that the code is the code.
 """
 
+import hashlib
 import json
 import os
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from sqlalchemy import select, update
 
-from lawc.collectors.base import NormalizedDocument, RawSnapshot
+from lawc.collectors.base import Alias, NormalizedDocument, RawSnapshot
 from lawc.collectors.registry import Registry
-from lawc.db.models import ChangeEvent, Expression, Provision, Run, RunVerdict, Tombstone, Work
+from lawc.db.models import (
+    ChangeEvent,
+    Expression,
+    IdentifierAlias,
+    Provision,
+    Run,
+    RunVerdict,
+    Tombstone,
+    Work,
+)
 from lawc.pipeline import release_run
 from lawc.runs.replay import fixtures_of
 
@@ -48,9 +60,15 @@ DOCUMENTS = {
 FIRST_DAY = datetime(2027, 1, 2, 6, tzinfo=UTC)
 
 
-def read_on(day: int, item: Item, **changed: Any) -> Item:
-    """The document as a reading of that day gives it, from a file of its own."""
+def read_on(day: int, item: Item, *, of_the_work: str | None = None, **changed: Any) -> Item:
+    """The document as a reading of that day gives it, from a file of its own. `of_the_work` comes
+    as one more field and one more alias of its work."""
     raw, document = item
+    work = document.work
+    if of_the_work is not None:
+        alias = Alias(scheme="test", value=f"{work.native_id} {of_the_work}")
+        metadata = {**work.metadata, "test": of_the_work}
+        work = work.model_copy(update={"aliases": (*work.aliases, alias), "metadata": metadata})
     at = FIRST_DAY + timedelta(days=day)
     provisions = changed.pop("provisions", document.provisions)
     body = raw.body + json.dumps([day, *map(str, changed)]).encode() if changed else raw.body
@@ -59,19 +77,20 @@ def read_on(day: int, item: Item, **changed: Any) -> Item:
     )
     of_the_file = {"retrieved_at": at, "raw_sha256": new.sha256}
     expression = document.expression.model_copy(update=of_the_file | changed)
-    return new, document.model_copy(update={"expression": expression, "provisions": provisions})
+    parts = {"work": work, "expression": expression, "provisions": provisions}
+    return new, document.model_copy(update=parts)
 
 
 def corrected(day: int, item: Item) -> Item:
     first, *others = item[1].provisions
     better = first.model_copy(update={"text": f"{first.text} [corrected]"})
     title = f"{item[1].expression.title} [corrected]"
-    return read_on(day, item, title=title, provisions=(better, *others))
+    return read_on(day, item, title=title, provisions=(better, *others), of_the_work="corrected")
 
 
-def new_version(day: int, item: Item, number: int) -> Item:
-    """One that starts a month later: a provision is changed, one has another number, and one is
-    new."""
+def new_version(day: int, item: Item, number: int, start: date | None = None) -> Item:
+    """One that starts `number` months later, or on `start` and then without an end: a provision is
+    changed, one has another number, and one is new."""
     first, *others = item[1].provisions
     changed = first.model_copy(update={"text": f"{first.text} [version {number}]"})
     moved = [
@@ -84,16 +103,28 @@ def new_version(day: int, item: Item, number: int) -> Item:
         day,
         item,
         native_id=f"{item[1].expression.native_id}.{number}",
-        valid_from=item[1].expression.valid_from + timedelta(days=30 * number),
+        valid_from=start or item[1].expression.valid_from + timedelta(days=30 * number),
+        valid_to=None if start else item[1].expression.valid_to,
         provisions=(changed, *others[:-1], *moved, added),
     )
 
 
+def short(value: Any) -> Any:
+    """The value, or the begin and the hash of a long one, such as a title in 24 languages."""
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    if len(text) <= 80:
+        return value
+    return f"{text[:40]}... ({len(text)}, {hashlib.sha256(text.encode()).hexdigest()[:16]})"
+
+
 async def published(harness: "PipelineHarness", run_id: int, after: int) -> dict[str, Any]:
-    """What the run did: its counts, its events after that id, and every version as it is now."""
+    """What the run did: its counts, its events after that id, and every work and version as it
+    is now."""
     async with harness.env.session_factory() as session:
         run = await session.get_one(Run, run_id)
-        works = {work.id: work.native_id for work in await session.scalars(select(Work))}
+        all_works = list(await session.scalars(select(Work).order_by(Work.id)))
+        works = {work.id: work.native_id for work in all_works}
+        aliases = list(await session.scalars(select(IdentifierAlias)))
         paths = {row.id: row.path for row in await session.scalars(select(Provision))}
         rows = list(await session.scalars(select(Expression).order_by(Expression.id)))
         hidden = list(await session.scalars(select(Tombstone)))
@@ -116,9 +147,19 @@ async def published(harness: "PipelineHarness", run_id: int, after: int) -> dict
                 ]
                 for event in events
             ],
+            "works": [
+                [
+                    work.native_id,
+                    work.type,
+                    sorted(f"{a.scheme}:{a.value}" for a in aliases if a.work_id == work.id),
+                    {name: short(value) for name, value in work.source_metadata.items()},
+                ]
+                for work in all_works
+            ],
             "versions": [
                 [
                     names[row.id],
+                    short(row.title),
                     str(row.valid_from),
                     str(row.valid_to) if row.valid_to else None,
                     "hidden" if row.work_id in gone[0] or row.id in gone[1] else "public",
@@ -132,6 +173,14 @@ async def every_step(
     harness: "PipelineHarness", items: list[Item], fixed_verdict: "type[FixedVerdict]"
 ) -> dict[str, Any]:
     found: dict[str, Any] = {}
+    known: dict[str, list[Any]] = {"works": [], "versions": []}
+
+    async def note(name: str, run_id: int, after: int) -> None:
+        now = await published(harness, run_id, after)
+        for what, before in known.items():
+            assert {row[0] for row in before} <= {row[0] for row in now[what]}, "a row is gone"
+            known[what], now[what] = now[what], [row for row in now[what] if row not in before]
+        found[name] = now
 
     async def step(day: int, name: str, *staged: Any, held: bool = False) -> int:
         at = FIRST_DAY + timedelta(days=day, hours=1)
@@ -140,17 +189,21 @@ async def every_step(
         async with harness.env.session_factory.begin() as session:  # not the day of the test
             began = update(Run).where(Run.id == run_id).values(started_at=at, finished_at=at)
             await session.execute(began)
-        await harness.publish(run_id, fixed_verdict(RunVerdict.HELD) if held else None)
-        found[name] = await published(harness, run_id, before[-1].id if before else 0)
+        verdict = RunVerdict.HELD if held else RunVerdict.PUBLISHABLE
+        outcome = await harness.publish(run_id, fixed_verdict(verdict))
+        assert outcome.verdict is verdict, outcome.reason
+        await note(name, run_id, before[-1].id if before else 0)
         return run_id
 
     second = [new_version(4, item, 2) for item in items]
+    third = [new_version(8, item, 3) for item in items]
     last = items[-1][1]
     await step(0, "first publish", *(read_on(0, item) for item in items))
     await step(1, "second reading", *(read_on(1, item) for item in items))
     await step(3, "correction in place", *(corrected(3, item) for item in items))
     await step(4, "new version", *second)
-    await step(5, "late older copy", *(read_on(2, item, title="An older title") for item in items))
+    older = [read_on(2, item, title="An older title", of_the_work="older") for item in items]
+    await step(5, "late older copy", *older)
     await step(
         6,
         "withdrawal of a work and of a version",
@@ -162,10 +215,20 @@ async def every_step(
         ),
     )
     await step(7, "return", *(read_on(7, item) for item in second))
-    held = await step(8, "held", *(new_version(8, item, 3) for item in items), held=True)
+    await step(7, "before a hidden one", new_version(7, items[-1], 1))
+    held = await step(8, "held", *third, held=True)
     before = (await harness.events())[-1].id
     await release_run(harness.env.session_factory, held)
-    found["released"] = await published(harness, held, before)
+    await note("released", held, before)
+    ends = [document.expression.valid_from + timedelta(days=400) for _, document in third]
+    closed = (read_on(9, item, valid_to=end) for item, end in zip(third, ends, strict=True))
+    await step(9, "closed by the source", *closed)
+    for day, name, start in (  # the last two runs are on 13 and 14 January
+        (10, "starts later", date(2027, 9, 1)),
+        (11, "in force before that", date(2027, 1, 10)),
+        (12, "a later one is in force", date(2026, 12, 20)),
+    ):
+        await step(day, name, *(new_version(day, item, day, start) for item in items))
     return found
 
 

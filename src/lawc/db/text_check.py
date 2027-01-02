@@ -193,9 +193,9 @@ async def name_as_published(
     source gives it. Where publishing gave the version an id of its own, its row gets that one: a
     later look has to find this text, and not an earlier version with the same content. `names`
     has the published id for each (id of the source, file)."""
-    rows = await session.execute(
+    rows = await session.execute(  # all of the run: a query has no room for every name
         select(TextCheck.id, TextCheck.native_id, TextCheck.raw_sha256).where(
-            TextCheck.run_id == run_id, TextCheck.native_id.in_({own for own, _ in names})
+            TextCheck.run_id == run_id
         )
     )
     found = {row.id: names.get((row.native_id, row.raw_sha256)) for row in rows.all()}
