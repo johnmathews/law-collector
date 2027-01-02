@@ -31,6 +31,7 @@ from lawc.db.models import (
     Work,
 )
 from lawc.db.models.fetch import FetchHost
+from lawc.db.models.first_batch import FirstBatchRelease
 from lawc.db.models.healer import Incident, IncidentState
 from lawc.db.models.missing import MissingReason, MissingVersion
 from lawc.digest.collect import (
@@ -123,6 +124,24 @@ async def test_a_released_run_was_held_until_its_release(
     assert (found[early].published, found[early].released) == (AT - HOUR, True)
     assert found[early].reason == HELD
     assert (found[late].verdict, found[late].published) == (RunVerdict.HELD, None)
+
+
+async def test_the_sources_whose_first_batch_is_released(
+    sessions: Sessions, source_id: int, source: RegisteredSource
+) -> None:
+    """As it was then: one that was released after the moment of the email does not count."""
+    batch = await _run(sessions, source_id, 30)
+    assert (await _read(sessions, source)).batch_released == frozenset()
+    async with sessions.begin() as session:
+        release = FirstBatchRelease(
+            source_id=source_id, run_id=batch, works=200, released_by="Ann", why="it is right"
+        )
+        release.released_at = AT + HOUR
+        session.add(release)
+    assert (await _read(sessions, source)).batch_released == frozenset()
+    async with sessions.begin() as session:
+        (await session.get_one(FirstBatchRelease, source_id)).released_at = AT - HOUR
+    assert (await _read(sessions, source)).batch_released == {"daily"}
 
 
 async def test_a_release_that_changed_nothing_counts_from_the_end_of_the_run(

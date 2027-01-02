@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
+    CompoundSelect,
     Select,
     Text,
     and_,
@@ -23,6 +24,7 @@ from sqlalchemy import (
     literal,
     or_,
     select,
+    union_all,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert
@@ -184,15 +186,37 @@ def is_open() -> ColumnElement[bool]:
     return and_(TextCheck.settled_at.is_(None), TextCheck.state.in_(_OPEN), _is_shown())
 
 
-def _is_shown() -> ColumnElement[bool]:
-    """Whether a row's run is published and its document is live."""
+def texts_under(source: str, native_id: str) -> CompoundSelect[int]:
+    """The ids of the texts of a source that are compared under `native_id`: their own id, or that
+    of their document when the source gives its versions none."""
+    of_source = (
+        select(Expression.id)
+        .join(Work, Work.id == Expression.work_id)
+        .join(Source, Source.id == Work.source_id)
+        .where(Source.key == source)
+    )
+    return union_all(
+        of_source.where(Expression.native_id == native_id),
+        of_source.where(Work.native_id == native_id, Expression.native_id.is_(None)),
+    )
+
+
+def _is_shown(*more: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether a row's run is published and its document is live, with a text for which `more`
+    holds. As in `texts_under`, a text without an id of its own stands under its document's."""
+    live = (
+        Work.id == Expression.work_id,
+        Work.source_id == TextCheck.source_id,
+        expression_is_visible(Expression.id, Work.id),
+        *more,
+    )
     return and_(
         exists().where(Run.id == TextCheck.run_id, Run.verdict == RunVerdict.PUBLISHABLE),
-        exists().where(
-            Expression.native_id == TextCheck.native_id,
-            Work.id == Expression.work_id,
-            Work.source_id == TextCheck.source_id,
-            expression_is_visible(Expression.id, Work.id),
+        or_(
+            exists().where(Expression.native_id == TextCheck.native_id, *live),
+            exists().where(
+                Work.native_id == TextCheck.native_id, Expression.native_id.is_(None), *live
+            ),
         ),
     )
 
@@ -251,18 +275,11 @@ def _unread(source: str) -> Select[str]:
     return (
         select(TextCheck.native_id)
         .join(Source, TextCheck.source_id == Source.id)
-        .join(
-            Expression,
-            and_(
-                Expression.native_id == TextCheck.native_id,
-                Expression.raw_sha256 == TextCheck.raw_sha256,
-            ),
-        )
         .where(
             Source.key == source,
             TextCheck.state == CheckState.NOT_CHECKED,
             TextCheck.settled_at.is_(None),
-            _is_shown(),
+            _is_shown(Expression.raw_sha256 == TextCheck.raw_sha256),
         )
         .distinct()
     )
@@ -486,6 +503,7 @@ __all__ = [
     "reopen",
     "settle",
     "settle_unread",
+    "texts_under",
     "unknown_names",
     "unread_texts",
     "unsaved",

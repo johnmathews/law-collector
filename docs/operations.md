@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the deploy tests](../tests/deploy/); §2.5: [the release](../tests/runs/test_batch_release.py); not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (§4, §10.2, §10.6 to §10.8); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -283,6 +283,9 @@ A release does not heal an incident a newer run opened or joined: that incident 
 and the output's `left_open` names the newer failing run. Nor does the release of a run that got too
 little ([health §4](health.md#4-did-the-run-get-everything)): it publishes what was collected and does
 not show that the fault is solved. `left_open` then says what the run lacked.
+
+It refuses a run that would make more documents of a new source public than its first batch may have, and names the
+command that the owner gives first (§2.5).
 
 **Before `lawc release` of a re-parse run** (a run whose `stats.reparse_of` is set, held
 by the unverified or hold rule), check that no later run of the source withdrew
@@ -658,6 +661,66 @@ run stopped because the portal gave no answer. Later, what was answered before m
 
 **Room.** A row takes about 310 bytes: 1.6 million requests a year are 0.5 GB on the database's disk. The files go
 to Garage, each once. Nothing deletes a file or a row of a copy.
+
+### 2.5 The first batch of a new source
+
+A new source may have at most 200 public documents until the owner has checked them. `first_batch` in its
+`source.toml` says how many, and the code accepts no higher number. A run that would make more of them public is
+held, and nothing of it is published, not its first 200 either. `lawc release` refuses it too. The sources
+`nl_bwb`, `nl_op` and `eu_cellar` were public before this rule and have no such limit.
+
+**What counts** is each document that clients could find after the run, in all runs of the source together. A document
+with ten versions is one. A withdrawn one does not count, and counts again when it comes back. One document under two
+ids of the same source counts as one when the reader knows that they are the same, else as two.
+
+**Choose the batch for its hard cases:** about 50 of the 200 with several versions, and each type of document. Then
+collect it with a run that finds no more than that, such as `lawc-prod backfill <source> --from D --to D`.
+
+**A source that kept daily copies takes its batch from the oldest copy,** so that nothing of it is lost
+([collectors §6.7](collectors.md#67-reading-the-copies-later-lawc-read-copies)):
+
+1. `lawc-prod read-copies <source> --works ID ...` publishes those documents, and the copy stays to be read.
+2. Check the batch and release it, as below.
+3. `lawc-prod read-copies <source>` reads the same copy whole, and each time after that the next day's.
+
+Was the whole copy read first? Then that run is held. Do step 1 all the same, and in step 3 publish the held run with
+`lawc-prod release <run id>`. Do not close it, or the next command goes on to the next day's copy.
+
+**The checklist.** The batch is right when all four hold:
+
+1. **No difference** between a published text and its file in the second reading. Look at
+   `lawc-prod check-texts <source> --open`, and settle what is there ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)).
+2. **No unknown mark:** `lawc-prod check-texts <source> --unknown` names none.
+3. **No section matched to the wrong one** in a sample of 50 comparisons between two versions of a document.
+4. **20 hard cases compared with the official page,** by a person or by a session that did not write the reader: a
+   document with deletions, a large table, a formula, an annex, a file with an old and a new wording.
+
+`lawc-prod batch show <source>` lists the documents of the batch by name, one a line, each with its link, its type and its
+number of versions (`--json` for a program).
+
+**Then release it. Only the owner gives the word for this command:**
+
+```bash
+lawc-prod batch release <source> --run N --by <who> --why '<what was checked, and how it came out>'
+```
+
+- `N` is the published run that made most of these documents public. The command names it when another is given.
+- It stores who released the batch, when, why, the run and the number of documents (`first_batch_release`).
+- It looks at points 1 and 2 itself, and refuses while a number is not 0, or when a run that published the batch, or that
+  read one of its texts since, had no second reading. A published text that was not compared counts too (`check-texts <source> --not-checked`). So does a mark that a
+  run had no room to name, as its row keeps 50: then collect the whole batch again with the better reader. It cannot see
+  points 3 and 4: the reason says how those came out.
+- It refuses a second release, and says who gave the first and when. No command takes one back. To stop a source after its
+  release, switch it off (§6).
+
+**After that there is no limit,** but what was held has to be published, or its documents are missing:
+
+1. `lawc-prod release <run id>` for each run that was held, the oldest first.
+2. For a source that is collected from its portal: `lawc-prod run <source> --since <the last day of the batch>`, for what
+   came in between. One that reads its copies goes on with `read-copies`.
+
+**Until then a daily run is held as well** when it finds a new document for a batch that is full. So set `enabled = true`
+after the release.
 
 ## 3. Migrations
 

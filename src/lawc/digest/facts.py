@@ -106,6 +106,8 @@ class RunFact:
     """For a run that only keeps copies. It has no verdict for good, and nothing to publish."""
     reads_copy: bool = False
     """It read a copy of an earlier run, to publish it (`lawc read-copies`)."""
+    reads_part: bool = False
+    """It read only some documents of that copy (`--works`)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,5 +237,7 @@ class Facts:
     scheduled: frozenset[str] = field(default_factory=frozenset)
     """The sources that ever had a daily run."""
     healer_enabled: bool = False
+    batch_released: frozenset[str] = field(default_factory=frozenset)
+    """The sources whose first batch the owner had released by then (`lawc batch release`)."""
     last_sent: date | None = None
     """The day of the last email that was sent before this one, when one is known."""

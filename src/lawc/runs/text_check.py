@@ -44,6 +44,7 @@ from lawc.db.text_check import (
     reopen,
     settle,
     settle_unread,
+    texts_under,
     word_for,
     worst_of,
     write_unsaved,
@@ -397,7 +398,7 @@ async def compare_live(
                 .join(StoredFile, StoredFile.sha256 == Expression.raw_sha256)
                 .where(
                     Source.key == source.key,
-                    Expression.native_id == native_id,
+                    Expression.id.in_(texts_under(source.key, native_id)),
                     expression_is_visible(Expression.id, Work.id),
                 )
                 .order_by(Expression.id)

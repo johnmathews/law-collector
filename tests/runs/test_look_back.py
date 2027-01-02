@@ -484,6 +484,19 @@ async def test_what_is_over_the_limit_waits_for_the_next_run(
     assert await published(env) == ["A", "B", "C", "D", "E"]
 
 
+async def test_the_look_back_publishes_no_more_than_the_first_batch(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect, batch_of_two: str
+) -> None:
+    """One document of the day, and two that the look-back finds."""
+    toy_api.add("A")
+    offer(toy_api, "B", "C")
+    older.batches = [["B", "C"]]
+    outcome = await collect()
+    assert outcome.publish.verdict is RunVerdict.HELD
+    assert outcome.publish.reason.startswith(batch_of_two)
+    assert await published(env) == []
+
+
 async def test_an_outage_of_the_downloads_ends_the_look_back_after_a_few(
     env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
 ) -> None:

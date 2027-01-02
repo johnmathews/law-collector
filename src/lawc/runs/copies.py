@@ -44,6 +44,8 @@ ASK_AGAIN = "ask_again"
 READ_COPIES = "read_copies"
 """The `run.stats` key of a run that read a copy later (`lawc.runs.read_copies`): an ordinary run
 of the pipeline, which says what it read."""
+WORKS = "works"
+"""In `stats.read_copies`: the documents that were read, for a run that read a part of a copy."""
 
 # Why a copy is not complete, in `stats.copies.why`. The daily email has its own words for these.
 NOT_ENDED = "the run did not reach its end"
@@ -552,6 +554,7 @@ __all__ = [
     "OTHER_ROUTE",
     "READ_COPIES",
     "STANDS_STILL",
+    "WORKS",
     "Copy",
     "Copying",
     "StoredAnswer",

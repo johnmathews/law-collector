@@ -56,6 +56,8 @@ MISSING_TABLES = {"missing_version"}
 TEXT_CHECK_TABLES = {"text_check"}
 # Migration 0014 (W4): the answers of the runs that only keep daily copies.
 FETCH_COPY_TABLES = {"fetch_copy"}
+# Migration 0016 (W8): who released the first batch of a new source.
+FIRST_BATCH_TABLES = {"first_batch_release"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -121,7 +123,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
     tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
-    tables |= MISSING_TABLES | TEXT_CHECK_TABLES | FETCH_COPY_TABLES
+    tables |= MISSING_TABLES | TEXT_CHECK_TABLES | FETCH_COPY_TABLES | FIRST_BATCH_TABLES
     for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
@@ -138,7 +140,7 @@ def test_upgrade_downgrade_upgrade(
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
     # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69),
     # 0012 the versions we do not have (W75), 0013 the texts that differ (W88),
-    # 0014 the daily copies (W4).
+    # 0014 the daily copies (W4), 0016 the release of a first batch (W8).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -153,6 +155,7 @@ def test_upgrade_downgrade_upgrade(
         | MISSING_TABLES
         | TEXT_CHECK_TABLES
         | FETCH_COPY_TABLES
+        | FIRST_BATCH_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -558,6 +561,47 @@ def test_a_portal_that_is_slow_stays_slow_through_the_percentage(
         command.upgrade(config, "0015")
         with engine.connect() as conn:
             assert conn.execute(read).one() == (True, None)
+    finally:
+        engine.dispose()
+
+
+def test_0016_adds_one_empty_table_and_takes_it_away(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """One release for each source, with who and why. Nothing else changes, either way."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0015")
+    before = _schema(empty_database_url)
+    command.upgrade(config, "0016")
+    assert _schema(empty_database_url)["tables"] - before["tables"] == FIRST_BATCH_TABLES
+    engine = create_engine(empty_database_url)
+    release = (
+        "INSERT INTO first_batch_release (source_id, run_id, works, released_by, why) "
+        "SELECT source_id, id, {works}, '{by}', '{why}' FROM run"
+    )
+    try:
+        with engine.begin() as conn:
+            for statement in (
+                "INSERT INTO source (key, name, jurisdiction) VALUES ('s', 's', 'XX')",
+                "INSERT INTO run (source_id, kind) SELECT id, 'manual' FROM source",
+            ):
+                conn.execute(text(statement))
+            assert conn.execute(text("SELECT count(*) FROM first_batch_release")).scalar_one() == 0
+        for wrong in ((0, "Ann", "ok"), (200, "", "ok"), (200, " ", "ok"), (200, "Ann", " ")):
+            works, by, why = wrong
+            with engine.connect() as conn, pytest.raises(IntegrityError):
+                conn.execute(text(release.format(works=works, by=by, why=why)))
+        with engine.begin() as conn:
+            conn.execute(text(release.format(works=200, by="Ann", why="it is right")))
+            when = conn.execute(text("SELECT released_at FROM first_batch_release")).scalar_one()
+            assert when is not None
+        with engine.connect() as conn, pytest.raises(IntegrityError):  # one for each source
+            conn.execute(text(release.format(works=200, by="Ben", why="again")))
+        command.downgrade(config, "0015")
+        assert _schema(empty_database_url) == before
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM run")).scalar_one() == 1
+        command.upgrade(config, "0016")
     finally:
         engine.dispose()
 

@@ -5,7 +5,8 @@ until its work is published (docs/daily-email.md section 4). Sometimes nobody wa
 trial, a wrong window, a correction that was made again. `close_run` writes who closed the run,
 why and when in `run.stats["closed"]`, and changes nothing else: not its status, its verdict or any
 document. So `lawc release` still publishes a held run that was closed. Of a run that read a daily
-copy, `lawc read-copies` then leaves that copy out (`lawc.runs.read_copies`).
+copy, `lawc read-copies` then leaves that copy out (`lawc.runs.read_copies`). One that read a
+part of a copy leaves the copy to be read.
 
 It works under the source's run lock, as `cancel_run` does. A published run is refused: nothing is
 open. So is one that `lawc runs cancel` is for: a run without a verdict that still says `running`,

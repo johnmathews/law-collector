@@ -74,7 +74,7 @@ Settle these first. A portal that fails here is not onboarded, however good its 
 2. **Fill in `source.toml`:** what the source is, in plain English, with a name for each
    document type (`[about]`, [collectors §2.1](../collectors.md#21-what-the-source-is)), endpoints, one `[hosts]` policy per API host (start rate and
    ceiling, crawl delay, concurrency, the default `Accept` header), the schedule, the
-   declared schema versions, the expected volume band, the required fields, the
+   declared schema versions, the size of the first batch, the expected volume band, the required fields, the
    change-share threshold, the licence, the attribution text and the takedown policy
    ([the annotated example](../collectors.md#2-a-source-package)).
 3. **Write the list of marks and the second reading before the reader** (`second_reading.py`, section 5).
@@ -146,7 +146,9 @@ source is an exception: the three of milestone 1 get their missing parts later.
 4. **Compare hard cases with the official version:** a law with deletions, a large table, a formula, an annex,
    and a file with two wordings. Have a fixture of each, or write down why the source has none. Compare by hand where the
    portal refuses automated readers. *The suite asks for the fixtures or the reasons, and a person compares.*
-5. **Publish a small batch first,** and the rest only after that batch passed. *Nothing enforces this yet.*
+5. **Publish a small batch first,** and the rest only after that batch passed. *The program holds every run that would
+   bring the source above 200 public documents, until the owner has released the batch
+   ([operations §2.5](../operations.md#25-the-first-batch-of-a-new-source), with the checklist).*
 6. **Keep checking daily.** *The program does this, with the second method, for each text that a run reads, and
    again after each daily run for each text that differed.*
 
@@ -155,7 +157,9 @@ looks at what no test can judge: whether the decisions and the reasons are right
 
 ## 6. Launch
 
-1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
+1. Publish the first batch, check it and have the owner release it
+   ([operations §2.5](../operations.md#25-the-first-batch-of-a-new-source)). Before that, every run that brings more is held.
+2. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
    `source.toml`: once that is merged and deployed
    ([operations §2](../operations.md#2-deploying-and-upgrading)), the worker schedules it with its
    `[schedule]` cron.
@@ -175,11 +179,11 @@ looks at what no test can judge: whether the decisions and the reasons are right
      run 64 (`feed`).
    - Name what is still missing, with the reason. For eu_cellar, §4.6 lists 425 documents. The
      source itself cannot deliver 15 of them, in 8 consolidated texts: CELLAR answers HTTP 500.
-2. Check the source's coverage page in the API guides: `docs-site/build.py`
+3. Check the source's coverage page in the API guides: `docs-site/build.py`
    generates it from the `[licence]` table of `source.toml`, and the build fails if the
    licence or the attribution text is missing (`uv run python docs-site/build.py`).
-3. Add the source to the table below.
-4. Watch the first seven daily runs against an independent count from the source.
+4. Add the source to the table below.
+5. Watch the first seven daily runs against an independent count from the source.
 
 ## 7. Sources
 

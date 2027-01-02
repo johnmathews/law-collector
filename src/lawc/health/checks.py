@@ -1,15 +1,17 @@
 """The checks, and the order in which they decide a run's verdict (docs/health.md §3).
 
 `assess` is pure: given a run, its change summary, a baseline and the limits, it composes
-five rules with W6's `first_verdict`, and the first that objects decides:
+six rules with W6's `first_verdict`, and the first that objects decides:
 
 1. `blocked`: a portal refused a request (`lawc.fetch.classify.REFUSED_BY`) -> `blocked`;
 2. W6's `completion_rule`: the run did not succeed -> `quarantined`;
 3. the health checks (schema drift, parse failures, null rates, fetch failures, low
    volume), as one rule -> `quarantined`, naming every check that failed;
-4. `unverified` (W34): too many fetched documents kept as `unverified` (a stale declared
+4. `first_batch` (W8): the run would make more documents of a new source public than its first
+   batch may have (`lawc.pipeline.batch`) -> `held`. Its reason also has those of rules 5 and 6;
+5. `unverified` (W34): too many fetched documents kept as `unverified` (a stale declared
    size and hash) -> `held`;
-5. W6's `hold_rule`: too much of the collection changed -> `held`.
+6. W6's `hold_rule`: too much of the collection changed -> `held`.
 
 Otherwise the run is `publishable`. Rules 1 to 3 need no change summary: `screen` decides
 with them alone, before the run is applied, and gives the verdict `assess` would. W6's
@@ -35,6 +37,7 @@ from lawc.pipeline.verdicts import (
     Verdict,
     VerdictRule,
     completion_rule,
+    first_batch_rule,
     first_verdict,
     hold_rule,
 )
@@ -52,6 +55,7 @@ class Check(StrEnum):
     NULL_RATE = "null_rate"
     FETCH_FAILURES = "fetch_failures"
     VOLUME = "volume"
+    FIRST_BATCH = "first_batch"
     UNVERIFIED = "unverified"
     HOLD = "hold"
 
@@ -96,7 +100,7 @@ class Assessment:
     """The verdict on a run, its signals, and every check that failed.
 
     `findings` lists all failed checks in rule order, including those of rules after the
-    deciding one (a failed run's blank fields, say), but not of rules 4 and 5 for a run
+    deciding one (a failed run's blank fields, say), but not of rules 4 to 6 for a run
     rejected by `screen`, which does not reach them. `causes` are the deciding rule's
     own findings: what triage and the quarantine counter act on.
     """
@@ -316,6 +320,20 @@ def _holding(findings: list[Finding]) -> ScreeningRule:
     return rule
 
 
+def _first_batch(others: list[Finding]) -> VerdictRule:
+    """`first_batch_rule`, with every other reason to hold the run: whoever releases the batch
+    publishes this run next, and must have read them all."""
+
+    def rule(review: RunReview) -> Verdict | None:
+        verdict = first_batch_rule(review)
+        if verdict is None or not others:
+            return verdict
+        also = "; ".join(finding.reason for finding in others)
+        return replace(verdict, reason=f"{verdict.reason}. There is more to look at: {also}")
+
+    return rule
+
+
 def _rejecting(
     review: RunScreening, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
 ) -> list[tuple[ScreeningRule, list[Finding]]]:
@@ -369,9 +387,11 @@ def assess(
     signals = measure(review, baseline, thresholds)
     unverified = _unverified(review, signals, limits)
     held = _as_finding(Check.HOLD, hold_rule(review))
+    first_batch = _as_finding(Check.FIRST_BATCH, first_batch_rule(review))
 
     rules: list[tuple[VerdictRule, list[Finding]]] = [
         *_rejecting(review, signals, baseline, thresholds),
+        (_first_batch([*unverified, *held]), first_batch),
         (_holding(unverified), unverified),
         (hold_rule, held),
     ]

@@ -610,6 +610,15 @@ def test_the_alerts_about_a_sources_lists(title: str, metric: str, limit: int) -
     assert "{{ $labels.source }}" in rule["annotations"]["summary"]
 
 
+def test_the_alert_of_a_held_run_names_no_reason_that_it_does_not_know() -> None:
+    """The figure says that a run is held, and not why. A new source over its first batch is not
+    released with `lawc release`, so the message may not say that either."""
+    (rule,) = [r for r in _rules() if r["title"] == "law-collector: run held for review"]
+    told = rule["annotations"]["summary"]
+    assert "threshold" not in told and "lawc release" not in told
+    assert "nothing of it is published" in told and "daily email" in told
+
+
 def test_the_start_alert_comes_well_before_a_dutch_source_loses_days() -> None:
     """Its event files reach 31 days back, and a run reads two days before the start."""
     (rule,) = [r for r in _rules() if r["title"] == "law-collector: start stands still"]

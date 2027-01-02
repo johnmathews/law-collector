@@ -148,10 +148,7 @@ def run_reason(status: RunStatus, verdict: RunVerdict | None) -> str:
             "serves the last published data."
         )
     if verdict is RunVerdict.HELD:
-        return (
-            "The run changed more documents than usual, so its changes are held for review "
-            "before they are published."
-        )
+        return "The run's changes are held for review before they are published."
     if verdict is RunVerdict.BLOCKED:
         return (
             f"The source refused {PRODUCT}'s requests, so nothing new was collected. "

@@ -12,9 +12,11 @@ is applied, so a run it rejects then writes none of its documents.
 - `hold_rule`: a run whose changed share is above the source's
   `health.change_threshold` is `held` for review (`lawc release`), and so is every
   correction of published documents (`CORRECTS`), whatever its share.
-- `DefaultVerdictProvider` applies both, in that order. `default_verdict_provider()`
-  returns W10's health evaluator (`lawc.health.HealthEvaluator`) instead, which composes
-  both rules with its own checks through `first_verdict` (docs/health.md §3).
+- `first_batch_rule`: a run that would make more documents of a new source public than its first
+  batch may have is `held` (`lawc.pipeline.batch`). `publish_run` applies it after any provider.
+- `DefaultVerdictProvider` applies the three: completion, first batch, hold.
+  `default_verdict_provider()` returns W10's health evaluator (`lawc.health.HealthEvaluator`)
+  instead, which composes them with its own checks through `first_verdict` (docs/health.md §3).
 
 docs/pipeline.md §2 explains the changed share and the seam.
 """
@@ -28,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.source_config import SourceConfig
 from lawc.db.models import RunKind, RunStatus, RunVerdict
+from lawc.pipeline.batch import OverFirstBatch
 
 CORRECTS = "corrects"
 """The `run.stats` key of a run that reads published documents again (`lawc.runs.correct`).
@@ -192,6 +195,8 @@ class RunReview(RunScreening):
     """
 
     changes: ChangeSummary
+    over_batch: OverFirstBatch | None = None
+    """Set when the run would pass the limit of a new source whose first batch is not released."""
 
 
 @runtime_checkable
@@ -269,6 +274,13 @@ def hold_rule(review: RunReview) -> Verdict | None:
     )
 
 
+def first_batch_rule(review: RunReview) -> Verdict | None:
+    """`held` when the run would make more documents of a new source public than its first batch
+    may have, until the owner has released that batch."""
+    over = review.over_batch
+    return None if over is None else Verdict(RunVerdict.HELD, over.reason)
+
+
 def first_verdict[R: RunScreening](
     review: R, *rules: Callable[[R], Verdict | None]
 ) -> Verdict | None:
@@ -299,10 +311,10 @@ class RulesVerdictProvider:
 
 
 class DefaultVerdictProvider(RulesVerdictProvider):
-    """W6's rules: `completion_rule`, then `hold_rule`."""
+    """The pipeline's own rules: `completion_rule`, `first_batch_rule`, then `hold_rule`."""
 
     def __init__(self) -> None:
-        super().__init__(completion_rule, hold_rule)
+        super().__init__(completion_rule, first_batch_rule, hold_rule)
 
     async def screen(self, screening: RunScreening) -> Verdict | None:
         return completion_rule(screening)
@@ -312,8 +324,9 @@ def default_verdict_provider() -> VerdictProvider:
     """The provider scheduled jobs, `lawc run` and `lawc backfill` use: W10's health
     evaluator, with the thresholds the `LAWC_HEALTH_*` settings configure.
 
-    It keeps W6's rules, composed with its own through `first_verdict`: `blocked`, then
-    `completion_rule`, then W10's health checks, then `hold_rule` (docs/health.md §3).
+    It keeps these rules, composed with its own through `first_verdict`: `blocked`, then
+    `completion_rule`, then W10's health checks, then `first_batch_rule`, then `hold_rule`
+    (docs/health.md §3).
     """
     # Imported here, not at the top: lawc.health imports this module.
     from lawc.health import HealthEvaluator

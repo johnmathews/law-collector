@@ -5,6 +5,7 @@ jurisdiction = "XX"
 enabled = false
 description = "An invented gazette whose files are web pages."
 schema_versions = ["page-1"]
+first_batch = 200
 
 [about]
 name = "Invented gazette"

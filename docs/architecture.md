@@ -111,7 +111,8 @@ A daily run of one source goes through these steps:
 6. **Judge the run.** The health evaluator first compares the run's own statistics with
    its source's 28-day baseline, and rejects a run that fails there. For any other run the
    pipeline computes the change set against the published state, and the evaluator gives
-   its verdict from both. A run that changes too much at once is held for the owner.
+   its verdict from both. A run that changes too much at once is held for the owner, and so is one
+   that brings a new source above its first batch of documents.
 7. **Publish.** For a `publishable` run, the pipeline stores new expressions and
    provision versions, decides changes by content hash, and appends change events.
    Withdrawn items become tombstones and emit a `withdrawn` event.

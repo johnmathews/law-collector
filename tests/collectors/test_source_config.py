@@ -11,6 +11,8 @@ from lawc.collectors.eu_cellar.classify import CLASSES
 from lawc.collectors.nl_op.collections import IN_SCOPE
 from lawc.collectors.registry import Registry
 from lawc.collectors.source_config import (
+    MAX_FIRST_BATCH,
+    WITHOUT_FIRST_BATCH,
     SourceConfig,
     SourceConfigError,
     load_source_config,
@@ -22,6 +24,7 @@ key = "nl_demo"
 name = "Demo source"
 jurisdiction = "NL"
 schema_versions = ["demo-1"]
+first_batch = 200
 
 [about]
 name = "Demo laws"
@@ -177,6 +180,7 @@ def test_the_model_validates_dicts_too() -> None:
         "name": "EU demo",
         "jurisdiction": "EU",
         "enabled": False,
+        "first_batch": 200,
         "schema_versions": ["x"],
         "about": {
             "name": "EU demo laws",
@@ -241,6 +245,57 @@ def test_clients_see_a_source_that_publishes_in_any_way(
     config = load_source_config(write(tmp_path, VALID))
     changes = {"collect_only": collect_only, "read_copies": read_copies}
     assert config.model_copy(update=changes).is_public is public
+
+
+MILESTONE_1 = {"nl_bwb", "nl_op", "eu_cellar"}
+NO_BATCH = VALID.replace("first_batch = 200\n", "")
+
+
+def test_a_source_that_publishes_says_how_large_its_first_batch_is(tmp_path: Path) -> None:
+    assert load_source_config(write(tmp_path, VALID)).first_batch == 200
+    smaller = VALID.replace("first_batch = 200", "first_batch = 1")
+    assert load_source_config(write(tmp_path, smaller)).first_batch == 1
+    with pytest.raises(SourceConfigError, match="first_batch is missing") as refused:
+        load_source_config(write(tmp_path, NO_BATCH))
+    assert "at most 200" in str(refused.value)
+
+
+def test_no_source_can_ask_for_more_than_200(tmp_path: Path) -> None:
+    """A higher number is a change of the code, which somebody reviews."""
+    assert MAX_FIRST_BATCH == 200
+    for wrong in ("201", "0", "-1", "200.0", "true", '"200"'):
+        text = VALID.replace("first_batch = 200", f"first_batch = {wrong}")
+        with pytest.raises(SourceConfigError, match="first_batch"):
+            load_source_config(write(tmp_path, text))
+
+
+def test_only_the_three_sources_of_milestone_1_may_leave_the_first_batch_out(
+    tmp_path: Path,
+) -> None:
+    """They published before there was a first batch. No fourth source comes on this list."""
+    assert set(WITHOUT_FIRST_BATCH) == MILESTONE_1
+    for key in sorted(WITHOUT_FIRST_BATCH):
+        config = load_source_config(write(tmp_path, NO_BATCH.replace('"nl_demo"', f'"{key}"')))
+        assert config.first_batch is None
+    for near in ("nl_bwb2", "nl", "eu_cellar_2"):
+        with pytest.raises(SourceConfigError, match="first_batch is missing"):
+            load_source_config(write(tmp_path, NO_BATCH.replace('"nl_demo"', f'"{near}"')))
+
+
+def test_the_sources_that_are_live_have_no_first_batch() -> None:
+    """With a number in its file, one of the three would hold every run from then on."""
+    given = {source.key: source.config.first_batch for source in Registry.discover()}
+    assert {key: given[key] for key in MILESTONE_1} == dict.fromkeys(MILESTONE_1)
+
+
+def test_a_source_that_only_keeps_copies_needs_one_when_they_are_read(tmp_path: Path) -> None:
+    copies = NO_BATCH.replace("[about]", "collect_only = true\n\n[about]", 1)
+    assert load_source_config(write(tmp_path, copies)).first_batch is None
+    read = copies.replace("collect_only = true", "collect_only = true\nread_copies = true")
+    with pytest.raises(SourceConfigError, match="first_batch is missing"):
+        load_source_config(write(tmp_path, read))
+    with_batch = read.replace("read_copies = true", "read_copies = true\nfirst_batch = 200")
+    assert load_source_config(write(tmp_path, with_batch)).first_batch == 200
 
 
 def test_refused_schema_versions_default_to_none_and_load(tmp_path: Path) -> None:

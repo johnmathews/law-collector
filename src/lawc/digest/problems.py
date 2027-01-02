@@ -79,6 +79,7 @@ _ALWAYS = datetime(9000, 1, 1, tzinfo=UTC)
 _NEVER = datetime(1000, 1, 1, tzinfo=UTC)
 
 _NUMBERS = re.compile(r"(?:health checks failed: )?(\d+) of (\d+) ")
+_FIRST_BATCH = re.compile(r"(\d+) documents of .* a new source has at most (\d+) until ")
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,9 +275,9 @@ class _History:
         return moments[after] if after < len(moments) else None
 
 
-def _share(reason: str | None, sentence: str) -> str:
+def _share(reason: str | None, sentence: str, numbers: re.Pattern[str] = _NUMBERS) -> str:
     """`sentence` with the two numbers that the reason starts with; empty without them."""
-    found = _NUMBERS.match(reason or "")
+    found = numbers.match(reason or "")
     if found is None:
         return ""
     some, whole = (f"{int(number):,}" for number in found.groups())
@@ -307,6 +308,9 @@ def _story(run: RunFact) -> tuple[str, str]:
             text = "{some} of {whole} documents did not match the size and checksum that the "
             text += "portal states."
             return f"{called} held for review", _share(run.reason, text)
+        case Check.FIRST_BATCH:
+            text = "With this run the source would have {some} documents."
+            return f"{called} held for review", _share(run.reason, text, _FIRST_BATCH)
         case _ if why in (CORRECTION, TOO_MANY_CHANGES):
             text = "It changes {some} of {whole} published documents."
             return f"{called} held for review", _share(run.reason, text)
@@ -348,6 +352,21 @@ def _closed(run: RunFact, facts: Facts, history: _History) -> str | None:
     return (hosts or ("HOST",))[0]
 
 
+def _over_first_batch(run: RunFact) -> bool:
+    return cause(RunVerdict.HELD, run.reason, corrects=run.corrects) == Check.FIRST_BATCH
+
+
+def _first_batch(run: RunFact, facts: Facts) -> tuple[bool, str, str]:
+    """What to do about a run that would pass the limit of a new source. `lawc release` refuses it
+    until the owner has released the batch."""
+    if run.source in facts.batch_released:
+        text = "You have released its first batch. Look at the changes of this run, then release "
+        return True, f"{text}it too:", lawc("release", str(run.id))
+    text = "It is new, so it has at most {whole} until you have released its first batch. What to "
+    text += "check, and how to release it:"
+    return True, _share(run.reason, text, _FIRST_BATCH), FIRST_BATCH_HOW
+
+
 def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, str]:
     """For a run that is not resolved: whether it needs the owner, what to do, and the command.
     `host` is the closed portal that refused it. Only a run that would resolve this one is waited
@@ -356,6 +375,8 @@ def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, st
     going = {g.kind is RunKind.BACKFILL for g in facts.going_on if g.source == run.source}
     gone = run.corrects and run.overtaken_by is not None  # `lawc release` refuses it now
     if run.verdict is RunVerdict.HELD and not gone:
+        if _over_first_batch(run):
+            return _first_batch(run, facts)
         return True, "Look at its changes, then release it:", lawc("release", str(run.id))
     if host is not None:
         return True, _PORTAL, lawc("rates", "show", host)
@@ -379,6 +400,10 @@ def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, st
     elif run.rereads is not None:
         what = f"It read the files of run {run.rereads}. To read them once more"
         command = reread(run.source, run.rereads, whole=run.whole)
+    elif run.reads_part:
+        what = f"It read a part of a daily copy. Its documents are in the row of run {run.id}, in "
+        what += f"stats.read_copies.works: put them in place of {SOME}"
+        command = lawc("read-copies", run.source, "--works", SOME)
     elif run.reads_copy:
         what = "It read a daily copy, and nothing reads that again by itself. To read it once more"
         command = lawc("read-copies", run.source)
@@ -1131,6 +1156,7 @@ GUIDE = (
 """What to do about each alert, for those that no command answers."""
 PULLS = "https://github.com/johnmathews/law-collector/pulls"
 _HOW = "https://github.com/johnmathews/law-collector/blob/main/docs/operations.md"
+FIRST_BATCH_HOW = f"{_HOW}#25-the-first-batch-of-a-new-source"
 _NOW = ("run", "{source}", "--defer")
 _RATES = ("rates",)
 _TEXTS = ("check-texts", "{source}", "--open")

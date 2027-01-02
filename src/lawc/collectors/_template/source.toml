@@ -12,6 +12,9 @@ description = "TODO: one line on what this source publishes."
 # Every file-format version the parser understands (F15). A run that sees another one
 # records it as schema drift for the health checks.
 schema_versions = ["template-1"]
+# So many documents at most are published until the owner has released the first batch with
+# `lawc batch release` (docs/operations.md section 2.5). 200 is the most that the code takes.
+first_batch = 200
 
 # What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
 # returns this table: it keeps `name` above.

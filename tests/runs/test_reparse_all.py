@@ -211,6 +211,19 @@ async def test_all_rereads_staged_documents_and_failures_and_publishes_with_no_r
     assert blobstore.writes == writes
 
 
+async def test_reading_a_whole_run_again_publishes_no_more_than_the_first_batch(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    broken: set[str],
+    batch_of_two: str,
+) -> None:
+    past = await _quarantined_run(run_env, toy, toy_api, broken)
+    outcome = await reparse_run(run_env, toy, past, all_documents=True)
+    assert outcome.publish.verdict is RunVerdict.HELD
+    assert outcome.publish.reason.startswith(batch_of_two)
+
+
 async def test_the_staged_path_survives_an_overwritten_fetch_state(
     run_env: RunEnvironment,
     toy: RegisteredSource,

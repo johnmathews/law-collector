@@ -34,6 +34,7 @@ from lawc.db.models import (
     Work,
 )
 from lawc.db.models.fetch import FetchHost
+from lawc.db.models.first_batch import FirstBatchRelease
 from lawc.db.models.healer import Incident, IncidentState
 from lawc.db.models.missing import MissingVersion
 from lawc.db.repository import expression_is_visible
@@ -58,7 +59,7 @@ from lawc.digest.names import has_id, label, law_of, named
 from lawc.health.known_again import START_MOVED, UNPUBLISHED
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import COPIES, READ_COPIES, day_in
+from lawc.runs.copies import COPIES, READ_COPIES, WORKS, day_in
 from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large, tried_before
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.look_back import REMEMBER_LONGER
@@ -148,6 +149,7 @@ async def _run_rows(
                 "failed_in_copy"
             ),
             Run.stats[READ_COPIES]["run"].as_integer().label("reads"),
+            Run.stats[READ_COPIES][WORKS].label("read_works"),
             Run.stats["stopped"].astext.label("stopped"),
             Run.stats["stopped_host"].astext.label("stopped_host"),
             Run.stats["stopped_requests"].as_integer().label("stopped_requests"),
@@ -329,9 +331,20 @@ def _redone(
     row: Row[*tuple[Any, ...]], later: Iterable[Row[*tuple[Any, ...]]], routes: _Routes
 ) -> tuple[int, ...]:
     """The later backfills that did the work of this one. For one that read a copy, those that read
-    the same copy: its row names it from the start, also when the run was killed."""
+    the same copy, or for a part of one at least that part: its row names it from the start, also
+    when the run was killed."""
     if row.reads is not None:
-        return tuple(other.id for other in later if other.id > row.id and other.reads == row.reads)
+        part = row.read_works
+        return tuple(
+            other.id
+            for other in later
+            if other.id > row.id
+            and other.reads == row.reads
+            and (
+                other.read_works is None
+                or (part is not None and set(part) <= set(other.read_works))
+            )
+        )
     return tuple(other.id for other in later if redoes(other, row, routes))
 
 
@@ -405,6 +418,7 @@ async def _runs(
             fact,
             overtaken_by=overtaken.get(fact.id),
             reads_copy=row.reads is not None,
+            reads_part=row.read_works is not None,
             redone_by=_redone(row, backfills[row.key], routes[row.key]),
             met=_met(row.id, backfills[row.key], published) if row.route is None else None,
             again="" if row.reads is not None else _again(row, routes[row.key], at),
@@ -1070,6 +1084,13 @@ async def collect(
         )
         records = tuple(_incident(row, at) for row in incidents)
         closed = await _closed(session, at) if live else ()
+        batch_released = frozenset(
+            await session.scalars(
+                select(Source.key)
+                .join(FirstBatchRelease, FirstBatchRelease.source_id == Source.id)
+                .where(Source.key.in_(by_key), FirstBatchRelease.released_at <= at)
+            )
+        )
         if live:
             alerts = await _as_the_tables_say(session, by_key.values(), alerts, at)
     return Facts(
@@ -1087,5 +1108,6 @@ async def collect(
         closed_known=live,
         scheduled=scheduled,
         healer_enabled=healer_enabled,
+        batch_released=batch_released,
         last_sent=last_sent,
     )
