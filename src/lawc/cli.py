@@ -91,6 +91,11 @@ Sources:
     lawc digest preview [--at TIME] --out DIR
                                  write the daily email to two files, and send nothing
                                  (docs/daily-email.md §8)
+    lawc topics fill [--max-dollars N] [--limit N] [--without FILE]
+                                 how many documents have no topics yet and what they cost;
+                                 with --max-dollars, ask about them up to that amount
+                                 (docs/specs/270102-law-topics.md §4)
+    lawc topics apply            count all topics again from the stored answers
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
                                  publishes it (docs/operations.md §2)
@@ -228,6 +233,8 @@ from lawc.runs.replay import FixtureError, format_report, replay_source
 from lawc.runs.reuse import rerun_reusing
 from lawc.runs.service import RunEnvironment, RunOutcome, check_arguments
 from lawc.runs.worker import run_worker
+from lawc.topics.cli import add_parser as add_topics_parser
+from lawc.topics.cli import run_topics
 
 log = logging.getLogger("lawc.cli")
 
@@ -549,6 +556,7 @@ def _parser() -> argparse.ArgumentParser:
     add_rates_parser(commands)
     add_agent_parser(commands)
     add_digest_parser(commands)
+    add_topics_parser(commands)
     keys = commands.add_parser("keys", help="issue, list and revoke API keys")
     key_commands = keys.add_subparsers(dest="keys_command", required=True)
     create = key_commands.add_parser("create", help="issue a key; it is printed once")
@@ -1783,6 +1791,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await run_agent(args, settings, _error)
     if args.command == "digest":
         return await run_digest(args, settings, load_registry(), _error)
+    if args.command == "topics":
+        return await _until_stopped(run_topics(args, settings, load_registry().keys(), _error))
     if args.command == "rates":
         return await run_rates(args, settings, load_registry(), _error)
     if args.command == "keys":

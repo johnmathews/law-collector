@@ -270,6 +270,14 @@ class Settings(GateSettings):
     digest_to: str = ""
     digest_grafana_url: str = ""
 
+    # What each document is about (docs/specs/270102-law-topics.md). Off while the key or the
+    # sources are empty. The title and the opening text of these sources' documents go to
+    # TypeSafe AI, which answers with probabilities. The cap is for new and
+    # changed documents in a month; at 0 nothing is asked.
+    topics_jev_api_key: SecretStr = SecretStr("")
+    topics_sources: str = ""
+    topics_month_cap_dollars: float = Field(default=5.0, ge=0, le=1000)
+
     @field_validator("database_url")
     @classmethod
     def _must_be_postgres(cls, value: str) -> str:
@@ -407,6 +415,16 @@ class Settings(GateSettings):
     def digest_configured(self) -> bool:
         """Whether the daily email is sent."""
         return not self.digest_missing
+
+    @property
+    def topics_source_set(self) -> frozenset[str]:
+        """`topics_sources` as a set of source keys."""
+        return frozenset(_split(self.topics_sources))
+
+    @property
+    def topics_configured(self) -> bool:
+        """Whether documents get topics."""
+        return bool(self.topics_jev_api_key.get_secret_value().strip() and self.topics_source_set)
 
     @property
     def web_allowed_origin_set(self) -> frozenset[str]:

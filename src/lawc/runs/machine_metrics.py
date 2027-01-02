@@ -23,6 +23,7 @@ from lawc.db.models.fetch import FetchSlot
 from lawc.digest.jobs import DIGEST_QUEUE
 from lawc.runs.jobs import HEAL_QUEUE, QUEUE, TRIAGE_QUEUE
 from lawc.runs.source_metrics import Metrics, Sample, SourceFigures
+from lawc.topics.jobs import TOPICS_QUEUE
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 
 SLOT = timedelta(minutes=5)
@@ -43,6 +44,7 @@ QUEUES = {
     TRIAGE_QUEUE: "triage and upkeep",
     HEAL_QUEUE: "repair",
     DIGEST_QUEUE: "daily email",
+    TOPICS_QUEUE: "topics",
 }
 """What each queue is called on the dashboard. A test compares them with the worker's."""
 

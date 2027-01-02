@@ -103,6 +103,8 @@ from lawc.runs.collect_only import TURN, NextTurn, again_in, collect, next_turn
 from lawc.runs.copies import COPIES
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
 from lawc.runs.service import AGAIN_AFTER, SHORT, RunEnvironment, discovery_start
+from lawc.topics.jobs import TopicsRuntime
+from lawc.topics.jobs import register as register_topics
 from lawc.webhooks.jobs import RuntimeFactory
 from lawc.webhooks.jobs import register as register_webhooks
 
@@ -736,6 +738,7 @@ def create_app(
     healer: HealerFactory | None = None,
     maintenance: Maintenance | None = None,
     digest: DigestFactory | None = None,
+    topics: TopicsRuntime | None = None,
     schedule_sources: bool = True,
 ) -> RunApp:
     """The app with its tasks and one periodic job per enabled source.
@@ -749,7 +752,8 @@ def create_app(
     the triage job; without it the healer's tasks are registered but nothing queues them.
     `maintenance` gives the housekeeping tasks what they use and schedules them; without
     it they are registered but nothing schedules them. `digest` makes the daily email, and
-    schedules it (`lawc.digest.jobs`). Without `schedule_sources` (a local
+    schedules it (`lawc.digest.jobs`). `topics` gives new and changed documents their topics,
+    and schedules that (`lawc.topics.jobs`). Without `schedule_sources` (a local
     stack) no source gets its periodic job; a run that is asked for still works.
     """
     app = RunApp(connector=PsycopgConnector(conninfo=conninfo), registry=registry)
@@ -882,6 +886,7 @@ def create_app(
     _register_healer(app, healer)
     _register_maintenance(app, maintenance)
     register_digest(app, digest)
+    register_topics(app, topics)
     return app
 
 

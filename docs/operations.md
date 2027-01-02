@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the deploy tests](../tests/deploy/); §2.5: [the release](../tests/runs/test_batch_release.py); not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (§4, §10.2, §10.6 to §10.8); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the deploy tests](../tests/deploy/); §2.5: [the release](../tests/runs/test_batch_release.py); §2.6: [topics](../tests/topics/test_topics_jobs.py); not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (§4, §10.2, §10.6 to §10.8); the rest 2026-12-21 (the deployed stack and VM, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -724,6 +724,50 @@ lawc-prod batch release <source> --run N --by <who> --why '<what was checked, an
 **Until then a daily run is held as well** when it finds a new document for a batch that is full. So set `enabled = true`
 after the release.
 
+### 2.6 The topics of documents
+
+Jev, a service of TypeSafe AI, says what each document is about ([law topics](specs/270102-law-topics.md)). It is off until both
+settings have a value. The worker reads them, and the one-off containers started with `run worker`.
+
+| Setting | For |
+| --- | --- |
+| `LAWC_TOPICS_JEV_API_KEY` | the key. A secret: give it to the secret store, which writes `.env` (not `lawc.env`) |
+| `LAWC_TOPICS_SOURCES` | the sources whose documents get topics, such as `nl_bwb,nl_op,eu_cellar`. An unknown name goes in the log as an error, and the others work |
+| `LAWC_TOPICS_MONTH_CAP_DOLLARS` | what new and changed documents may cost in a month (5). At 0 nothing is asked |
+
+**Switching it on.** The order matters: the job looks only at changes from its first pass on.
+
+1. Put the settings in the store and recreate the worker: `docker compose -f compose.prod.yml up --detach --wait worker`.
+2. Wait for the first pass, at most five minutes: `lawc_topics_last_pass_ended{reason="done"}` is 1.
+3. `lawc-prod topics fill` says how many documents have no topics and what they would cost. It asks nothing.
+4. With the owner's yes, ask in a container of its own, which a deploy leaves alone. It takes about two hours:
+
+   ```bash
+   docker compose -f compose.prod.yml run --detach --name lawc-topics-fill worker topics fill --max-dollars 40
+   docker logs --follow lawc-topics-fill
+   ```
+
+   To leave documents out, put their publisher's ids in a file, one a line, that everybody can read. Add
+   `--volume "$PWD/leave-out.txt:/tmp/leave-out.txt:ro"` before `worker` and `--without /tmp/leave-out.txt` at the end.
+5. When it was cut short, remove the container (`docker rm lawc-topics-fill`) and give the command again: it goes on where it was, and
+   the amount counts all fills together. A second one at the same time is refused. The job tries again what got no answer.
+
+**Switching it off:** empty `LAWC_TOPICS_SOURCES` and recreate the worker. Topics and answers stay.
+
+**Another source, or one that was off:** add its name, recreate the worker, **then run the fill** from step 3. What was
+new while the source was off has no topics until then, and only the count in step 3 says so. The same fill is for a large
+backfill of a source that is on, which can cost more than the worker may spend in a month.
+
+**The alert "documents wait for topics":** `lawc_topics_last_pass_ended` names the reason.
+
+| Reason | What to do |
+| --- | --- |
+| `cap` | the month's money is spent: raise the cap, or wait for the next month |
+| `stopped` | the key is refused, the credit is gone or another model answers (the log says which): look at the account with TypeSafe AI. After the mend the job asks again within two hours |
+| `made_way` | the daily runs or a publication come first: nothing, unless a publication hangs |
+| `busy` | the service gives no answer: nothing, the job tries again after 10 minutes to two hours |
+| `done` | a large correction is still being worked through, and `lawc_topics_waiting` falls: nothing. Or fewer than five documents got no answer, which on a quiet day can also be a wrong key: the worker's log has `some documents got no topics`, and `topic_todo.last_error` says why. When it names the key or the account, do as for `stopped` |
+
 ## 3. Migrations
 
 `migrate` runs `alembic upgrade head` on every `up`; the API and the worker start only
@@ -831,6 +875,8 @@ Change the value there, let it write the file, then `up --detach --wait api work
 - **The repair agent's keys** are files, never variables (§7).
 - **Resend's key** (`LAWC_DIGEST_RESEND_API_KEY`): make a new one in Resend, put it in the secret store,
   recreate the worker, then delete the old one. Only the worker has it ([daily email §7](daily-email.md#7-set-it-up)).
+- **Jev's key** (`LAWC_TOPICS_JEV_API_KEY`): make a new one, put it in the secret store, recreate the worker, then
+  delete the old one. Only the worker has it (§2.6).
 - **A portal's key** (`LAWC_UK_FCA_HANDBOOK_API_KEY`): §2.3. Only the worker has it.
 
 ## 6. Disabling a source

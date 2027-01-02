@@ -1304,6 +1304,11 @@ RULES = {
         "The worker's log says why:",
         command=f"{COMPOSE} logs --since 26h worker",
     ),
+    "documents wait for topics": _Rule(
+        "new documents do not get their topics",
+        "All else goes on. What to do for each cause:",
+        command=f"{_HOW}#26-the-topics-of-documents",
+    ),
 }
 """What the alerts of deploy/grafana/alerts/ are called here. A test compares the two."""
 

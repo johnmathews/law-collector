@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§7: [figures](../tests/runs/test_source_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py); §9: [the comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 ([machine](../tests/runs/test_machine_metrics.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§7: [figures](../tests/runs/test_source_metrics.py), [machine](../tests/runs/test_machine_metrics.py), [topics](../tests/topics/test_topics_jobs.py); §8: [rules](../tests/health/test_health_grafana.py); §9: [comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [runs](../tests/health/test_health_short_runs.py)); 2026-12-29 (§7.3: [agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -651,7 +651,7 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
   uptime probe asks every 30 seconds. A request that Traefik answered itself, as during a deploy, is
   not counted.
 - **Queues** have the names of the page: `collecting` (`runs`), `webhooks`, `finding new webhooks`
-  (`webhook-dispatch`), `triage and upkeep` (`healer-triage`), `repair` (`healer`), `daily email` (`digest`).
+  (`webhook-dispatch`), `triage and upkeep` (`healer-triage`), `repair` (`healer`), `daily email` (`digest`), `topics` (`topics`).
 - **No exporter for Postgres:** the worker reads what the page needs, so there is no container or
   password to look after. While the worker is down these figures are missing, and the page says so.
 - **The jobs of a day** are found by the id of the last event before it, in a query of its own: with that
@@ -666,6 +666,20 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
 | --- | --- | --- | --- |
 | `lawc_digest_sends_total` | counter | `result` | tries to send [the daily email](daily-email.md): `sent` or `failed` |
 | `lawc_digest_last_sent_timestamp_seconds` | gauge | none | when the last one was sent, from the job table when a worker starts; 0 when none is known |
+
+### 7.6 The topics of documents
+
+The job of [law topics](specs/270102-law-topics.md#4-when-jev-is-asked) sets these after each pass, every five minutes.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `lawc_topics_documents_total` | counter | `result` | documents dealt with: `answered` (by a question), `settled` (without one) or `failed` |
+| `lawc_topics_last_pass_ended` | gauge | `reason` | 1 for why the last pass ended: `done`, `cap`, `made_way`, `busy` or `stopped`. The last two stay during the pause after them |
+| `lawc_topics_last_pass_timestamp_seconds` | gauge | none | when it ended, or when the worker started; 0 while topics are off |
+| `lawc_topics_waiting` | gauge | none | documents that wait |
+| `lawc_topics_oldest_waiting_timestamp_seconds` | gauge | none | since when the longest waits; 0 when none does |
+| `lawc_topics_failing` | gauge | none | documents without an answer after five tries, tried once a day |
+| `lawc_topics_spent_dollars`, `lawc_topics_cap_dollars` | gauge | none | the job's money this month, and its cap |
 
 ## 8. Grafana: dashboard and alert rules
 
@@ -743,6 +757,7 @@ resolved: not tried, as only eu_cellar has them today. Look at this before a sec
 | law-collector: portals not read | `lawc_fetch_portals_read_timestamp_seconds` | more than 900 s ago, or no data for an hour | the worker could not read the state of the portals for 15 minutes, or no worker answers. The metrics above keep their old values then, so a portal that closes sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals. The query takes the last hour, so it also fires for a worker that starts again and again, and not at a deploy |
 | law-collector: portal key ends soon | days until `lawc_fetch_key_end_timestamp_seconds` | less than 14, also after the end | ask the portal for a new key, and give it to the worker ([operations §2.3](operations.md#23-a-portals-key)). It resolves ten minutes after the worker started with a key that ends later. A key that states no end has no alert: the first sign is then a 401 |
 | law-collector: daily email not sent | `lawc_digest_last_sent_timestamp_seconds` | more than 26 h ago, or no data for an hour | the worker's log says why a try failed ([daily email §6](daily-email.md#6-when-it-does-not-come)). Load this rule only after the first email was sent: before it, the rule fires |
+| law-collector: documents wait for topics | hours since the older of `lawc_topics_oldest_waiting_timestamp_seconds` and `lawc_topics_last_pass_timestamp_seconds` | more than 3 h | `lawc_topics_last_pass_ended` says why ([law topics §7](specs/270102-law-topics.md#7-cost-limits-and-failures)). Nothing else waits for topics |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | the daily email and the dashboard say why it waits. Check the run's change summary, then `lawc release <run_id>`; for a new source over its first batch, [operations §2.5](operations.md#25-the-first-batch-of-a-new-source) comes first |
 | law-collector: known documents missing | `lawc_source_lacking` | above 0 | nothing at once: what the run found is published, a daily run is made once more after three hours, and the next run reads the same days again. It resolves when a run is whole. When it stays for days, compare the source's list with the ids in the run's `stats.short` |

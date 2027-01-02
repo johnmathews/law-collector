@@ -141,6 +141,11 @@ services:
       LAWC_DIGEST_FROM: ${LAWC_DIGEST_FROM:-}
       LAWC_DIGEST_TO: ${LAWC_DIGEST_TO:-}
       LAWC_DIGEST_GRAFANA_URL: ${LAWC_DIGEST_GRAFANA_URL:-}
+      # What each document is about (docs/specs/270102-law-topics.md). The worker's only. Off while
+      # the key or the sources are empty.
+      LAWC_TOPICS_JEV_API_KEY: ${LAWC_TOPICS_JEV_API_KEY:-}
+      LAWC_TOPICS_SOURCES: ${LAWC_TOPICS_SOURCES:-}
+      LAWC_TOPICS_MONTH_CAP_DOLLARS: ${LAWC_TOPICS_MONTH_CAP_DOLLARS:-5.0}
       # What the portals get (docs/operations.md §2.3): the contact in our requests, and the key
       # of a portal that asks for one. Without its key, only that portal's source fails.
       LAWC_FETCH_CONTACT: ${LAWC_FETCH_CONTACT:-}

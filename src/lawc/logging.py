@@ -9,6 +9,9 @@ import json
 import logging
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any, Final, TextIO
 
@@ -29,6 +32,25 @@ _hidden: set[re.Pattern[str]] = set()
 def hide_in_logs(shown: re.Pattern[str]) -> None:
     """Put `HIDDEN` in place of what `shown` matches, in every later line of this process."""
     _hidden.add(shown)
+
+
+_quieted: ContextVar[bool] = ContextVar("lawc_http_quieted", default=False)
+
+
+def _said(record: logging.LogRecord) -> bool:
+    return not _quieted.get()
+
+
+@contextmanager
+def quiet_http() -> Iterator[None]:
+    """Leave out httpx2's line for each request, for this task alone: a run that collects at the
+    same time is another task, and its lines stay."""
+    logging.getLogger("httpx2").addFilter(_said)
+    token = _quieted.set(True)
+    try:
+        yield
+    finally:
+        _quieted.reset(token)
 
 
 class JsonFormatter(logging.Formatter):
