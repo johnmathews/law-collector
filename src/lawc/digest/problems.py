@@ -809,6 +809,8 @@ _LACKS = {
     LATE_START: "it was started from a later time than was due",
 }
 """The reasons for which nothing goes on from a run: it could never be complete."""
+FAILED_NAMED = 3
+"""So many failed documents of a copy get a line. The sentence before says how many there are."""
 _FAILED = re.compile(r" failed \(.*\)$")
 """The stages, which mean nothing to a person."""
 
@@ -868,6 +870,18 @@ def _copies(facts: Facts, names: Mapping[str, str]) -> list[Problem]:
     return found
 
 
+def _failed_in(run: RunFact, made: CopyFact) -> tuple[About, ...]:
+    """The first documents that keep a copy from being complete. One that fails every day is left
+    out by a person (docs/collectors.md §2.2), who has to know which. Of a run that stopped they
+    say nothing: the portal was down."""
+    if run.status is not RunStatus.SUCCEEDED:
+        return ()
+    return tuple(
+        About(named(run.source, document), "could not be collected.")
+        for document in made.failed[:FAILED_NAMED]
+    )
+
+
 def _copy_line(runs: Sequence[tuple[RunFact, CopyFact]], names: Mapping[str, str]) -> Problem:
     """The line of these runs without a complete copy, as it is when that is over."""
     newest, made = runs[-1]
@@ -877,6 +891,7 @@ def _copy_line(runs: Sequence[tuple[RunFact, CopyFact]], names: Mapping[str, str
         what=f"daily copy not complete{times}",
         began=runs[0][0].ended,
         text=f"It {_no_copy(newest, made, over=True)}",
+        about=_failed_in(newest, made),
         source=newest.source,
         runs=frozenset(run.id for run, _ in runs),
         says={"daily copy missed": _ALWAYS},

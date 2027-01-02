@@ -124,7 +124,7 @@ when it tells that one too.
 | A correction that was held or rejected | it is released | yes |
 | A portal that refused a daily run | a later daily run is published | while the portal is closed |
 | A daily run that did not start within 30 minutes | a later one is published, or its copy is complete | yes |
-| A daily copy of a source that only keeps copies: not complete, failed, cut off or cancelled | a later copy is complete, or a later daily run is published | yes, unless another daily run is going on or the source is not collected daily |
+| A daily copy of a source that only keeps copies: not complete (with the first three documents that failed, each a link), failed, cut off or cancelled | a later copy is complete, or a later daily run is published | yes, unless another daily run is going on or the source is not collected daily |
 | A document, or a newer version of one, that a published run could not collect | we have it: downloaded after it failed, or its file read again. A correction reads the version we had, so it does not count | no |
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |

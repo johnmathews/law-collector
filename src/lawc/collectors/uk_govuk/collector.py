@@ -215,7 +215,8 @@ class GovUkCollector(CollectorWithoutReader):
         self._no_address: list[str] = []
         self._old: list[str] = []
         self._no_good_before: frozenset[str] = frozenset()
-        """What the last complete copy had no good answer for, and this one asks for again."""
+        """What the last complete copy had no good answer for, and this one asks for again: the
+        paths of documents, and the addresses of files."""
 
     def routes(self) -> Sequence[Route]:
         api = Route(name=ROUTE, description="GOV.UK's search and content API", hosts=(HOST,))
@@ -343,8 +344,10 @@ class GovUkCollector(CollectorWithoutReader):
         """What the copies lack, or have in an older form than the list names. `had` tells when
         each answer came, so it does not matter how late the list names a change, and a document
         of a new type is asked at once. What changed comes first: a run that breaks off then lacks
-        the least."""
-        turn = due_slice(since)
+        the least. The slice goes by the day of the list: `since` stands still while no copy is
+        complete, and one document that fails every day would keep all others from their turn."""
+        assert listing.read_at is not None  # noqa: S101 - a list without a good page is an error
+        turn = due_slice(listing.read_at)
         changed, rest = [], []
         for path, listed in listing.documents.items():
             last = had.get(self._address(path) or "")
@@ -362,14 +365,17 @@ class GovUkCollector(CollectorWithoutReader):
         self, listing: Listing, due: list[tuple[str, Listed]], before: Mapping[str, str]
     ) -> list[tuple[str, Listed]]:
         """What the last complete copy had no good answer for, and nothing else asks for: a page
-        that the list never names, or a document that was a redirect for one day."""
+        that the list never names, or a document that was a redirect for one day. For a file it is
+        the document that names it: that one can name another file by now."""
         self._no_good_before = frozenset(before)
-        already = {path for path, _ in due}
-        return [
-            (path, listing.documents.get(path) or Listed(kind, None, withdrawn=False))
-            for path, kind in before.items()
-            if path not in already and kind in {ATTACHMENT, *self.config.document_types}
-        ]
+        already, again = {path for path, _ in due}, {}
+        for name, what in before.items():
+            kind, _, parent = what.partition(" ")
+            path = parent or name
+            if path not in already and kind in {ATTACHMENT, *self.config.document_types}:
+                listed = listing.documents.get(path)
+                again[path] = listed or Listed(kind, None, withdrawn=False)
+        return list(again.items())
 
     # --- files ---------------------------------------------------------------------------- #
 
@@ -390,7 +396,12 @@ class GovUkCollector(CollectorWithoutReader):
                     url=address,
                     route=self._route,
                     size=size if type(size) is int and size >= 0 else None,
-                    hints={"type": FILE, "of": kind, "is_json": is_json},
+                    hints={
+                        "type": FILE,
+                        "of": kind,
+                        "in": item["base_path"],
+                        "is_json": is_json,
+                    },
                 )
                 self._attachments.append(ref)
 
@@ -421,7 +432,9 @@ class GovUkCollector(CollectorWithoutReader):
         except CollectorError as error:
             if isinstance(error, FetchFailedError) and error.result.status in NO_SUCH_FILE:
                 self._failed_files = 0
-                self._count(kind, "files_not_there")
+                self.ask_again[url] = f"{kind} {ref.hints['in']}"
+                before = url in self._no_good_before
+                self._count(kind, "files_still_not_there" if before else "files_not_there")
                 raise
             self._failed_files += 1
             if self._failed_files == MOST_FAILED_FILES:
@@ -609,7 +622,7 @@ class GovUkCollector(CollectorWithoutReader):
         log.warning("a document or an attachment cannot be asked: %s", address[:500])
 
     def _check_the_answers(self) -> None:
-        in_all = 0
+        in_all = files_gone = 0
         for kind, counts in self._counted.items():
             missing, had = counts.get("not_there", 0), counts.get("documents", 0)
             asked = missing + had
@@ -621,12 +634,20 @@ class GovUkCollector(CollectorWithoutReader):
             bare = counts.get("without_text", 0)
             if kind not in TEXT_NOT_EXPECTED and bare > MOST_WITHOUT_TEXT and bare * 2 > had:
                 self.gaps.append(f"{bare} of {had} documents of type {kind} have no text")
+            gone = counts.get("files_still_not_there", 0)
+            files_gone += gone + counts.get("files_not_there", 0)
+            files, copied = counts.get("files", 0) - gone, counts.get("files_copied", 0)
             for name, what in FILE_FAULTS.items():
-                wrong, files = counts.get(name, 0), counts.get("files", 0)
-                if _too_many(wrong, files):
+                wrong = counts.get(name, 0)
+                good = copied - wrong if name == "files_of_another_size" else copied
+                if not good and wrong >= ALL_NOT_THERE:
+                    self.gaps.append(f"all {wrong} files of type {kind} {what}")
+                elif _too_many(wrong, files):
                     self.gaps.append(f"{wrong} of {files} files of type {kind} {what}")
         if in_all > MOST_NOT_THERE_IN_ALL:
             self.gaps.append(f"{in_all} documents in all are not there")
+        if files_gone > MOST_NOT_THERE_IN_ALL:
+            self.gaps.append(f"{files_gone} files in all are not there")
         if (count := len(self._old)) > MOST_OLD:
             self.gaps.append(
                 f"{count} answers are older than the change that the list names: "
@@ -677,10 +698,10 @@ def slice_of(path: str) -> int:
     return int.from_bytes(hashlib.sha256(path.encode()).digest()[:8]) % SLICES
 
 
-def due_slice(since: datetime) -> int:
-    """Whose turn it is in a run from `since` on, by the day in London. Never by the clock: a later
-    reading of the copy has to ask the same."""
-    return since.astimezone(LONDON).date().toordinal() % SLICES
+def due_slice(read_at: datetime) -> int:
+    """Whose turn it is on the day in London on which the list came. Never by the clock: a later
+    reading of the copy has to ask the same, and gets the list with the time at which it came."""
+    return read_at.astimezone(LONDON).date().toordinal() % SLICES
 
 
 # --- reading the answers ------------------------------------------------------------------- #

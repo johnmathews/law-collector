@@ -104,8 +104,8 @@ def slice_of(path: str) -> int:
     return int.from_bytes(hashlib.sha256(path.encode()).digest()[:8]) % 30
 
 
-def todays_slice(since: datetime) -> int:
-    return since.astimezone(LONDON).date().toordinal() % 30
+def todays_slice(at: datetime) -> int:
+    return at.astimezone(LONDON).date().toordinal() % 30
 
 
 def paths_in(slices: set[int], count: int, name: str = "slow") -> list[str]:
@@ -181,7 +181,7 @@ async def test_the_next_day_asks_what_changed_and_a_slice_of_the_rest(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
 ) -> None:
     since = NOW - timedelta(days=1, hours=6)
-    today = todays_slice(since)
+    today = todays_slice(NOW)
     slow, later = paths_in({today}, 2), paths_in({(today + 15) % 30}, 2)
     for path in [*later, *slow]:
         quiet.add(path)
@@ -200,9 +200,17 @@ async def test_the_next_day_asks_what_changed_and_a_slice_of_the_rest(
     assert abs(second.run.since - since) < timedelta(hours=1)
 
 
+async def get_at(get: Any, came: datetime, url: str, **more: Any) -> Any:
+    """The answer, as if it came at another moment."""
+    answer = await get(url, **more)
+    return replace(answer, result=replace(answer.result, fetched_at=came))
+
+
+@pytest.mark.parametrize("stuck", [False, True])
 async def test_thirty_days_ask_everything_once(
-    env: RunEnvironment, govuk: RegisteredSource, api: GovUk
+    env: RunEnvironment, govuk: RegisteredSource, api: GovUk, *, stuck: bool
 ) -> None:
+    """Also when no copy is complete, as one file fails every day: then the start stands still."""
     api.documents = {f"{MANUAL}/n{n}": api.add(f"{MANUAL}/n{n}") for n in range(40)}
     start = datetime(2027, 3, 1, 10, tzinfo=UTC)
     asked = []
@@ -219,7 +227,10 @@ async def test_thirty_days_ask_everything_once(
         for day in range(30):
             made = govuk.create(SourceHttp(fetcher, env.blobstore))
             made.http.last_answers = had
-            asked += [ref.native_id async for ref in made.discover(start + timedelta(days=day))]
+            came = start + timedelta(days=day)
+            made.http.get = partial(get_at, made.http.get, came)  # type: ignore[method-assign]
+            since = start if stuck else came - timedelta(days=1)
+            asked += [ref.native_id async for ref in made.discover(since)]
     assert sorted(asked) == sorted(api.documents)
 
 
@@ -251,7 +262,7 @@ async def test_what_changed_since_the_start_is_asked(
     now = datetime.now(UTC)
     day = timedelta(days=1)
     at = datetime(now.year - 1, 7, 1, tzinfo=LONDON)  # in summer time, 23:00 UTC the day before
-    others = {(todays_slice(at) + 15) % 30}
+    others = {(todays_slice(NOW) + 15) % 30}
     on, before, bare, bare_before = paths_in(others, 4, "edge")
     for path in (on, before, bare, bare_before):
         quiet.add(path, updated=at - day)
@@ -264,7 +275,7 @@ async def test_what_changed_since_the_start_is_asked(
         if document.path not in (on, before, bare, bare_before, MANUAL):
             document.updated = at - day
     await collect(env, govuk, since=at)
-    slow = [path for path in quiet.asked if slice_of(path) == todays_slice(at)]
+    slow = [path for path in quiet.asked if slice_of(path) == todays_slice(NOW)]
     assert sorted(set(quiet.asked) - set(slow)) == sorted([MANUAL, on, bare])
 
 
@@ -1439,7 +1450,7 @@ async def test_a_whole_copy_has_a_fewest_number_of_attachments_that_are_pages(
 async def test_the_attachments_of_a_document_in_the_slice_come_with_it(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
 ) -> None:
-    today = todays_slice(NOW - timedelta(days=1, hours=6))
+    today = todays_slice(NOW)
     [parent] = paths_in({today}, 1)
     [page] = paths_in({(today + 15) % 30}, 1, "page")
     quiet.add(parent, "statutory_guidance", attachments=[html(page)])

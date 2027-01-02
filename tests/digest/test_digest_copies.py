@@ -25,6 +25,7 @@ from lawc.digest.facts import (
     SourceInfo,
 )
 from lawc.digest.problems import Problem, problems
+from lawc.digest.render import html, text
 from lawc.digest.view import State, build
 from lawc.runs.copies import LATE_START, NOT_ENDED, OTHER_ROUTE
 from lawc.runs.locking import source_lock
@@ -462,3 +463,48 @@ async def test_a_reading_is_done_when_the_same_copy_is_published_later(
     found = {fact.id: fact for fact in (await _read(sessions, source)).runs}
     assert found[bad].redone_by == (good,) and other
     assert [p for p in problems(await _read(sessions, source)) if not p.resolved] == []
+
+
+# --- which documents failed ---------------------------------------------------------- #
+
+
+def failing(*documents: str, **more: Any) -> RunFact:
+    why = f"{len(documents)} documents failed (fetch {len(documents)})"
+    made = copied(2, 4, why, source="uk_govuk", **more)
+    assert made.copy is not None
+    return replace(made, copy=replace(made.copy, failed=documents))
+
+
+PORTAL = (SourceInfo("uk_govuk", "GOV.UK", (HOST,), copies=True),)
+FILE = "https://files.example/media/5a7f0c/towing.pdf"
+
+
+def test_the_first_documents_that_fail_are_named_with_a_link() -> None:
+    """One that fails every day keeps each copy from being complete, until it is left out."""
+    found = copies(failing("/guidance/vat", FILE, "/a", "/b"), sources=PORTAL)
+    problem = only(found)
+    assert "4 documents could not be collected" in problem.text
+    assert [(each.named.name, each.named.url, each.text) for each in problem.about] == [
+        ("guidance/vat", "https://www.gov.uk/guidance/vat", "could not be collected."),
+        ("towing.pdf", FILE, "could not be collected."),
+        ("a", "https://www.gov.uk/a", "could not be collected."),
+    ]
+    assert FILE in html(build(found)) and "towing.pdf" in text(build(found))
+
+
+def test_of_a_run_that_stopped_no_document_is_named() -> None:
+    """The portal was down: every document after that failed."""
+    made = failing("/guidance/vat", status=S.FAILED, unreachable=True)
+    assert only(copies(made, sources=PORTAL)).about == ()
+
+
+async def test_the_failed_documents_come_from_the_row_of_the_run(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    failed = [{"native_id": name, "url": "x"} for name in ("one", "two", "one")]
+    made = {"complete": False, "why": ["3 documents failed (fetch 3)"]}
+    good = V.PUBLISHABLE
+    await _run(sessions, source_id, 4, stats={"copies": made, "failed_documents": failed})
+    await _run(sessions, source_id, 3, stats={"failed_documents": failed}, verdict=good)
+    found = [run.copy for run in (await _read(sessions, source)).runs]
+    assert [copy and copy.failed for copy in found] == [("one", "two"), None]

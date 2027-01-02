@@ -82,7 +82,7 @@ search counts fell by more than 50, or fell so that the last page was not asked.
 
 1. each one that the copies lack, or have in an older form: no complete copy before this one has a file of it, or its `updated_at` is
    later than one hour before that file came. Also each one without a date, and each with an `updated_at` at or after `since`;
-2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date of `since`. It finds what
+2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date on which the list came. So the turns go on also while no copy is complete. It finds what
    changes without `updated_at`. A day without a run skips its part until the next round, so a document is asked at least once in 60 days,
    as long as no part is skipped twice;
 3. after each document, its attachments that are pages, and then its files when its type is in `files_of` (§5). They come with their
@@ -99,7 +99,7 @@ What follows from the first rule:
   than the answer, or newer. A later try of the same copy asks for that document again. Of a change from longer ago there is nothing newer to wait for: the list and the
   document disagree, and the run counts that as `listed_with_another_date`. In 48 documents of 1 January 2027 the list was never
   more than 26 minutes ahead.
-- **What can still come late,** until the slow pass: a change that the list never names, and a file that was not there while its document was.
+- **What can still come late,** until the slow pass: a change that the list never names.
 
 **Complete** ([collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) also takes that the collector found no gap. These are gaps:
 
@@ -153,20 +153,22 @@ these two types are copied. `files_of` in `source.toml` names the types. One mor
 | The answer for a file | The copy | The next try of the day |
 | --- | --- | --- |
 | the file, or 304 | complete | does not ask again |
-| 404, 410 or 406 | complete; `files_not_there` | asks again |
+| 404, 410 or 406 | complete; `files_not_there`. The next copy asks for its document and its files again (`ask_again`, above) | asks again |
 | another size than `file_size` | complete: the file is kept, and named in the log; `files_of_another_size` | asks again |
 | an address on another host, or none | complete: not asked, and named in the log; `files_elsewhere` | the same |
-| more than 20 of one of these three in a type, and more than one in 50 of its files | **not complete** | asks the first two again |
+| more than 20 of one of these three in a type, and more than one in 50 of its files; or all of a type, from 5 on; or more than 200 files in all that are not there | **not complete** | asks the first two again |
 | a web page, JSON in place of a file, an empty file, a redirect to another host, a server error | **not complete:** the file is named in `failed_documents` | asks again |
 | fewer bytes than its `Content-Length` | the fetch layer tries three times, then as above | asks again |
 | larger than 128 MiB | **not complete:** named, with the limit | asks again |
 
 - **Another size is no error,** because one document with an old number would keep every copy incomplete, and leaving the file out would lose it.
 - **A file that fails every day** goes in `[[leave_out]]` by its address, as a document does. That also ends the alert for one that is too large.
+  The daily email names the first three documents and files that failed.
+- **A dead link** goes there too. Until then its document is asked every day, with all its files, and counted as `files_still_not_there`.
 - **When the file server refuses, asks for a long pause, gives no answer, or fails ten times in a row,** the run asks for no more files and goes on with the
   documents. Those are on the other host, and a day without them is lost. The copy is not complete and says how many files were not
   asked for. After a refusal the file server stays closed until the owner opens it
-  ([operations §2.1](../operations.md#21-a-portals-request-rate)).
+  ([operations §2.1](../operations.md#21-a-portals-request-rate)). Leave out the file that it refused before opening it, or that file closes it again.
 
 **What the run counts.** For each type, what its documents hold. The last run of the first copy counts the whole set:
 
@@ -185,6 +187,7 @@ SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
 | **Types in `files_of`** | |
 | `files_copied`, `files_copied_bytes` | the files that the copy has, each once, and their real size. Files that did not change are among them |
 | `files_not_there`, `files_of_another_size`, `files_elsewhere` | see above |
+| `files_still_not_there` | files that were not there in the last complete copy either |
 | **All other types: what is not copied** | |
 | `file_bytes`, `files_without_size`, `formats` | all files. The bytes are what GOV.UK states |
 | `only_files` | documents with files and no page |
@@ -284,7 +287,8 @@ documents were 9 kB each. The largest real one that was seen is 1.06 MB.
 | 200 MiB, with a list of 60 documents | 356 MB | 586 MB | 793 MB |
 
 A file is in memory as a whole. When it did not change, the store reads it back, which takes twice its size for a moment. When it also
-has another size than its document says, it is downloaded while the old bytes are still held: three times. So the limit is 128 MiB. The largest file that was seen is 810 kB.
+has another size than its document says, it is downloaded while the old bytes are still held: three times. So the limit is 128 MiB. The largest file that was seen is 810 kB. These
+figures are for one large file: each further one above 32 MiB in the same run takes about 32 MB more.
 
 When the first copy ends with `"complete": false`, give the command again on the same day. After midnight add `--reuse-run N`, with the number of
 that run. Both ask only for the list and what is missing. So after a gap that was a false alarm, such as a number in `[document_types]` that is too

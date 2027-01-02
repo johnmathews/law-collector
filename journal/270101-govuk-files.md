@@ -22,6 +22,16 @@ the table of good and bad answers, the costs and the commands are in `docs/sourc
 - **The row of a copy keeps `files_of`.** Without that, a reading of the copies made before today would ask for thousands of files
   that they do not have.
 
+**After the review (2027-01-02):**
+
+- **The slow pass goes by the day of the list,** no longer by the start of the run. The start stands still while no copy is complete, so one file that
+  failed every day kept the same part of the documents due for ever, and the other 29 parts never came.
+- **What had no good answer is asked again by the next copy** (#200): a document that was a redirect, a 404 or an old text for one day, and a
+  file that was not there yet. For a file its document is asked, as that one can name another file by then. The other way was a gap for a file
+  that is missing soon after a change. That makes a whole day's copy incomplete for something that the next day mends.
+- **All files of a type wrong, from 5 on, is a gap,** as for documents. A day asks for few regulations, so 20 would never be reached.
+- **The daily email names the first three documents that failed.** One that fails every day has to be left out by a person, who must know which.
+
 ## Open
 
 - Nobody has asked the file server faster than once in two seconds. The owner approved 600 requests a minute, one at a time.

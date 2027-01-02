@@ -47,6 +47,7 @@ if TYPE_CHECKING:
         read_again,
         reasons,
         rows,
+        slice_of,
         stats,
         todays_slice,
     )
@@ -70,6 +71,7 @@ else:  # pytest puts this folder on the path, not the repository
         read_again,
         reasons,
         rows,
+        slice_of,
         stats,
         todays_slice,
     )
@@ -293,6 +295,152 @@ async def test_many_files_that_are_not_there_are_a_gap_until_they_are_back(
     second = await collect(env, filing)
     assert second.complete, second.copies["why"]
     assert library.order == gone
+
+
+FAULTS: dict[str, Any] = {
+    "are not there": lambda each: (each, httpx2.Response(404)),
+    "have another size than stated": lambda each: (each, httpx2.Response(200, content=b"%PDF-1")),
+    "are not on the file server": lambda each: (each | {"url": "https://example.org/x"}, None),
+}
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+@pytest.mark.parametrize("count", [4, 5])
+async def test_a_day_on_which_no_file_of_a_type_is_right_is_a_gap(
+    env: RunEnvironment, filing: RegisteredSource, library: GovUk, fault: str, count: int
+) -> None:
+    """A day asks few regulations, so a server that lost them all would never reach 20."""
+    files = [library.file(f"only{n}.pdf") for n in range(count)]
+    made = [FAULTS[fault](each) for each in files]
+    library.documents[RULE].attachments = [each for each, _ in made]
+    library.file_answers = {each["url"]: answer for each, answer in made if answer is not None}
+    outcome = await collect(env, filing)
+    expected = [] if count == 4 else [f"all 5 files of type regulation {fault}"]
+    assert outcome.copies["why"] == expected
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+async def test_one_good_file_is_enough(
+    env: RunEnvironment, filing: RegisteredSource, library: GovUk, fault: str
+) -> None:
+    made = [FAULTS[fault](library.file(f"most{n}.pdf")) for n in range(6)]
+    library.documents[RULE].attachments += [each for each, _ in made]
+    library.file_answers = {each["url"]: answer for each, answer in made if answer is not None}
+    outcome = await collect(env, filing)
+    assert outcome.complete, outcome.copies["why"]
+
+
+async def test_a_file_that_was_not_there_is_asked_again_by_the_next_copy(
+    env: RunEnvironment, filing: RegisteredSource, later: GovUk
+) -> None:
+    """It can be named a moment before the server has it, and its document does not change then."""
+    guidance, _, rule = list(later.documents)[2:5]
+    a, _, c, d, _ = later.files
+    later.file_answers = {a: httpx2.Response(404), c: httpx2.Response(404)}
+    first = await collect(env, filing)
+    assert first.complete, first.copies["why"]
+    assert first.copies["ask_again"] == {
+        a: f"statutory_guidance {guidance}",
+        c: f"regulation {rule}",
+    }
+    await days_ago(env, 1)
+    again(later)
+    del later.file_answers[a]
+    second = await collect(env, filing)
+    assert second.complete, second.copies["why"]
+    # The guidance brings its page too. A document is asked once, whatever it lacks.
+    assert sorted(later.order) == sorted([MANUAL, guidance, PAGE, a, rule, c, d])
+    assert second.copies["ask_again"] == {c: f"regulation {rule}"}
+    assert (await counted(env, second))["regulation"]["files_still_not_there"] == 1
+
+    await days_ago(env, 1)
+    again(later)
+    later.file_answers = {}
+    third = await collect(env, filing)
+    assert third.complete, third.copies["why"]
+    assert sorted(later.order) == sorted([MANUAL, rule, c, d])
+    assert "ask_again" not in third.copies
+    asked = list(later.order)
+    assert await read_again(env, filing) == asked
+
+
+async def test_files_that_are_really_gone_are_no_gap_on_a_quiet_day(
+    env: RunEnvironment, filing: RegisteredSource, later: GovUk
+) -> None:
+    """Nothing else of the type is asked then, so all files of the day are missing."""
+    rule = list(later.documents)[4]
+    dead = [later.file(f"dead{n}.pdf") for n in range(6)]
+    [good] = paths_in({slice_of(rule)}, 1, "good")
+    later.add(good, "regulation", attachments=later.documents[rule].attachments)
+    later.documents[rule].attachments = dead
+    later.file_answers = {each["url"]: httpx2.Response(404) for each in dead}
+    assert (await collect(env, filing)).complete
+    for _ in range(2):
+        await days_ago(env, 1)
+        again(later)
+        outcome = await collect(env, filing)
+        assert outcome.complete, outcome.copies["why"]
+        assert later.order == [rule, *(each["url"] for each in dead), MANUAL]
+        said = (await counted(env, outcome))["regulation"]
+        assert said["files_still_not_there"] == 6
+        assert "files_not_there" not in said
+
+
+async def test_files_that_are_still_gone_do_not_count_among_those_of_the_day(
+    env: RunEnvironment, filing: RegisteredSource, later: GovUk
+) -> None:
+    rule = list(later.documents)[4]
+    _, _, c, _, _ = later.files
+    later.file_answers = {c: httpx2.Response(404)}
+    assert (await collect(env, filing)).complete
+    await days_ago(env, 1)
+    later.file_answers |= {url: httpx2.Response(404) for url in many(later, 21)}
+    later.documents["/government/publications/many"].updated = NOW
+    later.documents[rule].attachments = [pdf("c.pdf"), pdf("d.pdf", size=len(b"%PDF-1.7 d.pdf"))]
+    later.documents[rule].updated = NOW
+    # 21 new ones and d. The one that was not there before is no part of it.
+    outcome = await collect(env, filing)
+    assert reasons(outcome) == "21 of 22 files of type regulation are not there"
+
+
+async def test_files_that_stay_away_add_up_to_a_gap(
+    env: RunEnvironment,
+    filing: RegisteredSource,
+    later: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collector, "MOST_NOT_THERE_IN_ALL", 2)
+    guidance, _, rule = list(later.documents)[2:5]
+    a, _, c, d, _ = later.files
+    later.file_answers = {a: httpx2.Response(404), c: httpx2.Response(404)}
+    assert (await collect(env, filing)).complete
+    await days_ago(env, 1)
+    later.file_answers[d] = httpx2.Response(404)
+    outcome = await collect(env, filing)
+    assert reasons(outcome) == "3 files in all are not there"
+    assert guidance and rule
+
+
+async def test_the_address_of_a_file_is_looked_at_as_it_is_sent(
+    env: RunEnvironment, filing: RegisteredSource, library: GovUk
+) -> None:
+    """A letter such as "é" goes over the line in another form. In that form the file is asked
+    once, and a person can leave it out by either."""
+    plain, sent = f"{FILES}/media/caf\u00e9.pdf", f"{FILES}/media/caf%C3%A9.pdf"
+    library.files[sent] = b"%PDF-1.7 menu"
+    both = [pdf("menu", size=13) | {"url": url} for url in (plain, sent)]
+    library.documents[RULE].attachments = both
+    outcome = await collect(env, filing)
+    assert outcome.complete, outcome.copies["why"]
+    assert library.files_asked.count(sent) == 1
+    assert (await counted(env, outcome))["regulation"]["files_copied"] == 1
+    for address in (plain, sent):
+        again(library)
+        left_out = (LeftOut(address=address, since=date(2027, 1, 1), reason="It is a menu."),)
+        update = {"leave_out": left_out}
+        without = replace(filing, config=filing.config.model_copy(update=update))
+        await collect(env, without)
+        assert sent not in library.files_asked
 
 
 HTML = {"Content-Type": "text/html; charset=utf-8"}
@@ -656,8 +804,7 @@ async def test_the_run_counts_what_is_copied_and_what_is_not(
 def later(api: GovUk) -> GovUk:
     """A portal of which the first copy has no files. Only the manual changes each day, and no
     other document has its turn in the slow pass of today."""
-    since = NOW - timedelta(days=3)
-    others = set(range(30)) - {(todays_slice(since) + n) % 30 for n in (-1, 0, 1)}
+    others = set(range(30)) - {(todays_slice(NOW) + n) % 30 for n in (-1, 0, 1)}
     api.documents = {MANUAL: api.documents[MANUAL], PAGE: api.documents[PAGE]}
     guidance, old, rule, section, other = paths_in(others, 5, "later")
     api.add(guidance, "statutory_guidance", attachments=[html(PAGE), api.file("a.pdf")])
