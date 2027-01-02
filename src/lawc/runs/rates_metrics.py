@@ -174,7 +174,7 @@ def _state(line: HostRate) -> str:
 
 async def _problems(session: AsyncSession, line: HostRate) -> Mapping[tuple[str, str], int]:
     """The problems per kind and day, with a 0 for a day without: a graph needs every day.
-    Each counts once, unlike in `fetch_slot`, where a 503 that asks for a pause is two signs."""
+    A 503 that asks for a pause is a server error here, and a pause in `fetch_slot`."""
     today = line.now.astimezone(AMSTERDAM).date()
     days = [today - timedelta(days=ago) for ago in range(PROBLEM_DAYS)]
     counts = {(kind, day.isoformat()): 0 for day in days for kind in _KINDS}

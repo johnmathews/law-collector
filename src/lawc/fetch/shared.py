@@ -309,7 +309,7 @@ class SharedPace:
             async def record(session: AsyncSession) -> None:
                 await self._record(session, host, policy, turn, answer)
 
-            if answer.asks_for_less:
+            if answer.asks_to_wait:
                 await self._to_the_end(host, answer, record)
             else:
                 await self._patiently(host, record)
@@ -375,7 +375,7 @@ class SharedPace:
                 recording.cancel()
                 if not stored:
                     logger.error(
-                        "could not record that %s asked for less (%s); the other processes go "
+                        "could not record that %s asked to wait (%s); the other processes go "
                         "on at their rate",
                         host,
                         clean(answer.reason),
@@ -387,9 +387,12 @@ class SharedPace:
         self, session: AsyncSession, host: str, policy: HostPolicy, turn: Turn, answer: Answer
     ) -> None:
         """Count the answer, and do what the rules say about it. The slot is always changed
-        before the host's row, so two processes cannot wait for each other."""
+        before the host's row, so two processes cannot wait for each other.
+
+        A server error that says when to come back is a pause and no strain: the host is waited
+        for, and keeps its rate (docs/fetch-layer.md §3.2)."""
         paused = answer.retry_after is not None and answer.retry_after > 0
-        strain = answer.strain and not self._picks_addresses
+        strain = answer.strain and not paused and not self._picks_addresses
         counted = (
             await session.execute(
                 _COUNT,
@@ -423,24 +426,25 @@ class SharedPace:
                 )
             )
         closes = answer.refused and self._closes_for_everyone(answer)
-        asked_for_less = paused or answer.status == 429
+        asked_for_less = answer.status == 429
         sign = why if asked_for_less else None
         if sign is None and strain:
             sign = await _strain(session, host, now, why)
-        if not (closes or sign is not None or counted.new):
+        if not (closes or paused or sign is not None or counted.new):
             return
 
         row = await locked_host(session, host)
         changes: list[rules.Change] = []
         if closes:
             changes += rules.close(row, policy, now, self._who, why)
-        elif sign is not None:
+        else:
             if answer.retry_after is not None and paused:
                 changes += rules.pause(row, policy, now, answer.retry_after, why)
-            changes += rules.go_back(row, policy, now, sign, asked_for_less=asked_for_less)
-        elif row.trial_since is not None:
-            full = await full_slots(session, row, policy)
-            changes += rules.hold(row, policy, full_slots=full)
+            if sign is not None:
+                changes += rules.go_back(row, policy, now, sign, asked_for_less=asked_for_less)
+            elif row.trial_since is not None:
+                full = await full_slots(session, row, policy)
+                changes += rules.hold(row, policy, full_slots=full)
         record_changes(session, host, now, self._who, changes)
 
     def _closes_for_everyone(self, refusal: Answer) -> bool:

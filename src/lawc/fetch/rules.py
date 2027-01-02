@@ -21,8 +21,8 @@ SETTLE = timedelta(minutes=10)
 """After a change, signs count again after this long, so that one problem counts once."""
 SLOW_FOR = timedelta(hours=1)
 LESS = 80
-"""After a 429 or a `Retry-After` a host is asked at this part of its rate, in percent: the
-owner's rule of 2027-01-01 for every portal."""
+"""After a 429 a host is asked at this part of its rate, in percent: the owner's rule of
+2027-01-01 for every portal. A `Retry-After` without a 429 only pauses it (2027-01-02)."""
 HALF = 50
 """No sign makes a host slower than this part of its rate, in percent."""
 STRAIN_ERRORS = 3
@@ -129,8 +129,8 @@ def go_back(
 ) -> list[Change]:
     """A sign of trouble: end the trial, or lower the rate until an hour has no sign.
 
-    To half. When the host itself `asked_for_less` (a 429 or a `Retry-After`), by a
-    fifth (`LESS`), and by a fifth again at each further sign, but never below half.
+    To half. When the host itself `asked_for_less` (a 429), by a fifth (`LESS`), and by a
+    fifth again at each further sign, but never below half.
 
     A sign within `SETTLE` of a change does not count, so one problem counts once. But a host
     that asked for less and then breaks down goes to half at once."""

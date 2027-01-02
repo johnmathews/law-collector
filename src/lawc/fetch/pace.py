@@ -91,12 +91,13 @@ class Answer:
 
     @property
     def strain(self) -> bool:
-        """A server error or no answer: a sign that the host may be asked too much."""
+        """A server error or no answer: a sign that the host may be asked too much, unless it
+        says when to come back (`retry_after`)."""
         return not self.refused and (self.status is None or self.status >= 500)
 
     @property
-    def asks_for_less(self) -> bool:
-        """The host says itself that it is asked too much: a 429, or a pause to keep."""
+    def asks_to_wait(self) -> bool:
+        """A 429, or a pause to keep: every process has to hear of it."""
         return not self.refused and (self.status == 429 or (self.retry_after or 0) > 0)
 
 

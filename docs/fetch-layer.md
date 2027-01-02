@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([§3.5](../tests/fetch/test_fetch_silence.py), [POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([§3.5](../tests/fetch/test_fetch_silence.py), [POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py), [the shared pace](../tests/runs/test_shared_pace.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -193,17 +193,21 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 | Sign | What happens | How it ends |
 | --- | --- | --- |
 | a bot check, a login page, or a 401, 402 or 403 | the host closes for every process, and an alert goes out | `lawc rates open` |
-| 429, or a `Retry-After` | every process pauses as long as the host asks, and the rate goes back | by itself |
-| at least 3 server errors or requests without an answer, and at least 1 in 5 requests, in this five-minute slot and the one before | the rate goes back | by itself |
+| 429 | the rate goes back, and every process pauses as long as the host asks, if it names a time | by itself |
+| a server error with a `Retry-After`, such as a 502, 503 or 504 | every process pauses as long as the host asks, and the rate stays | by itself |
+| at least 3 other server errors or requests without an answer, and at least 1 in 5 requests, in this five-minute slot and the one before | the rate goes back | by itself |
 
 - **"Goes back" in a trial:** to the last rate that held. The trial ends.
 - **"Goes back" outside a trial,** until an hour has passed without a sign. More signs start the hour again.
-  - **After a 429 or a `Retry-After`:** by 20%. A rate of 60 goes to 48. A further one in that hour takes 20%
+  - **After a 429:** by 20%. A rate of 60 goes to 48. A further one in that hour takes 20%
     off again: 38, then 30. It never goes below half. The owner chose this on 2027-01-01, for every portal.
   - **After server errors or no answers:** to half at once.
 - **After a change, signs count again after 10 minutes,** so one problem counts once. Two always count: a refusal, and
   server errors while the host is slow but above half. Those take it to half at once.
-- **A 503 with a `Retry-After` is a limit, and no server error:** the host says when to come back, so it costs 20%.
+- **A server error with a `Retry-After` is only waited for.** It lowers no rate, ends no trial and is none of the 3 server
+  errors. The owner chose this on 2027-01-02: in the FCA's first copy such answers took the rate from 60 to 30, while
+  the FCA's server was slow by itself. The record keeps the pause and the answer. A `Retry-After` of 0, or a date that
+  has passed, asks for no pause, so that answer is a server error like any other.
 - **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
 - **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
   there, with the reason: a portal may send its visitors to a check on another host.

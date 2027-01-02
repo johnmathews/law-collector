@@ -329,21 +329,23 @@ async def test_a_pause_counts_for_every_run_and_is_waited_out(
     asked, other = make(sessions, clock), make(sessions, clock)
     await ask(asked, BUSY)
     with caplog.at_level(logging.WARNING, logger="lawc.fetch"):
-        assert await ask(other) == 48  # and the rate has gone back by a fifth
+        assert await ask(other) == 60  # at the same rate as before
     assert 1770 < sum(clock.sleeps) <= 1801  # less what the machine itself took
     assert max(clock.sleeps) <= 5  # it keeps looking whether the host is still open
     waits = [r.getMessage() for r in caplog.records if "waiting" in r.getMessage()]
     assert len(waits) == 1  # said once, not every five seconds
     assert re.search(r"HTTP 503.* 90[0-3]\ds left of 10800s", waits[0]), waits[0]
-    assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 48)]
+    assert await events(sessions) == [("paused", 60, 60)]
 
 
 TOO_MANY = answer(429, outcome=FetchOutcome.THROTTLED, reason="HTTP 429")
 
 
-@pytest.mark.parametrize(("reply", "kinds"), [(BUSY, ["paused", "slowed"]), (TOO_MANY, ["slowed"])])
-async def test_a_run_that_is_cancelled_still_records_that_the_host_asks_for_less(
-    sessions: Sessions, reply: Answer, kinds: list[str]
+@pytest.mark.parametrize(
+    ("reply", "expected"), [(BUSY, ("paused", 60, 60)), (TOO_MANY, ("slowed", 60, 48))]
+)
+async def test_a_run_that_is_cancelled_still_records_what_the_host_asks(
+    sessions: Sessions, reply: Answer, expected: tuple[str, int, int]
 ) -> None:
     pace = make(sessions)
     async with pace.slot(HOST, POLICY) as turn:
@@ -352,8 +354,7 @@ async def test_a_run_that_is_cancelled_still_records_that_the_host_asks_for_less
         recording.cancel()
         with pytest.raises(asyncio.CancelledError):
             await recording
-    assert [kind for kind, _, _ in await events(sessions)] == kinds
-    assert ("slowed", 60, 48) in await events(sessions)
+    assert await events(sessions) == [expected]
 
 
 async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
@@ -374,7 +375,7 @@ async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
         assert ended and reporting.cancelled()
         await asyncio.sleep(0.05)
         assert asyncio.all_tasks() == before
-    assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
+    assert f"could not record that {HOST} asked to wait (HTTP 503)" in caplog.text
 
 
 async def test_a_pause_whose_record_is_stopped_too_is_named_in_the_log(
@@ -395,7 +396,7 @@ async def test_a_pause_whose_record_is_stopped_too_is_named_in_the_log(
             task.cancel()
         ended, _ = await asyncio.wait({reporting}, timeout=5)
         assert ended and reporting.cancelled()
-    assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
+    assert f"could not record that {HOST} asked to wait (HTTP 503)" in caplog.text
 
 
 class SlowClock(SkippingClock):
@@ -431,7 +432,7 @@ async def test_a_stop_ends_the_wait_before_the_next_try_to_record_a_pause(
         reporting.cancel()
         ended, _ = await asyncio.wait({reporting}, timeout=5)
         assert ended and reporting.cancelled(), "it still waits for its next try"
-    assert [kind for kind, _, _ in await events(sessions)] == ["paused", "slowed"]
+    assert await events(sessions) == [("paused", 60, 60)]
     assert "could not record" not in caplog.text
 
 
@@ -509,6 +510,61 @@ async def test_strain_soon_after_a_429_halves_the_rate(sessions: Sessions) -> No
     assert await ask(pace) == 30
 
 
+@pytest.mark.parametrize("status", [502, 503, 504])
+async def test_a_server_that_says_when_to_come_back_keeps_its_rate(
+    sessions: Sessions, status: int
+) -> None:
+    """In the FCA's first copy such answers took the rate from 60 to 30, while its server was
+    slow by itself. The record still shows each of them."""
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    for _ in range(5):  # minutes apart: each is a pause of its own
+        assert await ask(pace, answer(status, retry_after=120.0)) == 60
+    assert await ask(pace) == 60
+    assert sum(clock.sleeps) > 5 * 115
+    assert await events(sessions) == [("paused", 60, 60)] * 5
+    async with sessions() as session:
+        slots = list(await session.scalars(select(FetchSlot)))
+        issues = (await session.scalars(select(FetchIssue.status))).all()
+    assert sum(slot.pauses for slot in slots) == 5
+    assert sum(slot.server_errors for slot in slots) == 0
+    assert sum(slot.statuses.get(str(status), 0) for slot in slots) == 5
+    assert issues == [status] * 5
+
+
+async def test_a_429_that_names_a_pause_gets_both(sessions: Sessions) -> None:
+    pace = make(sessions, SkippingClock())
+    await ask(pace, answer(429, outcome=FetchOutcome.THROTTLED, reason="429", retry_after=30.0))
+    assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 48)]
+    assert await ask(pace) == 48
+
+
+async def test_a_pause_hides_no_server_errors_beside_it(sessions: Sessions) -> None:
+    """Three errors without a word still halve the rate, and two with a pause between do not."""
+    pace = make(sessions, SkippingClock())
+    for reply in (answer(500), answer(503, retry_after=1.0), answer(500)):
+        await ask(pace, reply)
+    assert await events(sessions) == [("paused", 60, 60)]
+    await ask(pace, answer(500))
+    assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 30)]
+
+
+async def test_a_server_error_that_asks_for_no_time_is_strain(sessions: Sessions) -> None:
+    """`Retry-After: 0`, or a date that has passed."""
+    pace = make(sessions)
+    for _ in range(3):
+        await ask(pace, answer(503, retry_after=0.0))
+    assert await events(sessions) == [("slowed", 60, 30)]
+
+
+async def test_a_pause_to_the_repair_agent_counts_for_everybody(sessions: Sessions) -> None:
+    await ask(make(sessions, picks_addresses=True), BUSY)
+    clock = SkippingClock()
+    assert await ask(make(sessions, clock)) == 60
+    assert sum(clock.sleeps) > 1770
+    assert await events(sessions) == [("paused", 60, 60)]
+
+
 async def test_errors_of_an_hour_ago_are_no_strain(sessions: Sessions) -> None:
     clock = SkippingClock()
     pace = make(sessions, clock)
@@ -546,6 +602,17 @@ async def test_strain_ends_a_trial_at_the_rate_that_held(sessions: Sessions) -> 
         assert await ask(pace, answer(502)) == 75
     assert await ask(pace) == 60
     assert await events(sessions) == [("trial_ended", 75, 60)]
+
+
+async def test_a_pause_does_not_end_a_trial(sessions: Sessions) -> None:
+    since = datetime.now(UTC) - timedelta(hours=2)
+    await put(sessions, rate_per_minute=75, held_per_minute=60, trial_since=since, changed_at=since)
+    pace = make(sessions, SkippingClock())
+    for _ in range(4):
+        assert await ask(pace, answer(503, retry_after=30.0)) == 75
+    assert await ask(pace) == 75
+    assert (await row(sessions)).trial_since == since
+    assert {kind for kind, _, _ in await events(sessions)} == {"paused"}
 
 
 @pytest.mark.parametrize(("full", "held"), [(287, 60), (288, 75)])
