@@ -43,7 +43,7 @@ format: ## Fix lint findings that ruff can fix, and format the code
 	uv run ruff format .
 
 test: ## Run the tests with coverage, across every CPU (pytest-xdist)
-	uv run pytest -n auto
+	uv run pytest -n auto $(PYTEST_ARGS)
 
 test-serial: ## Run the tests in one process (easier to debug)
 	uv run pytest
