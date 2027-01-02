@@ -1,6 +1,6 @@
 # Law topics: what each document is about
 
-**Status:** approved by the owner on 2027-01-02. Nothing is built yet. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the scores](../../tests/scripts/test_topic_scores.py), [the research](../research/law-topics.md)). **Supersedes:** [topics from the publishers' values](../archive/270101-law-topics-from-publishers.md).
+**Status:** approved by the owner on 2027-01-02. The list, the rule and the client for Jev are built (T1), and nothing runs them yet. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the rule and the client](../../tests/topics/test_topics_rule.py), [the research](../research/law-topics.md)). **Supersedes:** [topics from the publishers' values](../archive/270101-law-topics-from-publishers.md).
 
 > Purpose
 >
@@ -74,8 +74,8 @@ question, at most 1.
 2. Then each topic with evidence of 0.90 or more, highest first.
 3. At most three in all. A document can have none.
 
-`topics_from_jev` in `scripts/topic_scores.py` is this rule. The worker gets the same function, tested against the same
-960 answers.
+`topics_of` in `src/lawc/topics/rule.py` is this rule, and its tests run it over the 960 saved answers. `scripts/topic_scores.py`
+has a copy of its own, because it runs without the package.
 
 ## 4. When Jev is asked
 
@@ -125,8 +125,8 @@ All names and waiting times are proposals.
 - **Caps, a proposal:** $5 a month for the job and $40 for one fill, as settings. At a cap the job stops and the owner gets an alert.
 - **Switch:** topics are off until the key is set and a source is named in the settings.
 - **Key:** a file that only the worker reads, from the home server's vault.
-- **Overloaded or over the limit (`429`, `529`):** wait as the answer says, and try again. After six tries the document waits for
-  the next hour.
+- **Overloaded or over the limit (`429`, `529`):** wait as the answer says, and try again. After six tries, with at most a minute
+  between them, the document waits for the next hour.
 - **Key refused or credit gone:** the job stops and the owner gets an alert. Documents keep the topics they have.
 - **An answer with another model id or a missing topic** is not stored.
 - **The text is untrusted.** Jev returns only probabilities for the 31 topics, so a text that tries to give orders can at
@@ -146,7 +146,7 @@ given are right.
 
 | Unit | What | Needs |
 | --- | --- | --- |
-| T1 | the list and the rule in `src/lawc/topics/`, the client for Jev, both tested on the saved answers | nothing |
+| T1 | **built 2027-01-02:** the list (`model.py`), the rule (`rule.py`) and the client for Jev (`jev.py`) in `src/lawc/topics/` | nothing |
 | T2 | the two tables, the job, `lawc topics fill` and `apply`, settings, caps, metrics and the alert | T1, a migration |
 | T3 | the key on the home server, the fill, and the first check of section 8 | T2, a deploy, the owner's go for the vault |
 | T4 | API: `topics`, `GET /v1/topics`, the filters, and their docs | T2 |
