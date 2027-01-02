@@ -153,7 +153,7 @@ def _text_wrong(item: Item) -> list[str]:
     return [*lines, *(f"- {part}" for part in parts)]
 
 
-def _text_item(item: Item) -> str:
+def text_item(item: Item) -> str:
     """The questions stand before their answers, and each list below its question."""
     lines = [item.title, f"  {item.when}"]
     wrong = _text_wrong(item)
@@ -184,6 +184,6 @@ def text(email: Email) -> str:
     ):
         if items:
             first = [f"{title}\n{email.where}"] if items is email.needs and email.where else [title]
-            parts.append("\n\n".join([*first, *(_text_item(item) for item in items)]))
+            parts.append("\n\n".join([*first, *(text_item(item) for item in items)]))
     parts.append(FOOTER)
     return "\n\n".join(parts) + "\n"

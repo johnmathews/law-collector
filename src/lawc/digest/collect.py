@@ -37,6 +37,7 @@ from lawc.db.models.fetch import FetchHost
 from lawc.db.models.first_batch import FirstBatchRelease
 from lawc.db.models.healer import Incident, IncidentState
 from lawc.db.models.missing import MissingVersion
+from lawc.db.models.repair_note import RepairNote
 from lawc.db.repository import expression_is_visible
 from lawc.digest.facts import (
     AMSTERDAM,
@@ -50,6 +51,7 @@ from lawc.digest.facts import (
     IncidentFact,
     MissedRun,
     MissingDocument,
+    NoteFact,
     RunFact,
     SourceInfo,
     Why,
@@ -1071,6 +1073,22 @@ async def _as_the_tables_say(
     return replace(alerts, found=tuple(found))
 
 
+async def read_notes(
+    session: AsyncSession, sources: Iterable[str], at: datetime
+) -> tuple[NoteFact, ...]:
+    """What was said about repairs by then, the newest first."""
+    rows = await session.execute(
+        select(Source.key, RepairNote)
+        .join(RepairNote, RepairNote.source_id == Source.id)
+        .where(Source.key.in_(sources), RepairNote.said_at <= at)
+        .order_by(RepairNote.said_at.desc(), Source.key, RepairNote.about)
+    )
+    return tuple(
+        NoteFact(key, row.about, row.who, row.what, row.said_at, row.live_at or row.live_on)
+        for key, row in rows
+    )
+
+
 async def collect(
     sessions: async_sessionmaker[AsyncSession],
     sources: Iterable[RegisteredSource],
@@ -1111,6 +1129,7 @@ async def collect(
                 .where(Source.key.in_(by_key), FirstBatchRelease.released_at <= at)
             )
         )
+        notes = await read_notes(session, by_key, at)
         if live:
             alerts = await _as_the_tables_say(session, by_key.values(), alerts, at)
     return Facts(
@@ -1130,5 +1149,6 @@ async def collect(
         queued=queued,
         healer_enabled=healer_enabled,
         batch_released=batch_released,
+        notes=notes,
         last_sent=last_sent,
     )

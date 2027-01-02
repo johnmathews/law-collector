@@ -360,16 +360,16 @@ def test_each_document_is_a_link_and_no_id_for_machines_is_to_be_read() -> None:
     page.feed(html(email))
     links = [attrs["href"] for tag, attrs in page.tags if tag == "a"]
     assert links == [
-        "https://wetten.overheid.nl/BWBR0030197",
-        "https://zoek.officielebekendmakingen.nl/stcrt-2026-46054.html",
         f"https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELLAR:{ID}",
         "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32027R0012",
+        "https://wetten.overheid.nl/BWBR0030197",
+        "https://zoek.officielebekendmakingen.nl/stcrt-2026-46054.html",
     ]
     plain = text(email)
     for read in (email.subject, " ".join(page.words), plain):
         assert not has_id(read)
     assert "a document without a number is not needed" in plain
-    assert [link for link in links if f"\n      {link}\n" in plain] == [*links[:2], links[3]]
+    assert [link for link in links if f"\n      {link}\n" in plain] == links[1:]
     assert "\n    - An EU document without a number.\n" in plain
 
 

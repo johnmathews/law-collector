@@ -91,6 +91,12 @@ Sources:
     lawc digest preview [--at TIME] --out DIR
                                  write the daily email to two files, and send nothing
                                  (docs/daily-email.md §8)
+    lawc notes add <source> <about> --who NAME --what TEXT [--live TIME] [--dry-run]
+                                 say in the daily email who repairs an open problem, and
+                                 when that goes live (docs/daily-email.md §2.3)
+    lawc notes list              every note, and whether the email shows it now
+    lawc notes remove <source> <about>
+                                 take a note away
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
                                  publishes it (docs/operations.md §2)
@@ -115,9 +121,10 @@ that cannot count or be compared or that is for backfill only in `lawc run`, a r
 not held or that a new source's first batch has no room for, a `batch release` that is
 refused, a run already judged for `runs cancel`, a published one for `runs close`, a
 `check-texts --right` with nothing open, a run `reparse` or `--reuse-run` refuses, a copy
-`read-copies` refuses, a backfill of a source that only keeps copies, `keys demo` without
-LAWC_ENV=local, an account command refused: a taken email, an unknown one, a password too
-short or typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the source is
+`read-copies` refuses, a note that the daily email would not show, a backfill of a source
+that only keeps copies, `keys demo` without LAWC_ENV=local, an account command refused: a
+taken email, an unknown one, a password too short or typed differently twice, `accounts demo`
+without LAWC_ENV=local); 3 the source is
 busy (a run is in progress or already queued); 143 `run`, `backfill` or `compare` was
 stopped by SIGTERM.
 """
@@ -177,8 +184,8 @@ from lawc.collectors.scaffold import ScaffoldError, scaffold_source
 from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
+from lawc.digest.cli import add_notes_parser, run_digest, run_notes
 from lawc.digest.cli import add_parser as add_digest_parser
-from lawc.digest.cli import run_digest
 from lawc.fetch import Clock, Fetcher, FetchError
 from lawc.fetch.errors import PortalKeyError
 from lawc.fetch.keys import portal_keys
@@ -549,6 +556,7 @@ def _parser() -> argparse.ArgumentParser:
     add_rates_parser(commands)
     add_agent_parser(commands)
     add_digest_parser(commands)
+    add_notes_parser(commands)
     keys = commands.add_parser("keys", help="issue, list and revoke API keys")
     key_commands = keys.add_subparsers(dest="keys_command", required=True)
     create = key_commands.add_parser("create", help="issue a key; it is printed once")
@@ -1783,6 +1791,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await run_agent(args, settings, _error)
     if args.command == "digest":
         return await run_digest(args, settings, load_registry(), _error)
+    if args.command == "notes":
+        return await run_notes(args, settings, load_registry(), _error)
     if args.command == "rates":
         return await run_rates(args, settings, load_registry(), _error)
     if args.command == "keys":

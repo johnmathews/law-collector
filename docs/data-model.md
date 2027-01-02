@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`; `0017` adds `repair_note`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -229,6 +229,7 @@ database.
 | `raw_snapshot` | Original bytes in Garage | Key `sha256` (lowercase hex); `blob_key` unique |
 | `fetch_copy` | What a portal answered to each request of a run that only keeps daily copies ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)): `request_key` (the request in one form, [which](collectors.md#66-keeping-daily-copies-without-publishing-collect_only); not always as in `fetch_state.url`), `outcome`, `status` (NULL: no answer came), `raw_sha256` (the file; NULL when the answer has none), `media_type`, `fetched_at`, `final_url` (where a redirect ended; NULL without one) | Key (`run_id`, `request_hash`), the key's MD5, which Postgres computes: a request has one row in a run. `raw_sha256` a foreign key, so a file that a copy names keeps its row. About 310 bytes a row with its index, 0.5 GB for 1.6 million; runs that publish write none |
 | `first_batch_release` | The owner's word that the first batch of a new source is right ([pipeline §2.2](pipeline.md#22-the-first-batch-of-a-new-source)): `run_id` (the run that published it), `works` (how many documents were public), `released_by`, `why`, `released_at`. Only `lawc batch release` writes it | Key `source_id`, so one for each source; `works` above 0; `released_by` and `why` not blank |
+| `repair_note` | Who repairs an open problem of the daily email ([daily email §2.3](daily-email.md#23-who-repairs-it-and-when)): `about` (a document or law, a cause, or `daily`), `who`, `what`, `live_at` (a time) or `live_on` (a day), `said_at`. Only `lawc notes` writes it | Key (`source_id`, `about`); never both `live_at` and `live_on`; `about`, `who` and `what` not blank |
 | `work` | Jurisdiction, native key, type | (`source_id`, `native_id`) unique |
 | `identifier_alias` | Other identifiers per work | (`scheme`, `value`) unique; no shape check |
 | `expression` | Language, the four kinds of date, provenance | (`work_id`, `language`, `native_id`) unique; language a lowercase ISO 639 code; ends after starts |
