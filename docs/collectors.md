@@ -945,8 +945,8 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
   stored metadata of its time (below). Otherwise the command exits `2`, names the documents and
   writes nothing.
 - **Only the text changes.** The provisions come from the parser, with the list of those that a
-  later act deleted (`deleted` in the expression's metadata, `eu_cellar`). Every other field of the
-  document and its work keeps its published value, and no alias is added. Where the parser reads
+  later act deleted (`deleted` in the expression's metadata, `eu_cellar`) and the word that the text has signs
+  (`marked_changes`, `nl_op`). Every other field of the document and its work keeps its published value, and no alias is added. Where the parser reads
   such a field differently, the difference is counted and named (`kept`, `kept_in`): a title
   that a parser fix would change needs another way. Aliases are not compared.
 - **The metadata.** The parser needs the source's metadata of the work, and the published rows
@@ -979,7 +979,8 @@ documents again.
 
 **Collectors.** It needs `DescribesFromStorage` (`collectors/base.py`): `described_works` says
 which works a stored answer describes, and `described_documents` makes their references from
-it. Only eu_cellar has it ([eu_cellar §4.5](sources/eu-cellar.md#45-correcting-published-documents-w59)).
+it. eu_cellar has it ([eu_cellar §4.5](sources/eu-cellar.md#45-correcting-published-documents-w59)), and nl_op
+([nl_op §4.3](sources/nl-op.md#43-correcting-published-documents)).
 
 ### 6.5 The look-back
 

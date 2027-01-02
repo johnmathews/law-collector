@@ -510,7 +510,7 @@ def _parser() -> argparse.ArgumentParser:
         "--expressions",
         metavar="FILE",
         help="read these published documents again: one `expression.native_id` a line, or - "
-        "for standard input; the run is always held for `lawc release` (eu_cellar)",
+        "for standard input; the run is always held for `lawc release` (eu_cellar, nl_op)",
     )
     reparse.add_argument(
         "--all",

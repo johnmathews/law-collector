@@ -767,8 +767,8 @@ async def test_a_document_its_metadata_no_longer_gives_is_a_named_failure(
     it would be a second copy beside the wrong one."""
     real = EuCellarCollector.described_documents
 
-    async def without_dutch(collector: EuCellarCollector, works: Any) -> Any:
-        found = await real(collector, works)
+    async def without_dutch(collector: EuCellarCollector, works: Any, *, url: str) -> Any:
+        found = await real(collector, works, url=url)
         dutch = [ref for ref in found if ref.expression_native_id == NL]
         elsewhere = [ref.model_copy(update={"native_id": "another"}) for ref in dutch if moved]
         return [ref for ref in found if ref not in dutch] + elsewhere

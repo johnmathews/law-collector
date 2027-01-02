@@ -81,6 +81,7 @@ MAX_NAMED_WORKS = 100  # of one run: one SRU query and two downloads each
 IDENTIFIER = re.compile(r"[a-z]+(-[0-9A-Za-z]+)+")
 """A publication's identifier: `stcrt-2026-46054`, `kst-36625-1`, `kst-CLXXV-A`. No
 character of it means something in a query."""
+METADATA_FILE = ["metadata", "metadata.xml"]  # under <collection>/<group>/<id>/<version>/
 UNKNOWN_REASON = "unknown"  # of a named publication: SRU has no record of it
 ALL_NAMES = tuple(collection.publication_name for collection in IN_SCOPE.values())
 # Why a `Verwijderd` was not withdrawn: the XML is still served (a replacement caught
@@ -89,6 +90,16 @@ ALL_NAMES = tuple(collection.publication_name for collection in IN_SCOPE.values(
 WITHDRAWAL_UNCONFIRMED = "withdrawal_unconfirmed"
 WITHDRAWAL_CHECK_FAILED = "withdrawal_check_failed"
 SERVED = (FetchOutcome.OK, FetchOutcome.NOT_MODIFIED)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Place:
+    """Where the repository keeps a publication."""
+
+    collection: str
+    group: str
+    identifier: str
+    version: str
 
 
 class NlOpCollector(BaseCollector):
@@ -443,12 +454,47 @@ class NlOpCollector(BaseCollector):
             raise CollectorError(msg)
         snapshot = await self.http.snapshot(ref)
         url = self._repository(
-            f"{collection}/{group}/{ref.native_id}/{version}/metadata/metadata.xml"
+            "/".join((collection, group, ref.native_id, version, *METADATA_FILE))
         )
         fetched = await self.http.get(url)
         metadata: list[list[str]] = parse_metadata(fetched.require_body())
         hints = {**ref.hints, "metadata": metadata}
         return dataclasses.replace(snapshot, ref=ref.model_copy(update={"hints": hints}))
+
+    # `lawc.runs.correct.DescribesFromStorage`: published documents are read again from storage.
+
+    def work_of(self, expression_native_id: str) -> str:
+        return expression_native_id  # a publication is one document
+
+    def described_works(self, url: str) -> Sequence[str]:
+        """The publication whose metadata record has this URL."""
+        place = self._metadata_place(url)
+        return [] if place is None else [place.identifier]
+
+    async def described_documents(self, works: Sequence[str], *, url: str) -> list[DocRef]:
+        """The publication of a stored metadata record, as `fetch` leaves its reference."""
+        place = self._metadata_place(url)
+        if place is None or skip_reason(place.collection) is not None:
+            return []
+        fetched = await self.http.get(url)
+        metadata: list[list[str]] = parse_metadata(fetched.require_body())
+        ref = self._document(
+            place.collection, place.group, place.identifier, place.version, SRU, None
+        )
+        hints = {**ref.hints, "metadata": metadata}
+        return [ref.model_copy(update={"hints": hints})] if place.identifier in works else []
+
+    def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
+        del body  # a publication is always the same XML file
+        return ref
+
+    def _metadata_place(self, url: str) -> "_Place | None":
+        prefix = self._repository("")
+        parts = url.removeprefix(prefix).split("/")
+        # <collection>/<group>/<identifier>/<version>/metadata/metadata.xml
+        if not url.startswith(prefix) or len(parts) != 6 or parts[4:] != METADATA_FILE:
+            return None
+        return _Place(*parts[:4]) if all(parts) else None
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
         """Never None: a file that declares nothing is named too (`schema_version`), so

@@ -8,10 +8,12 @@ person releases it (`lawc release`), and only then does the text change, all in 
 
 - **No request leaves.** The run has the re-parse's transport (`StoredResponses`), which has no
   network code. It writes no `fetch_state`, no raw file and no raw file row.
-- **Only the text changes.** A correction takes the provisions from the parser, with the list of
-  those that a later act deleted (`DELETED_KEY`). Every other field of the document and its work
-  comes from the published rows, and it adds no alias. Where the parser reads another field
-  differently, the published value is kept, and the difference is counted and named (`kept`).
+- **Only the text changes.** A correction takes the provisions from the parser, with what its
+  metadata says of the text itself (`OF_THE_TEXT`): the list of those that a later act deleted,
+  and whether the text has signs around removed and new words. Every other field of the document
+  and its work comes from the published rows, and it adds no alias. Where the parser reads
+  another field differently, the published value is kept, and the difference is counted and
+  named (`kept`).
 - **The source's metadata** of the work is needed to parse at all. Its answers are stored, one
   for each question: a document is read with the newest answer about its work that was stored
   before the run that published it had finished. It need not be the one it was published with
@@ -57,6 +59,7 @@ from lawc.db.models import Expression, FetchState, Run, RunKind, Source, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.repository import expression_is_visible
 from lawc.fetch.metrics import FetchMetrics
+from lawc.marked_text import MARKED_CHANGES
 from lawc.pipeline.service import run_pipeline
 from lawc.pipeline.verdicts import CORRECTS, VerdictProvider
 from lawc.runs.reparse import (
@@ -72,6 +75,9 @@ from lawc.runs.reparse import (
 from lawc.runs.service import DocumentUnavailableError, RunEnvironment
 
 log = logging.getLogger("lawc.runs.correct")
+
+OF_THE_TEXT = (DELETED_KEY, MARKED_CHANGES)
+"""The keys of an expression's metadata that belong to its text, and change with it."""
 
 ID_BATCH = 1000
 """How many document ids one query names."""
@@ -189,7 +195,7 @@ class CorrectedDocuments(BaseCollector):
         for answer, names in self.plan.answers:
             described = {
                 ref.expression_native_id: ref
-                for ref in await self.stored.described_documents(answer.works)
+                for ref in await self.stored.described_documents(answer.works, url=answer.url)
             }
             for name in names:
                 ref = described.get(name)
@@ -231,10 +237,13 @@ class CorrectedDocuments(BaseCollector):
         if different := _differences(document, published):
             self.plan.kept[name] = different
         self.plan.read.add(name)
-        expression = {**published.expression}
-        if DELETED_KEY in document.expression.metadata:  # what is gone belongs to the text
-            deleted = document.expression.metadata[DELETED_KEY]
-            expression["metadata"] = {**expression["metadata"], DELETED_KEY: deleted}
+        # What is gone, and whether the text has signs, belongs to the text.
+        read = document.expression.metadata
+        of_the_text = {key: read[key] for key in OF_THE_TEXT if key in read}
+        before = published.expression["metadata"]
+        if MARKED_CHANGES not in read:
+            before = {key: value for key, value in before.items() if key != MARKED_CHANGES}
+        expression = {**published.expression, "metadata": {**before, **of_the_text}}
         return document.model_copy(
             update={
                 "work": document.work.model_copy(update={**published.work, "aliases": ()}),
@@ -279,7 +288,7 @@ def _differences(document: NormalizedDocument, published: _Fields) -> list[str]:
 
     def same(name: str, new: Any, old: Any) -> bool:
         if name == "metadata":  # the run adds the integrity of a download
-            apart = {INTEGRITY_KEY: None, DELETED_KEY: None}  # and the text's own list is taken
+            apart = dict.fromkeys((INTEGRITY_KEY, *OF_THE_TEXT))  # and the text's own are taken
             return {**new, **apart} == {**old, **apart}
         return bool(new == old)
 
