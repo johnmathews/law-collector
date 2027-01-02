@@ -615,8 +615,8 @@ A source with `collect_only = true` in its `source.toml` is asked every day and 
 ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)). Clients do not see it
 until its copies are read. It is for a portal that gives no earlier text: what changes between two copies is lost.
 
-**Start.** A first copy can take days, and the worker makes one run at a time: there it would hold up the daily runs of
-every other source. So make it beside the worker, and only then put the source on its schedule:
+**Start.** A first copy can take days, and the worker makes one run at a time: there it would have to take turns with the
+runs of every other source, up to 90 minutes each. So make it beside the worker, and only then put the source on its schedule:
 
 1. Merge the source with `collect_only = true` and `enabled = false`, and deploy it.
 2. Make the first copy in a container of its own, which a deploy leaves alone:
@@ -635,7 +635,9 @@ every other source. So make it beside the worker, and only then put the source o
 
 **The alert "daily copy missed"** says that there is no complete copy for 30 hours. The worker has tried again
 by then: three times, or until midnight when each try takes more than about 80 minutes, as at a portal that answers only
-its list. Act on the same day:
+its list. It does not come while today's copy takes turns with
+the other runs ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) and yesterday's was
+complete. Act on the same day:
 
 1. `lawc rates` shows whether the portal is closed. Look at its page first, then open it (§2.1).
 2. `lawc-prod run <source>` goes on from today's run, and asks only for the lists, what is missing, and what came back

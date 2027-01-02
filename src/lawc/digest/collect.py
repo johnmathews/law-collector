@@ -59,9 +59,9 @@ from lawc.digest.names import has_id, label, law_of, named
 from lawc.health.known_again import START_MOVED, UNPUBLISHED
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import COPIES, READ_COPIES, WORKS, day_in
+from lawc.runs.copies import COPIES, GAVE_WAY, READ_COPIES, WORKS, day_in
 from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large, tried_before
-from lawc.runs.jobs import run_lock_held
+from lawc.runs.jobs import run_lock_held, sources_in_the_queue
 from lawc.runs.look_back import REMEMBER_LONGER
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import NO_ANSWER, SHORT, STARTS_LATE, on_primary_route
@@ -184,7 +184,8 @@ def _copy(row: Row[*tuple[Any, ...]], source: RegisteredSource) -> CopyFact | No
     why = tuple(row.copies.get("why") or ())
     failed = tuple(dict.fromkeys(each["native_id"] for each in row.failed_in_copy or ()))
     day = day_in(source, row.started_at)
-    return CopyFact(bool(row.copies.get("complete")), day, why, failed)
+    complete = bool(row.copies.get("complete"))
+    return CopyFact(complete, day, why, failed, gave_way=GAVE_WAY in why)
 
 
 def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None) -> RunFact:
@@ -1084,6 +1085,7 @@ async def collect(
         )
         records = tuple(_incident(row, at) for row in incidents)
         closed = await _closed(session, at) if live else ()
+        queued = await sources_in_the_queue(session) if live else frozenset(by_key)
         batch_released = frozenset(
             await session.scalars(
                 select(Source.key)
@@ -1107,6 +1109,7 @@ async def collect(
         closed=closed,
         closed_known=live,
         scheduled=scheduled,
+        queued=queued,
         healer_enabled=healer_enabled,
         batch_released=batch_released,
         last_sent=last_sent,

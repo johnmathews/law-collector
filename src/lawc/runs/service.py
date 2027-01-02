@@ -113,7 +113,7 @@ from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
 from lawc.fetch.silence import NO_ANSWER, RUN_SILENCE
 from lawc.runs.cancel import RunCancelledError
-from lawc.runs.copies import COPIES, READ_COPIES, Copying, start_after_copies
+from lawc.runs.copies import COPIES, READ_COPIES, Copying, GaveWayError, start_after_copies
 from lawc.runs.failures import (
     BLANK_FIELD,
     PARSE_STAGES,
@@ -1325,6 +1325,8 @@ async def run_source(
             await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
             status, error, ending = RunStatus.CANCELLED, "cancelled", stop
+        except GaveWayError as turn_over:  # only a run that keeps copies raises it
+            status, error = RunStatus.CANCELLED, str(turn_over)
         except Exception as caught:
             status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})

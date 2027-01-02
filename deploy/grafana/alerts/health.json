@@ -1101,7 +1101,7 @@
               "datasourceUid": "cethp6u3gnwg0b",
               "model": {
                 "editorMode": "code",
-                "expr": "(time() - (max by (source) (max_over_time(lawc_source_last_copy_timestamp_seconds[10m])) or max by (source) (max_over_time(lawc_source_copies_since_timestamp_seconds[10m])))) / 3600",
+                "expr": "(time() - (max by (source) (max_over_time(lawc_source_last_copy_timestamp_seconds[10m])) or max by (source) (max_over_time(lawc_source_copies_since_timestamp_seconds[10m])))) / 3600 unless on (source) max by (source) (max_over_time(lawc_source_copy_takes_turns[10m]))",
                 "instant": true,
                 "intervalMs": 1000,
                 "legendFormat": "__auto",
@@ -1161,7 +1161,7 @@
           },
           "annotations": {
             "summary": "{{ $labels.source }}: no complete copy for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} h (limit 30 h). We only keep daily copies of this source, and its portal does not serve an earlier day again: what it changes before the next copy is lost. Today, run `lawc run {{ $labels.source }}`: it goes on from today's run, and says what is missing",
-            "description": "Hours since the source's last complete copy ended (lawc_source_last_copy_timestamp_seconds), or before its first one since its first run started (lawc_source_copies_since_timestamp_seconds). A copy is not complete when a request got no answer, a document failed or the run was cut short. The worker tries an incomplete one again on the same day, three times at most, so this comes after its last try. A first copy that takes more than 30 hours raises it once. It resolves with the next complete copy. law-collector docs/operations.md section 2.4."
+            "description": "Hours since the source's last complete copy ended (lawc_source_last_copy_timestamp_seconds), or before its first one since its first run started (lawc_source_copies_since_timestamp_seconds). A copy is not complete when a request got no answer, a document failed or the run was cut short. The worker tries an incomplete one again on the same day, three times at most, so this comes after its last try. It does not come while today's copy takes turns with the other runs and yesterday's was complete. A first copy that takes more than 30 hours raises it once. It resolves with the next complete copy. law-collector docs/operations.md section 2.4."
           },
           "notification_settings": {
             "receiver": "Pushover",

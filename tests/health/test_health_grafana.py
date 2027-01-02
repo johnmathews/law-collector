@@ -296,7 +296,8 @@ def test_the_copy_alert_fires_after_one_missed_day(
     [query] = _queries(rule)
     figures = ("lawc_source_last_copy_timestamp_seconds", LAST_RESORT)
     either = " or ".join(f"max by (source) (max_over_time({name}[10m]))" for name in figures)
-    assert query == f"(time() - ({either})) / 3600"
+    turns = "max by (source) (max_over_time(lawc_source_copy_takes_turns[10m]))"
+    assert query == f"(time() - ({either})) / 3600 unless on (source) {turns}"
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
     [condition] = threshold["conditions"]
     assert condition["evaluator"] == {"params": [30], "type": "gt"}

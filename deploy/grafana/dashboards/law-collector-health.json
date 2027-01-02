@@ -1421,7 +1421,7 @@
       "id": 27,
       "type": "table",
       "title": "Copied, not published",
-      "description": "Sources that we collect every day before we can read their files. Each answer of the portal is kept, nothing is published, and clients do not see the source. Last complete copy: when it ended. A copy is complete when every request got an answer; after 30 hours without one comes an alert. None since: when the first run started of a source that has no complete copy yet. Requests without an answer: of the latest run. Requests and new files: how much the copies grew in the last 14 days. lawc read-copies <source> reads the copies when the source has its reader. Empty when every source publishes.",
+      "description": "Sources that we collect every day before we can read their files. Each answer of the portal is kept, nothing is published, and clients do not see the source. Last complete copy: when it ended. A copy is complete when every request got an answer; after 30 hours without one comes an alert. None since: when the first run started of a source that has no complete copy yet. Today's copy: filled while it gave way to other runs after 90 minutes and goes on after them. Requests without an answer: of the latest run. Requests and new files: how much the copies grew in the last 14 days. lawc read-copies <source> reads the copies when the source has its reader. Empty when every source publishes.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1453,6 +1453,18 @@
           "expr": "max by (name) (max by (source) (lawc_source_copies_since_timestamp_seconds{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info)) * 1000",
           "legendFormat": "",
           "refId": "since",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_copy_takes_turns{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "turns",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1509,13 +1521,15 @@
               "name": 0,
               "Value #last": 1,
               "Value #since": 2,
-              "Value #failed": 3,
-              "Value #requests": 4,
-              "Value #bytes": 5
+              "Value #turns": 3,
+              "Value #failed": 4,
+              "Value #requests": 5,
+              "Value #bytes": 6
             },
             "renameByName": {
               "Value #last": "last complete copy",
               "Value #since": "none since",
+              "Value #turns": "today's copy",
               "Value #failed": "requests without an answer",
               "Value #requests": "requests in 14 days",
               "Value #bytes": "new files in 14 days",
@@ -1574,6 +1588,28 @@
               {
                 "id": "unit",
                 "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "today's copy"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "goes on after other runs",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
               }
             ]
           }

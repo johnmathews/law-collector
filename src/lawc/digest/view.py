@@ -12,7 +12,7 @@ from lawc.db.models import RunKind
 from lawc.digest.commands import WHERE, on_the_server
 from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo, day_before, day_name
 from lawc.digest.names import without_ids
-from lawc.digest.problems import SERVER, Problem, problems
+from lawc.digest.problems import SERVER, Problem, problems, takes_turns
 from lawc.product import PRODUCT
 
 MOST_NEEDS = 3
@@ -203,6 +203,8 @@ def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
     if source.copies:
         if acting:
             return Line(State.ACT, source.name, _red(acting, facts.at))
+        if not still and takes_turns(facts, source.key):
+            still = "not done yet, goes on after other runs"
         return _copied(source, facts, still, wrong=wrong)
     last = max(ends[True], default=None)
     # Always a day: after days without an email the period is longer, and a run of days ago is

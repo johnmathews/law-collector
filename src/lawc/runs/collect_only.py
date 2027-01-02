@@ -6,22 +6,27 @@ source is collected every day before its reader exists: `collect` runs `run_sour
 `lawc.runs.read_copies` reads the copies when the source has its reader.
 
 A run goes on from a run before it that is not complete, and `again_in` says when the worker tries
-an incomplete one again. docs/collectors.md §6.6.
+an incomplete one again. In the worker it takes turns with the other runs (`TURN`).
+docs/collectors.md §6.6.
 """
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from itertools import takewhile
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from croniter import croniter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, Source
 from lawc.db.models.copies import FetchCopy
-from lawc.runs.copies import COPIES, Copy, Copying, copies_of, day_in
+from lawc.runs.copies import COPIES, GAVE_WAY, Copy, Copying, copies_of, day_in, start_of
 from lawc.runs.service import (
     RunEnvironment,
     RunOutcome,
@@ -32,6 +37,10 @@ from lawc.runs.service import (
 )
 
 log = logging.getLogger("lawc.runs")
+
+TURN = timedelta(minutes=90)
+"""So long a copy holds the worker, which makes one run at a time. Then it ends between two
+documents and is queued again, behind the runs that wait. A slow portal can need a whole day."""
 
 
 class CollectOnlyError(ValueError):
@@ -48,6 +57,11 @@ class CopyOutcome:
     @property
     def complete(self) -> bool:
         return bool(self.copies["complete"])
+
+    @property
+    def gave_way(self) -> bool:
+        """Whether its turn was over before it was done."""
+        return GAVE_WAY in self.copies["why"]
 
     def summary(self) -> dict[str, Any]:
         """As JSON-ready values (the CLI prints them; the job returns them)."""
@@ -71,12 +85,14 @@ async def collect(
     since: datetime | None = None,
     route: str | None = None,
     reuse_run: int | None = None,
+    turn: timedelta | None = None,
 ) -> CopyOutcome:
     """Run `source` once and keep each answer. Nothing is published.
 
     `since` and `route` are `run_source`'s. `reuse_run` names a run to go on from; without it the
-    run decides that itself (`_to_go_on_from`). Raises CollectOnlyError, and what `run_source`
-    raises, before anything is written.
+    run decides that itself (`_to_go_on_from`). `turn` ends the run after that time, for the
+    worker; not one with a later start than was due, as nothing goes on from it. Raises
+    CollectOnlyError, and what `run_source` raises, before anything is written.
     """
     if not source.config.collect_only:
         msg = (
@@ -103,7 +119,10 @@ async def collect(
             primary=chosen == _primary(source),
             first_copy=_is_first(had),
             goes_on_from=before.runs if before is not None else (),
-            began=before.began if before is not None else None,
+            began=_began(source, before, first_copy=_is_first(had)),
+            turn=turn if since is None or since <= due else None,
+            turns=_turns_before(had, before) if turn is not None else (),
+            clock=env.clock,
         )
         if before is not None:
             log.info(
@@ -123,7 +142,14 @@ async def collect(
             held=lock,
         )
     outcome = CopyOutcome(run, copies.stats)
-    if not outcome.complete:
+    if outcome.gave_way:
+        log.info(
+            "run %d gave way: its turn was over before the copy of %s was done",
+            run.run_id,
+            source.key,
+            extra={"source": source.key, "run_id": run.run_id},
+        )
+    elif not outcome.complete:
         log.warning(
             "the copy that run %d made of %s is not complete: %s",
             run.run_id,
@@ -151,6 +177,23 @@ def _is_late(copy: Copy, due: datetime) -> bool:
 def _is_first(had: list[Copy]) -> bool:
     """Whether the source still has to get its first complete copy."""
     return not any(copy.complete for copy in had)
+
+
+def _began(source: RegisteredSource, before: Copy | None, *, first_copy: bool) -> datetime | None:
+    """When the copy began that goes on from `before`, or None for one that begins now.
+
+    `before` can have run over midnight, and only what it got since then counts for today. So
+    today's copy began at midnight, or what is asked by the day would be that of yesterday."""
+    if before is None or first_copy:
+        return before.began if before is not None else None
+    return max(before.began, start_of(source, day_in(source, datetime.now(UTC))))
+
+
+def _turns_before(had: list[Copy], before: Copy | None) -> list[int]:
+    """The runs that gave way one after the other, up to `before`, which the next one goes on
+    from."""
+    gave_way = {copy.run_id: copy.gave_way for copy in had}
+    return list(takewhile(lambda run: gave_way.get(run, False), before.runs if before else ()))
 
 
 async def _last_answer(session: AsyncSession, copy: Copy) -> datetime | None:
@@ -231,6 +274,48 @@ def same_day(source: RegisteredSource, now: datetime, later: datetime) -> bool:
     return day_in(source, now) == day_in(source, later)
 
 
+class NextTurn(StrEnum):
+    """What the worker does with a queued turn when it starts."""
+
+    GOES_ON = "goes_on"
+    TODAYS_COPY = "todays_copy"
+    """Its day is over, and while it waited it kept the daily run of today out of the queue, which
+    takes one run of a source."""
+    DAY_OVER = "day_over"
+    DONE = "done"
+    """Another run has completed the copy meanwhile."""
+    SWITCHED_OFF = "switched_off"
+
+
+async def next_turn(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    run_id: int,
+    *,
+    kind: RunKind,
+    route: str | None,
+) -> NextTurn:
+    """What to do with the turn that was queued when the run `run_id` gave way. None begins on a
+    later day: the next daily run makes the copy of its own day, and the night is for others."""
+    if kind is RunKind.SCHEDULED and not source.config.enabled:
+        return NextTurn.SWITCHED_OFF
+    now = datetime.now(UTC)
+    async with env.session_factory() as session:
+        had = await copies_of(session, source)
+    gave_way = next((copy for copy in had if copy.run_id == run_id), None)
+    if gave_way is not None and same_day(source, gave_way.started_at, now):
+        later = any(copy.complete and copy.run_id > run_id for copy in had)
+        # Another route has other documents, so a complete copy is not what this one was to make.
+        done = later and route in (None, _primary(source))
+        return NextTurn.DONE if done else NextTurn.GOES_ON
+    schedule, today = source.config.schedule, day_in(source, now)
+    here = now.astimezone(ZoneInfo(schedule.timezone))
+    was_due = croniter(schedule.cron, here).get_prev(datetime).date() == today
+    has_one = any(copy.complete and copy.day == today for copy in had)
+    missed = source.config.enabled and was_due and not has_one
+    return NextTurn.TODAYS_COPY if missed else NextTurn.DAY_OVER
+
+
 async def again_in(
     env: RunEnvironment,
     source: RegisteredSource,
@@ -245,9 +330,13 @@ async def again_in(
     number of incomplete runs in `window` since the last complete one. A run that was cancelled is
     no failed try. Nor is one that a person gave another route or a later start than was due: it
     can never be complete, and is not made again. After a refusal the portal is closed, and only
-    the owner opens it."""
+    the owner opens it.
+
+    One that gave way waits for its next turn at once, however many it had: that is no try."""
     if outcome.complete:
         return None
+    if outcome.gave_way:
+        return 0  # `next_turn` looks whether there is still something to do
     now = datetime.now(UTC)
     async with env.session_factory() as session:
         refused = await session.scalar(
@@ -269,4 +358,14 @@ async def again_in(
     return delay
 
 
-__all__ = ["CollectOnlyError", "CopyOutcome", "again_in", "collect", "no_backfill", "same_day"]
+__all__ = [
+    "TURN",
+    "CollectOnlyError",
+    "CopyOutcome",
+    "NextTurn",
+    "again_in",
+    "collect",
+    "next_turn",
+    "no_backfill",
+    "same_day",
+]

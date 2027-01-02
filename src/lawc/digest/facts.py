@@ -52,6 +52,8 @@ class CopyFact:
     """Why it is not complete (`lawc.runs.copies`). Empty also for a run that was killed."""
     failed: tuple[str, ...] = ()
     """The ids of the documents that failed, as far as the run names them."""
+    gave_way: bool = False
+    """Whether the run ended because its turn was over (`lawc.runs.copies.GAVE_WAY`)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +238,9 @@ class Facts:
     """False for a day long ago: the table knows only which portals are closed now."""
     scheduled: frozenset[str] = field(default_factory=frozenset)
     """The sources that ever had a daily run."""
+    queued: frozenset[str] = field(default_factory=frozenset)
+    """The sources with a run that waits for the worker, or that it is making. For a day long ago
+    nobody knows: then each one counts."""
     healer_enabled: bool = False
     batch_released: frozenset[str] = field(default_factory=frozenset)
     """The sources whose first batch the owner had released by then (`lawc batch release`)."""
