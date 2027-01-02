@@ -280,10 +280,25 @@ def test_a_copy_that_took_turns_and_was_completed_that_day_is_not_told() -> None
     assert board(found)[0] is State.OK
 
 
+def test_a_completed_copy_is_shown_as_copied_also_while_another_run_waits() -> None:
+    found = copies(copied(1, 28), turn(2, 6), copied(3, 4), queued=frozenset({"daily"}))
+    assert problems(found) == []
+    assert board(found) == (State.OK, "Copied, not published (07:00)")
+
+
 def test_a_copy_that_still_takes_turns_is_not_told() -> None:
     found = copies(copied(1, 28), turn(2, 4), turn(3, 2), queued=frozenset({"daily"}))
     assert problems(found) == []
     assert board(found) == (State.NONE, "Not done yet, goes on after other runs")
+
+
+def test_after_a_deploy_cut_a_turn_short_nothing_needs_a_person() -> None:
+    cut = copied(3, 2, NOT_ENDED, status=S.CANCELLED)
+    found = copies(copied(1, 28), turn(2, 4), cut, queued=frozenset({"daily"}))
+    line = only(found)
+    assert not line.needs and line.runs == {3}
+    assert line.text.endswith("Another run is going on now.")
+    assert only(replace(found, queued=frozenset())).needs
 
 
 def test_a_copy_that_gave_way_and_has_no_next_turn_needs_a_person() -> None:

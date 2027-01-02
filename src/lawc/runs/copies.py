@@ -151,7 +151,7 @@ class Copying(DbFetchState):
         self.taken_over: set[str] = set()
         self.stats: dict[str, Any] = {}
         self._turn = turn
-        self._turns = frozenset(turns)
+        self._turns = tuple(turns)
         self._clock = clock or SystemClock()
         self._turn_began = 0.0
         self._sent = 0
@@ -255,7 +255,11 @@ class Copying(DbFetchState):
         as it is, a failed try too: then the copy ends as not complete, and its next try asks it."""
         key = copy_key(url, request_key, variant)
         async with self._sessions() as session:
-            found = await answer_to(session, self.goes_on_from, key)
+            # The turns first: an answer counts before a later failure, so one of before them that
+            # the collector cannot use would hide that a turn has asked again in vain.
+            found = await answer_to(session, self._turns, key)
+            if found is None:
+                found = await answer_to(session, self.goes_on_from, key)
         if found is None:
             return None
         today = day_in(self._source, found.row.fetched_at) == self._day
