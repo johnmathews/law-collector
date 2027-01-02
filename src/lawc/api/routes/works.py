@@ -81,6 +81,7 @@ from lawc.api.schemas.diff import (
 )
 from lawc.api.schemas.works import Provision, ProvisionDocument, VersionList, WorkDocument
 from lawc.collectors.base import DELETED_KEY
+from lawc.collectors.countries import countries
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
 from lawc.db.models import missing as db_missing
@@ -178,19 +179,12 @@ Context = Annotated[ApiContext, Depends(api_context)]
 
 # --- "today" and the version-on-a-date rule ----------------------------------------- #
 
-# The time zone a jurisdiction's laws take effect in: a law starts at local midnight.
-JURISDICTION_TIMEZONES = {
-    "NL": "Europe/Amsterdam",
-    "EU": "Europe/Brussels",
-    "DE": "Europe/Berlin",
-    "GB": "Europe/London",
-}
-
 
 def today_in(jurisdiction: str, now: datetime) -> date:
-    """The current date in the jurisdiction's time zone (UTC for one not listed)."""
-    zone = JURISDICTION_TIMEZONES.get(jurisdiction)
-    return now.astimezone(ZoneInfo(zone) if zone else UTC).date()
+    """The current date in the jurisdiction's time zone: a law starts at local midnight (UTC for
+    a code that no source has)."""
+    country = countries().get(jurisdiction)
+    return now.astimezone(ZoneInfo(country.timezone) if country else UTC).date()
 
 
 def today_by_jurisdiction(
@@ -199,7 +193,7 @@ def today_by_jurisdiction(
     """Today's date for each row, in its work's jurisdiction, as SQL."""
     return cast(
         case(
-            *((jurisdiction == code, today_in(code, now)) for code in JURISDICTION_TIMEZONES),
+            *((jurisdiction == code, today_in(code, now)) for code in countries()),
             else_=now.astimezone(UTC).date(),
         ),
         Date,

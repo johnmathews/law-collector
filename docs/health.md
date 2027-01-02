@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§7: [figures](../tests/runs/test_source_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py); §9: [the comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 ([machine](../tests/runs/test_machine_metrics.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§7: [figures](../tests/runs/test_source_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py); §9: [the comparison](../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 ([machine](../tests/runs/test_machine_metrics.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -40,7 +40,7 @@ applying the run; nothing is fetched again.
 | Null rate per required field | `run.stats["required_fields"]` | `blank / total` for each `health.required_fields` path |
 | Known documents | `run.stats["listed"]` of this run and earlier ones | how many documents were due in this run, and which did not come back (section 4) |
 | Unreadable works | `run.stats["unreadable_works"]` | how many works had a document that failed to parse; absent for a run from before W77 |
-| Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document`) / `run.fetched_count` |
+| Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document` + `unknown_mark`) / `run.fetched_count` |
 | Fetch failures | `run.stats["failures"]` | (`fetch` + `web_page` + `hash_mismatch` + `host_not_allowed` + `snapshot_missing` + `snapshot_ambiguous` + `not_rediscovered`) / documents the run tried to fetch. `web_page` is a page for people in place of the document, also one that only a reader recognised ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). The last three come only from a re-parse, whose documents are read from storage; `not_rediscovered` is a parse failure the re-parsed run recorded that its replayed discovery left out ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)) |
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
@@ -158,7 +158,7 @@ nothing; the run after it does. Section 9 has the limits.
 **A run by hand with a later start** (`lawc run <key> --since <yesterday>`) is `short` too, with `late` as
 its `why`: nobody read the days before its `since`, so it never moves the start. What it listed is due in
 the next run. A source's first run is never late: it goes on from a backfill, and its `--since` is the
-backfill's last day ([sources §5](sources/README.md#5-launch)).
+backfill's last day ([sources §6](sources/README.md#6-launch)).
 
 **A short run is published.** What it found is right. It carries a mark, `stats.short`: `why`
 (`missing`, `empty` for a run that found nothing where little was due, or `late`), `due`, `back`, and up to
@@ -748,7 +748,7 @@ resolved: not tried, as only eu_cellar has them today. Look at this before a sec
 | law-collector: web page in place of a document | `lawc_health_run_web_pages` | above 0 | look at the page: its address and title are in the run's `error` (for a list), `failed_documents`, `look_back.failed_documents` or `look_back.error`. A notice of maintenance passes by itself; a page that asks for payment does not ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). It resolves at the next run without one |
 | law-collector: text differs from its file | `lawc_source_differing_texts` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --open` names the texts, shows what differs and gives the official page. Our reader has a fault: correct it, then `lawc reparse --expressions`. Or the comparison is wrong: `--right` with a reason, and mend the comparison. Or the kind is `absent_file`: the source's own ZIP lacks a text that it names, so report it to the source, and then `--right` with that reason. It resolves when every text is right or settled (section 9) |
 | law-collector: texts could not be compared | `lawc_source_uncompared_texts` | above 0 | nobody knows whether these texts are right. The same command gives the reason for each. It resolves when a later comparison of each works and finds no difference, or when a person compared it by hand (`--right`) |
-| law-collector: unknown names in the files | `lawc_source_unknown_names` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --unknown` gives each name and the first document with it. Look what it means, then add it to the lists in `second_reading.py`. It resolves when the lists have each name |
+| law-collector: unknown names in the files | `lawc_source_unknown_names` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --unknown` gives each name and the first document with it. Look what it means, then add it to the lists in `second_reading.py`. It resolves when the lists have each name, which does not bring the document: a source with a list of decisions did not publish it, so collect it again ([collectors §5.1](collectors.md#51-the-marks-and-a-second-reading)) |
 | law-collector: daily copy missed | hours since `lawc_source_last_copy_timestamp_seconds`, or before the first copy since `lawc_source_copies_since_timestamp_seconds` | more than 30 h | the source only keeps daily copies, and today's is not complete. Act today: what the portal changes before the next copy is lost. `lawc run <source>` goes on from today's run and says what is missing ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)). It fires six hours or less after the copy was due, when the worker has used its tries. A first copy of more than 30 hours raises it once. It resolves with the next complete copy |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand. `lawc agent list` shows its sessions, and `lawc agent show N` prints what it reported |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
@@ -789,8 +789,9 @@ at 36 hours: never commit a shorter threshold.
 A file can be read without an error and still be misunderstood, for example when the source adds a mark
 that the reader does not know, or leaves a cell of a table empty. No check above sees that. So a source can have a second
 way of reading its files, which **shares no code with its reader**
-([`lawc.runs.text_check`](../src/lawc/runs/text_check.py)). Only `eu_cellar` has one
-([`second_reading.py`](../src/lawc/collectors/eu_cellar/second_reading.py)). Every run of it, also a
+([`lawc.runs.text_check`](../src/lawc/runs/text_check.py)). Every new source must have one, and nothing
+that its reader makes of a file with an undecided mark is used ([collectors §5.1](collectors.md#51-the-marks-and-a-second-reading)). Of the sources of milestone 1 only `eu_cellar` has one
+([`second_reading.py`](../src/lawc/collectors/eu_cellar/second_reading.py)), and the rest of this section is about it. Every run of it, also a
 backfill or a correction, compares each text that it read with the file.
 
 The comparison goes **in order**: each article, recital, annex and note of the file beside ours, and the text around

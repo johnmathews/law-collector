@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-01 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -92,7 +92,9 @@ the fact.
 - **An open end is NULL.** No sentinel dates.
 - `source_declared` says whether the source stated the validity dates or law-collector
   inferred them. A source with no version history (German GII, in M2) gets
-  `valid_from` set to the day it was observed and `source_declared = false`.
+  `valid_from` set to the day it was observed and `source_declared = false`. The flag also
+  tells which wording the text has to show when a file holds two
+  ([collectors §5.1](collectors.md#51-the-marks-and-a-second-reading)).
 - A source that later closes a version's `valid_to` updates that expression in place.
   It does not create a new expression.
 

@@ -1,0 +1,24 @@
+ACT: 7-2026
+TITLE: Beekeeping Act
+FROM: 2026-03-01
+
+SECTION 1 Purpose
+This Act protects the bees on every island.
+
+SECTION 2 Keeping of hives
+CURRENT WORDING
+A keeper registers each hive before the first of May.
+EARLIER WORDING
+A keeper registers each hive within ten days.
+COMING WORDING
+A keeper registers no hive at all.
+
+SECTION 3 Fees
+TABLE
+small hive | 2 shillings
+large hive | 5 shillings
+CURRENT WORDING
+The council collects these fees in autumn.
+
+APPENDIX A Forms
+The form has the name of the keeper and the place of the hive.

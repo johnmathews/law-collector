@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 ([the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -19,7 +19,9 @@
 | `lawc.collectors.base` | the contract: `BaseCollector`, `DocRef`, `RawSnapshot`, `NormalizedDocument`, `Route`, `SourceHttp` |
 | `lawc.collectors.source_config` | `SourceConfig`, the validated `source.toml` |
 | `lawc.collectors.registry` | finds source packages and loads them (`Registry`) |
-| `lawc.collectors.contract` | the contract checks every source must pass |
+| `lawc.collectors.marks` | what a source says about its files besides its reader: `FileChecks`; the gate in front of every reader (section 5.1) |
+| `lawc.collectors.contract`, `contract_marks` | the contract checks every source must pass; the second one has those of section 5.1 |
+| `lawc.collectors.countries` | the name and the time zone of each jurisdiction, for the API |
 | `lawc.collectors.scaffold`, `_template/` | `lawc new-source` and the package it copies |
 | `lawc.runs.replay` | golden-fixture replay, value comparison, the purity guard |
 | `lawc.runs.service` | `run_source`: one run of one source, recorded in `run` |
@@ -47,6 +49,7 @@ A source is a package under `src/lawc/collectors/<key>/`, where `<key>` is
 nl_bwb/
   __init__.py      COLLECTOR = NlBwbCollector
   collector.py     the collector class
+  second_reading.py  the marks in its files, and a second reading (section 5.1)
   source.toml      settings, validated at load
   fixtures/        golden fixtures (section 4)
 ```
@@ -280,8 +283,8 @@ Review the diff before committing it: it is how a parser change is accepted.
 ## 5. The contract suite
 
 `tests/collectors/test_contract.py` runs every check in `lawc.collectors.contract`
-on every source package, the template, and a toy source that lives in
-`tests/collectors/toy_source`. A source passes when:
+on every source package, the template, and two test-only sources in `tests/collectors`: `toy_source`
+with JSON files and `page_source` with web pages. A source passes when:
 
 1. it loads: valid `source.toml`, matching key, a `COLLECTOR` class;
 2. it lists at least one route, route names are unique, and every route names hosts
@@ -294,14 +297,156 @@ on every source package, the template, and a toy source that lives in
 5. every fixture replays cleanly (section 4);
 6. built without a fetch layer (replay, the repair sandbox), `self.http.get` raises
    `NetworkDisabledError`;
-7. every type that a fixture parses to has a name in `[about.types]`.
+7. every type that a fixture parses to has a name in `[about.types]`;
+8. its jurisdiction is a country with a name and a time zone: a code of ISO 3166-1 (`GB`, not `UK`) or `EU`,
+   its name in `[about].country`, and its own zone in `[schedule].timezone`. The API takes "today" from
+   them. A code that ISO leaves free, such as `XX`, is for examples and cannot be enabled. For `NL`, `EU`,
+   `DE` and `GB`, whose zones the API has itself, only the name is checked and not the zone. Check that one by
+   hand, because the day of a version can come from it (section 5.1);
+9. it has its list of marks, its second reading and its hard cases, and the count of the marks and the
+   second reading notice a broken file (section 5.1);
+10. once it is enabled, the word `TODO` is nowhere in its `source.toml`, not in a comment either.
 
-Checks 4, 5 and 7 need a reader, so a source with `collect_only = true` passes without them until it has
-`read_copies = true`. The others stay.
+Checks 4, 5, 7 and 9 need a reader, so a source with `collect_only = true` passes without them until it has
+`read_copies = true`. The others stay. A source with `enabled = false` is free of check 10 only: a run by hand publishes too.
 
-`lawc new-source <key>` copies `_template` into a new package that passes all seven;
-replace its endpoints, parser and fixtures with the source's own, keeping the suite
-green.
+`lawc new-source <key>` copies `_template` into a new package that passes them all. Each `TODO` in it is for
+the author. Once its jurisdiction is a real country, the suite asks for the country's name and zone and for
+the reasons for missing hard cases. Once it is enabled, it asks for the rest of `source.toml`. Replace its
+endpoints, marks, parser and fixtures with the source's own, keeping the suite green.
+
+### 5.1 The marks, and a second reading
+
+A portal marks parts of a text: deleted, not in force yet, a table, a footnote. A reader that skips a mark
+without a word publishes a wrong text. In the EU files that went wrong 47,052 times. So the class of a
+source that publishes has `checks`, a `FileChecks` (`lawc.collectors.marks`). This one is for a portal with
+`<del>` and `<ins>` in its files:
+
+```python
+def count_marks(body: bytes) -> dict[str, int]: ...  # {"del": 2, "ins": 1}, also names nobody knows
+def compare(
+    body: bytes, shown: Iterable[ShownText], deleted: Collection[str], *, on: date
+) -> Reading | None: ...
+
+
+CHECKS = FileChecks(
+    marks={"del": Decision.LEAVE_OUT, "ins": Decision.SHOW, "math": Decision.REFUSE},
+    count_marks=count_marks,
+    second_reading=compare,
+    hard_cases={
+        HardCase.DELETION: Example("act_with_deletion", "del"),
+        HardCase.TABLE: "the portal gives each table as a picture, without text",
+        HardCase.FORMULA: Example("act_with_formula", "math"),
+        HardCase.ANNEX: "its acts have schedules, which are ordinary sections",
+        HardCase.WORDINGS: "the portal has one file for each version, with one wording",
+    },
+    unknown_mark="<{name}>{passage}</{name}>",
+)
+```
+
+**A whole example, for web pages,** is the test-only source
+[`page_source`](../tests/collectors/page_source/second_reading.py).
+
+**The marks**
+
+- **A mark** is whatever tells how to read a piece of text: an element, the value of an attribute, or words
+  ("Earlier wording") in a format that has nothing else. Its name is written as the file writes it.
+- **Every element is a mark, also those around the act.** `html`, `body`, `h1` and `p` are `SHOW`; `head`, `nav` and
+  `footer` are `LEAVE_OUT`. A new element in the page is then noticed too. Let the second reading go through the tags
+  one by one, because a parser that repairs pages can drop a `<head>` that the suite puts in the middle.
+- **`LEAVE_OUT`** is for text that is never shown, on no day. Text that is shown on some days is `SHOW`, and so is a
+  mark that never holds text, such as `<br>`.
+- **One element with two meanings** is counted by its name, and beside it by what tells the meaning. In `page_source` each
+  raised figure counts as `sup` (`SHOW`), and the number of a footnote also as `sup><a` (`LEAVE_OUT`). When
+  nothing in the file tells them apart, the decision is `REFUSE`.
+- **`unknown_mark`** says how a mark stands around a passage in the file. Inside JSON, write a quotation mark as `\"`.
+  `other_forms` is for a mark that is left out and stands in another form:
+  `{'class="old"': '<p class="old">{passage}</p>'}`. The suite says so when it needs one.
+- **`open` and `close`** give the suite the text in UTF-8 and put it back. A ZIP needs none. For a file in another
+  character set they convert it. Nothing can write a PDF again, so there `open` gives the extracted text, `close`
+  gives that text as it is, and both functions also take it in place of the PDF.
+
+**The second reading**
+
+- **`second_reading`** is `compare` above. The first three arguments come by position, `on` by name. The `kinds` of the
+  `Reading` are empty when our text is right, and `sample` has a piece of text for each kind. `deleted` has the paths
+  of the provisions whose text is our own line.
+- **Both functions are pure, stand in `second_reading.py`, and use none of the reader's code,** nor shared
+  code that the reader calls, not through a cache either. Otherwise a fault of the reader is in the check as well.
+- **They never raise an error for a wrong text or an unknown mark.** An error is no answer. Return the difference.
+- **It stands in `checks`,** never on the class itself: only that in `checks` is tested. The suite refuses the
+  other one of every source but `eu_cellar`.
+
+**The day.** A file can have two wordings side by side, as in Finland ("Aiempi sanamuoto kuuluu:") and Sweden
+(`U:` and `I:`). The one in force on the day `on` is right, and the other one is a difference. A run, the look
+after it, `lawc check-texts` and the suite all take that day from one function in `lawc.collectors.marks`:
+
+```python
+def day_of(
+    valid_from: date | None, retrieved_at: datetime, *, source_declared: bool, timezone: str
+) -> date: ...
+```
+
+- **The source states the first day of the version** (`source_declared` is true): `on` is `valid_from`.
+- **It states none:** set `source_declared` to false. `valid_from` is then ours ([data model §3](data-model.md)),
+  and says nothing about the wording. `on` is the day on which the file was retrieved, in the source's
+  `[schedule].timezone`.
+- **The reader uses `day_of` too,** the one function that it shares with the checks:
+  `day_of(None, raw.retrieved_at, source_declared=False, timezone=self.config.schedule.timezone)`. The second
+  reading takes the day from `on` only.
+- **A coming wording without a date** is not in force on any day yet, so it is not shown. The fixture for
+  `HardCase.WORDINGS` needs one with a date, or no day can tell the two apart.
+
+**In a run,** `read_decided` counts the marks first. An unknown or refused mark fails that document alone, as
+`unknown_mark`, with the names and how often each occurs, and no text of the reader is used. The reader is still
+asked whether the file is a page for people, such as "the portal is being maintained". If it raises
+`WebPageError`, the stage is `web_page`, and the run sees that the portal is down. **Raise it for a sign of such
+a page,** such as its title or a class that only those have, and never because something of an act is missing: that can be
+a new layout, which is a `ParseError`. When the count itself fails, the reader's own error is the reason, if
+it has one. Replay and the repair agent have the same gate.
+
+**The second reading compares a text each time that a run reads its file,** and a text that differed again after each
+daily run until it is right ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)).
+
+**After the list is mended,** the stored file is read again, without a change at the portal:
+
+- a daily run lists the document again for `overlap_hours`, and for `look_back_days` if the source looks back;
+- after that nothing lists it: run `lawc run <key> --since <the day of the failed run>`;
+- for a backfill: `lawc reparse <key> --run N`.
+
+The alert about the name ends with the decision, not when the document came. So look at `failed_documents`.
+
+**The suite breaks the source's own fixtures.** It chooses the places itself, evenly, among those from which the
+reader takes our text:
+
+| Broken | Who has to notice |
+| --- | --- |
+| in our text: a passage or a whole article gone or doubled, other words, two words that changed places, two articles that changed numbers | the second reading |
+| in the file: a passage gone or doubled | the second reading |
+| in the file: each mark that is left out, put around text that we show | the count, and the second reading: that text may no longer be shown |
+| in the file: marks with invented names around a passage, and each known mark with an invented name | the count |
+| the day: long ago and far ahead, for the fixture with two wordings | the second reading, on one of the two |
+| the day of retrieval: long ago and far ahead, for that fixture if the source states no first day | nobody: the reader has to show the wording of that day |
+
+The check fails when one of them calls that good or raises an error, and when a fixture is not clean unbroken or not
+clean after `open` and `close`. Three passages at least must stand in the files word for word.
+
+**What it cannot see,** and a reviewer must:
+
+- whether a person decided on each mark. A list that a program made from the fixtures passes;
+- whether a decision is right, and whether the reason for a missing hard case is true;
+- a mark with the decision `SHOW` that neither reading shows, such as a `<sup>` that both drop: 10³ becomes 103;
+- whether the second reading has the reader's fault in code of its own;
+- whether the source really states the first day, where `source_declared` is true;
+- a mark that no fixture has, when it is no `LEAVE_OUT`. A mark of signs only, such as `***`, is never renamed;
+- a mark in a form that neither `unknown_mark` nor `other_forms` shows;
+- a coming wording whose day comes while the portal changes nothing. Our text is right for the day on which the file
+  was read, and only a new reading shows the new wording. So such a source has to list the document again on that day.
+
+**The exceptions** are the sources of milestone 1, by name, in `EXEMPT` (`contract_marks.py`): `nl_bwb` and
+`nl_op` have none of this (W87 and W93 add it), `eu_cellar` has no decision for each mark (W93). Its second reading
+is checked, without the XHTML files, which it cannot read, and is the only one on a class. A test pins the three with all
+that each is free of, so no source and no exception is added.
 
 ## 6. Runs
 
@@ -378,7 +523,7 @@ succeeds.
 | `fetch_outcomes_by_host` | the same per host, by the host that gave the final answer. Triage reads the failing host from it ([health §6](health.md#6-triage)) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
-| `failures` | failed documents by stage: `fetch`, `web_page` (a page for people came in its place), `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
+| `failures` | failed documents by stage: `fetch`, `web_page` (a page for people came in its place), `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`, `unknown_mark` (section 5.1); a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `unreadable_works` | how many works had a document that was fetched and could not be read ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `listed` | not for a backfill: the ids of what the run listed, each by its `expression_native_id`, else its `native_id`. `again`: those that changed in the last `overlap_hours`, which the next run must list too; `other`: the rest; up to 5,000 of each, and `cut` when there were more |
 | `starts_late` | only for a run whose `--since` is later than its start would have been; never for a source's first run |
@@ -386,9 +531,9 @@ succeeds.
 | `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
 | `unpublished` | only when some did not come back: the documents that a held, quarantined or failed run had listed, as `count` and up to 1,000 ids under `missing` ([health §4](health.md#4-did-the-run-get-everything)) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
-| `failed_snapshots` | every `parse` and `invalid_document` failure, and each stored file that a reader took for a web page (`web_page`), up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
-| `failed_refs` | the first 5 files that could not be read (`parse` and `invalid_document`): `raw_sha256` and what a golden fixture's `.meta.json` holds, with the whole reference and its hints. The repair agent makes a fixture from it ([repair agent §5](repair-agent.md#5-the-agents-tools)) |
-| `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description (section 6.5) |
+| `failed_snapshots` | every `parse`, `invalid_document` and `unknown_mark` failure, and each stored file that a reader took for a web page (`web_page`), up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
+| `failed_refs` | the first 5 files that could not be read (the same three stages): `raw_sha256` and what a golden fixture's `.meta.json` holds, with the whole reference and its hints. The repair agent makes a fixture from it ([repair agent §5](repair-agent.md#5-the-agents-tools)) |
+| `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description, and for an `unknown_mark` the list of marks (section 6.5) |
 | `failed_versions` | the same failures, up to 10,000, when the collector can say which version it is (`version_of`): `[expression_native_id, native_id, language, valid_from, name, reason]`. Publishing writes them to `missing_version` ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)) |
 | `skipped` | works that discovery left out, per reason. Also for a run that failed in discovery, whose count can be the reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
 | `look_back` | only when the source looks back: what it did (section 6.5) |
@@ -441,8 +586,8 @@ checks and the hold) and published only if publishable.
 1. **Refusals.** It reads run N's row and refuses, with exit `2` and nothing written:
    an unknown run, a run of another source, a run that has not finished or did not
    succeed (its discovery broke off, so it cannot be replayed), a run with no
-   window (a daily run: its discovery depends on the day it ran), a run with no `parse`
-   or `invalid_document` failure and no stored `web_page` (without `--all`, section 6.2), and a re-parse
+   window (a daily run: its discovery depends on the day it ran), a run with no `parse`,
+   `invalid_document` or `unknown_mark` failure and no stored `web_page` (without `--all`, section 6.2), and a re-parse
    (`stats.reparse_of` set; re-parse the original run instead). Both modes also refuse
    on withdrawals (below). A backfill started without `--route` records the source's
    primary route; when that route cannot backfill, the re-parse uses the collector's
@@ -483,7 +628,7 @@ checks and the hold) and published only if publishable.
    requests takes seconds. Real runs keep their pacing.
 3. **Only run N's parse failures.** The source's collector is wrapped
    (`StoredDocuments`), and its backfill skips withdrawals and yields only run N's
-   `parse` and `invalid_document` failures, and the stored files that a reader took for a
+   `parse`, `invalid_document` and `unknown_mark` failures, and the stored files that a reader took for a
    web page, so a new format is read once the reader knows it (`stats.reparse.selection`):
    - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
      failure, under the 10,000 cap), exactly those expressions; the rest count as
@@ -632,7 +777,7 @@ itself is not touched and stays quarantined (`lawc release` still refuses it).
   replay no longer lists it. A run with no parse failure does **no replay** at all.
 - **Run N's other failures are carried.** A document run N could not fetch, or that
   failed an integrity check (`fetch`, `hash_mismatch`, `host_not_allowed`: every stage
-  of `stats.failures` other than `parse`, `invalid_document` and a stored `web_page`), has nothing staged to
+  of `stats.failures` other than `parse`, `invalid_document`, `unknown_mark` and a stored `web_page`), has nothing staged to
   re-read. Each one comes back as a reference whose fetch fails at its original stage,
   so the new run counts it in `failures`, names it in `failed_documents` (with the work
   and expression ids, URL and reason run N named, for its first 50; a placeholder id
@@ -845,7 +990,7 @@ that kept the text, and the look-back leaves the document alone again.
 - A document that a run of the last `look_back_days` + 2 days **refused**, whatever the run's kind or
   verdict, as long as the source describes it the same way: the same format and the same metadata
   (`failed_expressions`). An incomplete description can cause a refusal, and the complete one is then
-  tried. After a fix of the reader, collect the work by hand (`lawc backfill --works`): `lawc reparse`
+  tried. So is one with an unknown mark, once the list of marks is mended (section 5.1). After a fix of the reader, collect the work by hand (`lawc backfill --works`): `lawc reparse`
   does not take a daily run.
 - A document of a work that is published **under another id**. The source moved it, and collecting it
   would open a second work beside the published one. It is counted and named (`other_work`).

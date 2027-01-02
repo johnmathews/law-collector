@@ -1,0 +1,49 @@
+{
+  "work": {
+    "jurisdiction": "XX",
+    "native_id": "12",
+    "type": "act",
+    "aliases": [],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": null,
+    "language": "en",
+    "title": "Harbours Act",
+    "valid_from": "2026-07-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://pages.example.invalid/12",
+    "retrieved_at": "2026-12-14T03:00:00Z",
+    "raw_sha256": "cd032f4b4400d70e026e1500e4518d4d9a50d379e14d0495b451970a98be46ac",
+    "source_format": "html",
+    "schema_version": "page-1",
+    "metadata": {}
+  },
+  "provisions": [
+    {
+      "path": "s1",
+      "number": "1",
+      "heading": "Scope",
+      "text": "This Act applies to every harbour in the country. It does not apply to ponds & ditches."
+    },
+    {
+      "path": "s2",
+      "number": "2",
+      "heading": "Fees",
+      "text": "The fee depends on the ship, up to a deck of 400 m^2 in size. Small boat 10 crowns Large ship 900 crowns"
+    },
+    {
+      "path": "sA",
+      "number": "A",
+      "heading": "Forms",
+      "text": "The owner fills in the yellow form."
+    }
+  ]
+}

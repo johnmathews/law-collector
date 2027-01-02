@@ -1268,8 +1268,9 @@ def _new_source(args: argparse.Namespace) -> int:
         _error(str(error))
         return EXIT_USAGE
     print(f"created {path}")
-    print(f"next: work through {ONBOARDING}, then fill in source.toml, the collector")
-    print("and fixtures/; the contract suite (tests/collectors) checks it.")
+    print(f"next: work through {ONBOARDING}, then fill in source.toml, the marks and")
+    print("the second reading (second_reading.py), the collector and fixtures/; the contract")
+    print("suite (tests/collectors) checks it.")
     return EXIT_OK
 
 

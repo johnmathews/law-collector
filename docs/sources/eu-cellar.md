@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§5: [second reading](../../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py); §3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py)); on 2026-12-30 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [second reading](../../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py); §3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py)); on 2026-12-30 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >

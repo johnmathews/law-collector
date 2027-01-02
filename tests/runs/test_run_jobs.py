@@ -1477,7 +1477,7 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     assert pull["head"] == f"heal/toy_source/{incident.key}"
     assert pull["draft"] is False
     assert "The feed renamed `titel` to `title`" in pull["body"]  # the evidence report
-    assert "**5 of 5 fixtures pass**" in pull["body"]
+    assert "**6 of 6 fixtures pass**" in pull["body"]
     assert (incident.pr_number, incident.branch) == (1, pull["head"])
     assert not [r for r in github.requests if "merge" in r.url.path or r.method == "PUT"]
 

@@ -21,12 +21,17 @@
     "authentic_url": null,
     "source_url": "https://api.example.invalid/docs/EX-1.json",
     "retrieved_at": "2026-12-14T03:00:00Z",
-    "raw_sha256": "4e51965cdefc0ce058afd6872aa994720d386836b49b634a2da60b5135d5096d",
+    "raw_sha256": "ba46dcf66931c153c302ab7b77a22eeff9ed2775a2842f5e42b142904d37294f",
     "source_format": "template-json",
     "schema_version": "template-1",
     "metadata": {}
   },
   "provisions": [
-    {"path": "art1", "number": "1", "heading": "Scope", "text": "This Act applies to examples."}
+    {
+      "path": "art1",
+      "number": "1",
+      "heading": "Scope",
+      "text": "This Act applies to every example. An author replaces it with a real file."
+    }
   ]
 }

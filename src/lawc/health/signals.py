@@ -17,7 +17,7 @@ from lawc.health.known_again import KnownAgain
 from lawc.health.reasons import first_at, most_frequent, quoted
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import RunScreening
-from lawc.runs.failures import WEB_PAGE
+from lawc.runs.failures import PARSE_STAGES, WEB_PAGE
 
 MAD_TO_SIGMA = 1.4826
 """Scales a MAD to a standard deviation's size for normally distributed data."""
@@ -26,7 +26,6 @@ SCALE_FLOOR_SHARE = 0.1
 SCALE_FLOOR_DOCUMENTS = 1.0
 """... and at least one document (a median near zero)."""
 
-PARSE_STAGES = ("parse", "invalid_document")
 FETCH_STAGES = (
     "fetch",
     WEB_PAGE,

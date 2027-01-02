@@ -16,8 +16,9 @@ import hashlib
 import logging
 import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol, cast
 
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore
 from lawc.collectors.base import DELETED_KEY, NormalizedDocument, RawSnapshot
+from lawc.collectors.marks import ShownText, day_of
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, Source, Work
 from lawc.db.models import RawSnapshot as StoredFile
@@ -62,17 +64,6 @@ stored has 329 MB, nearly all pictures."""
 _FLUSH = 500  # rows kept in memory at most
 
 
-class ShownText(Protocol):
-    @property
-    def path(self) -> str: ...
-    @property
-    def number(self) -> str | None: ...
-    @property
-    def heading(self) -> str | None: ...
-    @property
-    def text(self) -> str: ...
-
-
 class Compared(Protocol):
     """What a second reading found."""
 
@@ -104,29 +95,44 @@ class Compared(Protocol):
         """Names in the file that nobody has seen before. They are no difference."""
 
 
+class Compares(Protocol):
+    def __call__(
+        self,
+        body: bytes,
+        shown: Iterable[ShownText],
+        deleted: Collection[str],
+        /,
+        *,
+        on: date,
+    ) -> Compared | None: ...
+
+
 class ReadsTwice(Protocol):
-    """A collector class with a second way of reading its files."""
+    """A second way of reading a source's files: its `FileChecks`, or its collector class."""
 
-    @staticmethod
-    def second_reading(
-        body: bytes, shown: Iterable[ShownText], deleted: Collection[str]
-    ) -> Compared | None:
+    @property
+    def second_reading(self) -> Compares:
         """What differs between the file and the text, or None for a kind of file it cannot read.
-        `deleted` names the provisions whose text is our own line."""
+        `deleted` names the provisions whose text is our own line, `on` is the day whose wording
+        the text has to show (`day_of`)."""
 
-    @staticmethod
-    def unknown_names(body: bytes) -> dict[str, int]:
+    @property
+    def unknown_names(self) -> Callable[[bytes], dict[str, int]]:
         """The unknown names in a file that the reader refused."""
 
-    @staticmethod
-    def is_known(name: str) -> bool:
+    @property
+    def is_known(self) -> Callable[[str], bool]:
         """Whether the code has learned an unknown name of an earlier run."""
 
 
-def second_reader(source: RegisteredSource) -> type[ReadsTwice] | None:
-    """The source's second way of reading, if it has one."""
-    found = hasattr(source.collector_class, "second_reading")
-    return cast("type[ReadsTwice]", source.collector_class) if found else None
+def second_reader(source: RegisteredSource) -> ReadsTwice | None:
+    """The source's second way of reading, if it has one. That in `checks` comes first: it is the
+    one that the contract suite breaks files for. One on the class itself is only for `eu_cellar`,
+    which has no `checks` yet; the suite refuses it of any other source."""
+    cls = source.collector_class
+    if cls.checks is not None:
+        return cls.checks
+    return cast("ReadsTwice", cls) if hasattr(cls, "second_reading") else None
 
 
 def _too_large(native_id: str, sha256: str, size: int) -> Finding | None:
@@ -161,15 +167,16 @@ class _Seen(NamedTuple):
 
 
 def _finding(
-    reader: type[ReadsTwice],
+    reader: ReadsTwice,
     native_id: str,
     sha256: str,
     body: bytes,
     shown: Collection[ShownText],
     deleted: Collection[str],
+    on: date,
 ) -> _Seen:
     """Compare one document with its file."""
-    seen = _compare(reader, native_id, sha256, body, shown, deleted)
+    seen = _compare(reader, native_id, sha256, body, shown, deleted, on)
     return seen._replace(finding=_with_text(seen.finding, shown))
 
 
@@ -179,17 +186,18 @@ def _with_text(finding: Finding | None, shown: Collection[ShownText]) -> Finding
 
 
 def _compare(
-    reader: type[ReadsTwice],
+    reader: ReadsTwice,
     native_id: str,
     sha256: str,
     body: bytes,
     shown: Collection[ShownText],
     deleted: Collection[str],
+    on: date,
 ) -> _Seen:
     if (large := _too_large(native_id, sha256, len(body))) is not None:
         return _Seen(large)
     try:
-        compared = reader.second_reading(body, shown, deleted)
+        compared = reader.second_reading(body, shown, deleted, on=on)
         if compared is None:
             why = "no second reading for this kind of file"
             return _Seen(Finding(native_id, sha256, CheckState.NOT_CHECKED, why))
@@ -216,7 +224,9 @@ class TextChecks:
     """The comparisons of one run, its look-back included."""
 
     sessions: async_sessionmaker[AsyncSession]
-    reader: type[ReadsTwice]
+    reader: ReadsTwice
+    timezone: str
+    """That of the source (`day_of`)."""
     source_id: int
     run_id: int
     counts: Counter[str] = field(default_factory=Counter)
@@ -241,6 +251,12 @@ class TextChecks:
             raw.body,
             document.provisions,
             deleted if isinstance(deleted, dict) else (),
+            day_of(
+                expression.valid_from,
+                expression.retrieved_at,
+                source_declared=expression.source_declared,
+                timezone=self.timezone,
+            ),
         )
         self._note_unknown(unknown, native_id)
         self.counts["signs_by_name"] += by_name > 0
@@ -368,6 +384,9 @@ async def compare_live(
                     Expression.run_id,
                     Expression.source_metadata[DELETED_KEY].label("deleted"),
                     Expression.title,
+                    Expression.valid_from,
+                    Expression.retrieved_at,
+                    Expression.source_declared,
                     Expression.source_metadata["eli"].astext.label("eli"),
                     Expression.authentic_url,
                     Expression.source_metadata["celex"].astext.label("celex"),
@@ -392,8 +411,14 @@ async def compare_live(
             finding = await asyncio.to_thread(_with_text, large, shown)
         else:
             body = await blobstore.get(row.raw_sha256)
+            on = day_of(
+                row.valid_from,
+                row.retrieved_at,
+                source_declared=row.source_declared,
+                timezone=source.config.schedule.timezone,
+            )
             finding, _, by_name = await asyncio.to_thread(
-                _finding, reader, native_id, row.raw_sha256, body, shown, row.deleted or ()
+                _finding, reader, native_id, row.raw_sha256, body, shown, row.deleted or (), on
             )
         page = row.eli or row.authentic_url  # of this version, or else of the act
         number = row.celex or row.gazette_ref
@@ -524,6 +549,7 @@ __all__ = [
     "Compared",
     "Live",
     "ReadsTwice",
+    "ShownText",
     "TextChecks",
     "Written",
     "check_again",

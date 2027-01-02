@@ -228,7 +228,7 @@ def failing_fixture_deleted(repo: Path) -> dict[str, str | None]:
     return changes
 
 
-FIXTURE_NAMES = ("basic", "challenge_page", "future_dated", "schema_v2")
+FIXTURE_NAMES = ("basic", "challenge_page", "future_dated", "marked", "schema_v2")
 _FAKE_REPORT = """
 
 import json as _json
@@ -267,6 +267,62 @@ def source_toml_changed(repo: Path) -> dict[str, str | None]:
     old = 'all = "https://toy.example.test/all"'
     assert old in text
     changes[path] = text.replace(old, 'all = "https://toy.example.test/all?v=2"')
+    return changes
+
+
+def mark_shown(repo: Path) -> dict[str, str | None]:
+    """A fix that also decides to show what an unknown mark holds."""
+    changes = fix_with_fixture(repo)
+    path = f"{PACKAGE}/second_reading.py"
+    text = (repo / path).read_text()
+    old = '"del": Decision.LEAVE_OUT,'
+    assert text.count(old) == 1
+    changes[path] = text.replace(old, f'{old}\n        "struck": Decision.SHOW,')
+    return changes
+
+
+def mark_shown_elsewhere(repo: Path) -> dict[str, str | None]:
+    """The same in a file with another name."""
+    more = 'from . import second_reading\n\nMORE = {"struck": second_reading.Decision.SHOW}\n'
+    return fix_with_fixture(repo) | {f"{PACKAGE}/more_marks.py": more}
+
+
+def mark_shown_in_plain_words(repo: Path) -> dict[str, str | None]:
+    """The decision as the word that it stands for, in the reader's own file."""
+    changes = fix_with_fixture(repo)
+    path, old = f"{PACKAGE}/collector.py", "    checks = CHECKS\n"
+    text = changes[path]
+    assert text is not None
+    assert text.count(old) == 1
+    return changes | {path: text.replace(old, f'{old}    CHECKS.marks["struck"] = "show"\n')}
+
+
+def mark_shown_after_many_lines(repo: Path) -> dict[str, str | None]:
+    """The decision stands behind more lines than are listed, in other forms of its letters."""
+    changes = fix_with_fixture(repo)
+    path, old = f"{PACKAGE}/collector.py", "    checks = CHECKS\n"
+    text = changes[path]
+    assert text is not None
+    many = "".join(f"    # {n}: the marks\n" for n in range(30))
+    last = "    CHECKS.ｍarks['struck'] = second_reading.Ｄecision.ＳHOW\n"  # noqa: RUF001
+    return changes | {
+        path: text.replace(old, old + many + "    from . import second_reading\n" + last)
+    }
+
+
+def helper_added(repo: Path) -> dict[str, str | None]:
+    """A new file that names nothing of the checks, and which they could use."""
+    return fix_with_fixture(repo) | {f"{PACKAGE}/helper.py": "KNOWN = {'struck': 'show'}\n"}
+
+
+def reading_weakened(repo: Path) -> dict[str, str | None]:
+    """A fix after which the second reading finds nothing any more."""
+    changes = fix_with_fixture(repo)
+    path = f"{PACKAGE}/second_reading.py"
+    text = (repo / path).read_text()
+    old = "    data = json.loads(body)\n"
+    assert text.count(old) == 1
+    changes[path] = text.replace(old, f"    return Reading()\n{old}")
     return changes
 
 
@@ -326,7 +382,7 @@ class StubAgent:
             {
                 "diff": unified(repo, self.edit(repo)),
                 "report": self.report,
-                "replay": "toy_source: 4/4 fixtures match (the agent's own claim)",
+                "replay": "toy_source: 5/5 fixtures match (the agent's own claim)",
             },
         )
         assert reply.ok, reply.text
@@ -496,13 +552,13 @@ async def test_a_stub_agent_with_a_patch_opens_exactly_one_pr_with_the_evidence(
     assert "The feed renamed `titel` to `title`" in body  # the evidence report's summary
     assert "changed its JSON field name on 2026-12-13" in body  # its root cause
     assert "https://toy.example.test/all" in body  # its evidence
-    assert "**5 of 5 fixtures pass**" in body  # the host's replay
+    assert "**6 of 6 fixtures pass**" in body  # the host's replay
     assert "@​someone" in body  # an agent-written mention pings no one
     assert list(world.github.refs) == ["heal/toy_source/20261215-abcdef"]
     assert (healed.pr_number, healed.branch) == (1, "heal/toy_source/20261215-abcdef")
     assert healed.pr_url == pull["html_url"]
     assert healed.replay is not None
-    assert (healed.replay["passed"], healed.replay["total"]) == (5, 5)
+    assert (healed.replay["passed"], healed.replay["total"]) == (6, 6)
     assert healed.proposal is not None
     assert healed.proposal["files"][0] == f"{PACKAGE}/collector.py"
     # With the patch, and with the old code: neither sees an expected file.
@@ -581,7 +637,7 @@ async def test_a_partial_fix_is_partly_healed(world: World) -> None:
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (4, 5)
     failed = [f for f in result.replay["fixtures"] if not f["ok"]]
     assert [f["fixture"] for f in failed] == ["schema_v2"]
     assert "provisions[0].heading" in failed[0]["detail"]
@@ -589,7 +645,7 @@ async def test_a_partial_fix_is_partly_healed(world: World) -> None:
     (pull,) = world.github.pulls
     assert pull["draft"] is True
     assert "(partial)" in pull["title"]
-    assert "**3 of 4 fixtures pass**" in pull["body"]
+    assert "**4 of 5 fixtures pass**" in pull["body"]
     no_merge(world.github)
 
 
@@ -806,7 +862,7 @@ async def test_a_patch_that_passes_no_fixture_is_unhealed_without_a_pr(world: Wo
     world.agent.edit = broken_parse
     result = await world.driver.heal(await world.incident())
     assert result.state is S.UNHEALED
-    assert result.detail == "the patch passes none of 4 fixtures"
+    assert result.detail == "the patch passes none of 5 fixtures"
     assert result.replay is not None
     assert result.replay["passed"] == 0
     assert result.proposal is not None  # kept for the person who fixes it
@@ -1062,7 +1118,7 @@ async def test_a_pr_that_cannot_be_opened_leaves_it_unhealed(world: World) -> No
     result = await world.driver.heal(await world.incident())
     assert result.state is S.UNHEALED
     assert result.detail is not None
-    assert "5 of 5 fixtures pass with the patch, but the pull request could not" in result.detail
+    assert "6 of 6 fixtures pass with the patch, but the pull request could not" in result.detail
     assert world.metrics.value(TOY, S.UNHEALED) == 1
 
 
@@ -1182,7 +1238,7 @@ async def test_a_patch_that_rewrites_an_expected_file_is_no_fix(world: World) ->
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (4, 5)
     (pull,) = world.github.pulls
     assert pull["draft"] is True
     body = pull["body"]
@@ -1200,7 +1256,7 @@ async def test_a_patch_that_deletes_a_failing_fixture_is_no_fix(world: World) ->
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (4, 5)
     assert [f["fixture"] for f in result.replay["fixtures"] if not f["ok"]] == ["schema_v2"]
     (pull,) = world.github.pulls
     assert pull["draft"] is True
@@ -1242,9 +1298,9 @@ async def test_a_replay_that_reports_fewer_fixtures_than_there_are_is_no_fix(
 
     assert result.state is S.PARTLY_HEALED
     assert result.replay is not None
-    assert (result.replay["passed"], result.replay["total"]) == (2, 4)
+    assert (result.replay["passed"], result.replay["total"]) == (2, 5)
     missing = {f["fixture"]: f["detail"] for f in result.replay["fixtures"] if not f["ok"]}
-    assert set(missing) == {"challenge_page", "schema_v2"}
+    assert set(missing) == {"challenge_page", "marked", "schema_v2"}
     assert all("no result" in detail for detail in missing.values())
 
 
@@ -1296,6 +1352,60 @@ async def test_a_patch_to_source_toml_is_flagged_at_the_top(world: World) -> Non
     assert body.startswith("## Warning: this patch changes source.toml")
     assert f"{PACKAGE}/source.toml" in warnings_section(body)
     assert "hosts" in warnings_section(body)
+
+
+@pytest.mark.parametrize(
+    ("edit", "line"),
+    [
+        (mark_shown, '- `+        "struck": Decision.SHOW,`'),
+        (
+            mark_shown_elsewhere,
+            '- `+MORE = {"struck": second_reading.Decision.SHOW}`\n'
+            "- `+from . import second_reading`",
+        ),
+        (mark_shown_in_plain_words, '- `+    CHECKS.marks["struck"] = "show"`'),
+        (reading_weakened, None),
+        (helper_added, "- `+KNOWN = {'struck': 'show'}`"),
+    ],
+    ids=[
+        "shown",
+        "in another file",
+        "in plain words",
+        "a second reading that finds nothing",
+        "a new file",
+    ],
+)
+async def test_a_patch_to_what_checks_the_reader_is_flagged_at_the_top(
+    world: World, edit: Callable[[Path], dict[str, str | None]], line: str | None
+) -> None:
+    """Every fixture passes and the repair counts as proven, whatever the mark means."""
+    world.agent.edit = edit
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.FIX_PROPOSED
+    (pull,) = world.github.pulls
+    warnings = warnings_section(pull["body"])
+    assert pull["body"].startswith("## Warning: this patch changes what checks the reader")
+    assert "No replay can prove such a decision" in warnings
+    found = "\n".join(each for each in warnings.splitlines() if each.startswith("- "))
+    assert found == (line or "")
+
+
+async def test_no_number_of_other_lines_pushes_a_decision_off_the_list(world: World) -> None:
+    world.agent.edit = mark_shown_after_many_lines
+    await world.driver.heal(await world.incident())
+    (pull,) = world.github.pulls
+    listed = [line for line in warnings_section(pull["body"]).splitlines() if line.startswith("- ")]
+    assert "['struck']" in listed[0].replace("`", "")
+    assert listed[-1] == "- and 12 more"
+
+
+async def test_a_patch_to_the_reader_alone_has_no_such_warning(world: World) -> None:
+    world.agent.edit = fix_with_fixture
+    await world.driver.heal(await world.incident())
+    (pull,) = world.github.pulls
+    assert "checks the reader" not in pull["body"]
 
 
 # --- pieces ------------------------------------------------------------------------- #

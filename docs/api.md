@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py); §7.6: [classes](../tests/api/routes/test_changes.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py); §7.6: [classes](../tests/api/routes/test_changes.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -398,7 +398,7 @@ their response models in `lawc.api.schemas`.
   latest observation ([data model §4](data-model.md#4-reading-a-version-as-of-a-date)).
   Without `as_of`, the date is **today in the work's jurisdiction** (`NL`:
   Europe/Amsterdam, `EU`: Europe/Brussels, `DE`: Europe/Berlin, `GB`: Europe/London,
-  any other: UTC), because a law takes effect at local midnight, not at 00:00 UTC.
+  any other: the zone of its source), because a law takes effect at local midnight, not at 00:00 UTC.
   Every response states the `as_of` it used.
 - **Languages.** `lang` is an ISO 639-1 code (`nl`, `en`) in any case. Without it, a
   work's document is in English when the work has an English version valid on the

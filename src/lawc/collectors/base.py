@@ -57,6 +57,7 @@ from lawc.fetch.request import json_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
+    from lawc.collectors.marks import FileChecks
     from lawc.collectors.source_config import SourceConfig
 
 log = logging.getLogger("lawc.collectors")
@@ -317,7 +318,8 @@ class NormalizedExpression(BaseModel):
 
     Intervals are half-open: `valid_to` and `efficacy_to` are the first day the text no
     longer holds (a source's inclusive end date plus one day), and None is open-ended.
-    `source_declared` says whether the source stated the validity dates. `raw_sha256`,
+    `source_declared` says whether the source stated the validity dates; if not, a file with two
+    wordings shows that of the day of retrieval (`lawc.collectors.marks.day_of`). `raw_sha256`,
     `source_url` and `retrieved_at` are the provenance of the raw file it was parsed from:
     copy them from the `RawSnapshot`. `schema_version` is the format version the file
     itself declares (F15). `metadata` holds source fields that have no column.
@@ -985,9 +987,14 @@ class BaseCollector(ABC):
     that died without recording its withdrawal count does not block a re-parse
     (`lawc.runs.reparse.refuse_later_runs`). Leave it True unless the source has no signal
     for a withdrawal at all.
+
+    `checks`: the marks in the source's files with a decision for each, and a second reading
+    (`lawc.collectors.marks.FileChecks`). A source that publishes needs it; the contract suite
+    names the few that do not have it yet.
     """
 
     emits_withdrawals: ClassVar[bool] = True
+    checks: ClassVar["FileChecks | None"] = None
 
     def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
         self.config = config

@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-31 (§5: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [bad sources](../../tests/collectors/test_contract_refused.py)); 2026-12-31 (§6: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
 
 > Purpose
 >
@@ -77,18 +77,19 @@ Settle these first. A portal that fails here is not onboarded, however good its 
    declared schema versions, the expected volume band, the required fields, the
    change-share threshold, the licence, the attribution text and the takedown policy
    ([the annotated example](../collectors.md#2-a-source-package)).
-3. **Implement the collector:** `routes()`, `discover(since)`, a pure `parse(raw)`
+3. **Write the list of marks and the second reading before the reader** (`second_reading.py`, section 5).
+4. **Implement the collector:** `routes()`, `discover(since)`, a pure `parse(raw)`
    and `declared_schema_version(raw)`; `fetch(ref)` rarely needs overriding. `parse`
    must not touch the network, the database or the clock, so every repair can be
    tested offline; replay enforces it.
-4. **Record 5 to 20 golden fixtures** with expected JSON. Cover the edge cases found
+5. **Record 5 to 20 golden fixtures** with expected JSON. Cover the edge cases found
    in section 2: a withdrawn item, a future-dated version, an odd identifier, a
    challenge page that must fail. `uv run lawc replay <key>` compares every field
    value; `--update` writes the expected files for review.
-5. **Run the contract suite:** `uv run pytest tests/collectors`. It checks the
-   package, routes, streaming discovery, fixture coverage and the golden replay for
-   every source.
-6. **Write a backfill** over the route with the deepest history: override
+6. **Run the contract suite:** `uv run pytest tests/collectors`. It checks the
+   package, routes, streaming discovery, fixture coverage, the golden replay, the country and the
+   points of section 5 for every source.
+7. **Write a backfill** over the route with the deepest history: override
    `backfill(start, end)`, mark the route `backfill=True`, and try it with
    `uv run lawc backfill <key> --from <date> --to <date>`.
 
@@ -127,7 +128,32 @@ can tell a quiet day from a broken parser:
 
 The 28-day baseline takes over once the source has history.
 
-## 5. Launch
+## 5. Six points before a source publishes
+
+The owner's rule of 2027-01-01, after an unknown mark in the EU files made 47,052 published texts wrong. No
+source is an exception: the three of milestone 1 get their missing parts later.
+
+1. **List every mark first.** Go through a large sample of the files and write down every kind of mark: deleted,
+   inserted, footnote, table, raised figure, and in plain text the words that introduce an old or a
+   coming text. Decide for each: show, leave out or refuse. Deleted text has more than one form at some
+   portals: an element here, an attribute there. A person decides on each mark. *The suite fails without the list, and
+   cannot see who made it.*
+2. **Never skip an unknown mark silently.** *The program does this: the document fails as `unknown_mark`.*
+3. **Check with a second method** that uses none of the reader's code. When a file has an old and a new wording,
+   it gets the day that tells the right one. Find out whether the source states from which day a text holds: if it
+   does not, the day of retrieval counts. *The suite breaks the fixtures on
+   purpose, and fails when the check calls that good.*
+4. **Compare hard cases with the official version:** a law with deletions, a large table, a formula, an annex,
+   and a file with two wordings. Have a fixture of each, or write down why the source has none. Compare by hand where the
+   portal refuses automated readers. *The suite asks for the fixtures or the reasons, and a person compares.*
+5. **Publish a small batch first,** and the rest only after that batch passed. *Nothing enforces this yet.*
+6. **Keep checking daily.** *The program does this, with the second method, for each text that a run reads, and
+   again after each daily run for each text that differed.*
+
+[Collectors §5.1](../collectors.md#51-the-marks-and-a-second-reading) has the code for points 1 to 4. A reviewer
+looks at what no test can judge: whether the decisions and the reasons are right.
+
+## 6. Launch
 
 1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
    `source.toml`: once that is merged and deployed
@@ -155,7 +181,7 @@ The 28-day baseline takes over once the source has history.
 3. Add the source to the table below.
 4. Watch the first seven daily runs against an independent count from the source.
 
-## 6. Sources
+## 7. Sources
 
 The M1 sources. Each is switched on (`enabled = true`) by its own pull request once its
 backfill is published:

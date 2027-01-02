@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([rules](../agent/runner/agent_runner/main.py)); 2026-12-31 (§3.1: [bundle](../tests/healer/test_bundle.py); §5: [sandbox](../tests/healer/test_sandbox.py); §7.1: [record](../tests/healer/test_record.py); §9, §10.1: [driver](../tests/healer/test_driver.py), [jobs](../tests/runs/test_run_jobs.py)); 2026-12-30 (§2 to §4, §6: [gate](../tests/healer/test_gate.py); §7: [budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§9: [driver](../tests/healer/test_driver.py), [jobs](../tests/runs/test_run_jobs.py)); 2027-01-01 ([rules](../agent/runner/agent_runner/main.py)); 2026-12-31 (§3.1: [bundle](../tests/healer/test_bundle.py); §5: [sandbox](../tests/healer/test_sandbox.py); §7.1: [record](../tests/healer/test_record.py)); 2026-12-30 (§2 to §4, §6: [gate](../tests/healer/test_gate.py); §7: [budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -779,7 +779,10 @@ The host, never the agent, opens it (`lawc.healer.github.GitHubApp`):
 - **Warnings first.** A repair that is not proven starts the body with "Not proven" and says which fault is left. A patch that changes or deletes an existing golden fixture file
   starts the body with "Warning: this patch changes golden fixtures" and lists those
   files; one that changes the source's `source.toml` (its hosts, routes' endpoints,
-  schedule) with "Warning: this patch changes source.toml".
+  schedule) with "Warning: this patch changes source.toml"; one that changes `second_reading.py`,
+  names a part of the checks in any file, or adds a file of code, with "Warning: this patch changes what checks the reader", and lists the lines. It
+  goes by names, so code that hides what it does gets by: a person reads every patch. Every
+  fixture can pass and the decision can still be wrong: a mark of deleted text that is shown breaks no replay.
 - **Body**: the incident (source, runs, checks, session; not the verdict's reason, which can quote a
   portal, because the repository is public), the host's
   replay (how many fixtures pass, each fixture's result and first mismatch), the agent's

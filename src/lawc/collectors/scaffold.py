@@ -3,8 +3,9 @@
 The copy is renamed throughout: `template_source` becomes the source key and
 `TemplateSource` its CamelCase class prefix, in the package's `.py`, `.toml` and `.md`
 files. Fixtures are copied byte for byte, because their hashes are part of the expected
-output. The new package is disabled (`enabled = false`) until its author enables it, and
-it passes the generic contract suite as generated.
+output. The new package is disabled (`enabled = false`) until its author enables it. It passes the
+generic contract suite as generated, and fails it from the moment that its jurisdiction is a real
+country until the author has filled in what the template left to do.
 """
 
 import keyword
@@ -20,7 +21,9 @@ KEY_TOKEN = "template_source"  # noqa: S105 - a name to replace, not a secret
 CLASS_TOKEN = "TemplateSource"  # noqa: S105 - a name to replace, not a secret
 _RENAMED_SUFFIXES = frozenset({".py", ".toml", ".md"})
 # Module names in lawc.collectors that a source package must not shadow.
-RESERVED = frozenset({"base", "contract", "registry", "scaffold", "source_config"})
+RESERVED = frozenset(
+    path.stem for path in COLLECTORS_DIR.glob("*.py") if not path.stem.startswith("_")
+)
 
 
 class ScaffoldError(ValueError):

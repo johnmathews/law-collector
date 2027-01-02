@@ -28,6 +28,7 @@ from lawc.api.metering import (
     utc_day,
 )
 from lawc.api.provenance import Licence
+from lawc.collectors.countries import countries
 from lawc.collectors.registry import RegisteredSource, UnknownSourceError
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.product import PRODUCT
@@ -39,14 +40,6 @@ UNKNOWN_SOURCE = problem_type(
     "Unknown source",
     f"No source has this key. GET /v1/sources lists every source {PRODUCT} collects.",
 )
-
-# Names for the jurisdiction codes law-collector has sources for, or is planning them.
-JURISDICTION_NAMES = {
-    "NL": "Netherlands",
-    "EU": "European Union",
-    "DE": "Germany",
-    "GB": "United Kingdom",
-}
 
 coverage = metered_router(tags=["Coverage"])
 account = unmetered_router(tags=["Usage"])
@@ -119,7 +112,11 @@ async def list_jurisdictions(context: Context) -> JurisdictionList:
         by_code.setdefault(source.config.jurisdiction, []).append(source.key)
     return JurisdictionList(
         data=[
-            Jurisdiction(code=code, name=JURISDICTION_NAMES.get(code), sources=sorted(keys))
+            Jurisdiction(
+                code=code,
+                name=country.name if (country := countries().get(code)) else None,
+                sources=sorted(keys),
+            )
             for code, keys in sorted(by_code.items())
         ]
     )

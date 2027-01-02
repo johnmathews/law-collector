@@ -1,6 +1,6 @@
 # Terms of service (draft for legal review)
 
-**Status:** draft for legal review, not in force. **Last updated:** 2027-01-01 (section 5 no longer asks clients to say that a text is a copy). **Last verified:** 2027-01-01 (section 5's table compared with the three sources' licences and attributions, after the EU licence's public name lost its internal note; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
+**Status:** draft for legal review, not in force. **Last updated:** 2027-01-02 (section 5 no longer asks clients to say that a text is a copy). **Last verified:** 2027-01-02 (section 5's table compared with the three sources' licences and attributions, after the EU licence's public name lost its internal note; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
 
 > Purpose
 >

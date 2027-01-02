@@ -816,7 +816,7 @@ async def test_replay_passes_on_the_toy(
     toy_registry: Registry, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert await cli.main_async(["replay", "toy_source"]) == 0
-    assert "4/4 fixtures match" in capsys.readouterr().out
+    assert "5/5 fixtures match" in capsys.readouterr().out
 
 
 @pytest.fixture

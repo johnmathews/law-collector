@@ -1,7 +1,8 @@
 """The generic suite: every source package must pass these, with no per-source test code.
 
 It runs over every package under `src/lawc/collectors/` (W7, W8, W9 and any
-`lawc new-source` scaffold), the `_template` itself, and the toy source. The checks
+`lawc new-source` scaffold), the `_template` itself, and two test-only sources: the toy
+source and one with web pages for files. The checks
 live in `lawc.collectors.contract`:
 
 - the package loads: a valid `source.toml` whose key is the package name, a collector
@@ -11,7 +12,11 @@ live in `lawc.collectors.contract`:
 - an offline collector cannot fetch;
 - fixtures exist, and every declared schema version has one;
 - every work type of a fixture has an English name for the dashboards;
-- the golden replay matches every field value, with parse pure and deterministic (F24).
+- the golden replay matches every field value, with parse pure and deterministic (F24);
+- its country has a name and a time zone;
+- an enabled source has nothing left to do in its `source.toml`;
+- it has a decision for each mark, its hard cases, and a count and a second reading that notice
+  files broken on purpose (`lawc.collectors.contract_marks`; three sources are exempt by name).
 """
 
 from collections.abc import Awaitable, Callable
@@ -30,7 +35,7 @@ from lawc.collectors.contract import (
 from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.collectors.scaffold import COLLECTORS_DIR, TEMPLATE_DIR
 
-TOY_DIR = Path(__file__).resolve().parent / "toy_source"
+TESTS = Path(__file__).resolve().parent
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +54,8 @@ class Case:
 CASES = [
     *(Case(id=path.name, path=path) for path in source_dirs(COLLECTORS_DIR)),
     Case(id="_template", path=TEMPLATE_DIR, check_key=False),
-    Case(id="toy_source", path=TOY_DIR),
+    Case(id="toy_source", path=TESTS / "toy_source"),
+    Case(id="page_source", path=TESTS / "page_source"),
 ]
 IDS = [case.id for case in CASES]
 
@@ -87,5 +93,5 @@ def test_a_type_without_an_english_name_breaks_the_contract(
         check_types_are_named(toy_copy())
 
 
-def test_the_suite_covers_the_template_and_the_toy() -> None:
-    assert {"_template", "toy_source"} <= set(IDS)
+def test_the_suite_covers_the_template_and_the_test_sources() -> None:
+    assert {"_template", "toy_source", "page_source"} <= set(IDS)

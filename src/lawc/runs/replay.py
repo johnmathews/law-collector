@@ -40,6 +40,7 @@ from lawc.collectors.base import (
     ParseError,
     RawSnapshot,
 )
+from lawc.collectors.marks import read_decided
 from lawc.collectors.registry import RegisteredSource
 
 MISSING = "<missing>"
@@ -336,7 +337,8 @@ def _clock_hidden(collector: BaseCollector) -> Iterator[None]:
 
 
 def parse_guarded(collector: BaseCollector, raw: RawSnapshot) -> NormalizedDocument:
-    """`collector.parse(raw)` with the network, subprocesses and the clock unavailable.
+    """`collector.parse(raw)` with the network, subprocesses and the clock unavailable, once the
+    source's list of marks lets the file through, as in a run.
 
     Raises ImpureParseError if parse reached for any of them, even if it caught the
     error itself. The clock is hidden by swapping `datetime`, `date` and `time` in the
@@ -347,7 +349,7 @@ def parse_guarded(collector: BaseCollector, raw: RawSnapshot) -> NormalizedDocum
     token = _GUARD.set(violations)
     try:
         with _clock_hidden(collector):
-            document = collector.parse(raw)
+            document = read_decided(collector.checks, raw.body, lambda: collector.parse(raw))
     finally:
         _GUARD.reset(token)
     if violations:

@@ -14,7 +14,8 @@ once the source lists a better file:
 - A withdrawn document has a row, and a withdrawn work counts as known whole: neither is
   downloaded each day.
 - A document that a run of these days refused is left out while the source describes it the
-  same way (`lawc.runs.failures`).
+  same way (`lawc.runs.failures`), and one with an unknown mark while the list of marks is the
+  same too.
 - A document of a work that is published under another id is not collected: that would open
   a second work beside it. It is named in the run's row.
 - The oldest changes go first. A document whose download failed before goes after all
@@ -44,6 +45,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.base import BaseCollector, DocRef, LookBackBatch, LooksBack
+from lawc.collectors.marks import FileChecks
 from lawc.db.models import Expression, IdentifierAlias, Run, Work
 from lawc.db.repository import expression_not_tombstoned, work_is_visible
 from lawc.fetch import Clock, FetchOutcome
@@ -122,7 +124,7 @@ async def look_back(
             looked.error = f"the collector of {collector.config.key} cannot look back"
         else:
             trying = _Trying(handle, clock, looked)
-            await _look(collector, since, sessions, source_id, trying, tried)
+            await _look(collector, collector.checks, since, sessions, source_id, trying, tried)
     except (SQLAlchemyError, RunCancelledError):
         raise
     except Exception as error:
@@ -175,6 +177,7 @@ class _Trying:
 
 async def _look(
     collector: LooksBack,
+    checks: FileChecks | None,
     since: datetime,
     sessions: async_sessionmaker[AsyncSession],
     source_id: int,
@@ -191,7 +194,12 @@ async def _look(
         looked.works_waiting = batch.left
         async with sessions() as session:
             new, elsewhere = await _to_collect(session, source_id, batch, tried, texts)
-        wanted = [ref for ref in new if made_from(ref) not in before.refused.get(_id(ref), ())]
+        refused = before.refused
+        wanted = [
+            ref
+            for ref in new
+            if refused.get(_id(ref), set()).isdisjoint({made_from(ref), made_from(ref, checks)})
+        ]
         looked.found += len(new) + len(elsewhere)
         looked.texts_again += sum(_id(ref) in texts for ref in new)
         looked.other_work += elsewhere

@@ -7,6 +7,7 @@ every repair can be replayed offline against `fixtures/`.
 """
 
 import json
+import re
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Any
@@ -22,11 +23,17 @@ from lawc.collectors.base import (
     Route,
 )
 
+from .second_reading import CHECKS
+
 HOST = "api.example.invalid"
 SOURCE_FORMAT = "template-json"
+_DELETED = re.compile(r"<del>.*?</del>", re.DOTALL)
+_INSERTED = re.compile(r"</?ins>")
 
 
 class TemplateSourceCollector(BaseCollector):
+    checks = CHECKS  # a file with a mark that is not in its list is not published
+
     def routes(self) -> Sequence[Route]:
         # Primary route first. Add the fallbacks the source offers (an SRU query, a
         # manifest sweep). A route that reads web pages needs a person's decision first
@@ -76,7 +83,7 @@ class TemplateSourceCollector(BaseCollector):
                     "title": data.get("title"),
                     "valid_from": data["valid_from"],
                     "valid_to": data.get("valid_to"),
-                    "source_declared": True,
+                    "source_declared": True,  # False if `valid_from` is not stated in the file
                     "authoritative": False,
                     "source_url": raw.source_url,
                     "retrieved_at": raw.retrieved_at,
@@ -89,7 +96,7 @@ class TemplateSourceCollector(BaseCollector):
                         "path": f"art{article['number']}",
                         "number": article["number"],
                         "heading": article.get("heading"),
-                        "text": article["text"],
+                        "text": _INSERTED.sub("", _DELETED.sub("", article["text"])),
                     }
                     for article in data["articles"]
                 ],
