@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from sqlalchemy import text as text_of
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import cli
@@ -280,9 +281,16 @@ def test_a_copy_that_took_turns_and_was_completed_that_day_is_not_told() -> None
 
 
 def test_a_copy_that_still_takes_turns_is_not_told() -> None:
-    found = copies(copied(1, 28), turn(2, 4), turn(3, 2))
+    found = copies(copied(1, 28), turn(2, 4), turn(3, 2), queued=frozenset({"daily"}))
     assert problems(found) == []
     assert board(found) == (State.NONE, "Not done yet, goes on after other runs")
+
+
+def test_a_copy_that_gave_way_and_has_no_next_turn_needs_a_person() -> None:
+    line = only(copies(copied(1, 28), turn(2, 4), turn(3, 2)))
+    assert line.needs and line.runs == {3}
+    assert "is not done. It gave way to other runs, and nothing goes on from it." in line.text
+    assert GOES_ON in line.text and line.command == NOW
 
 
 def test_only_the_runs_that_failed_between_the_turns_are_told() -> None:
@@ -299,7 +307,7 @@ def test_a_copy_that_was_not_done_by_midnight_is_one_line() -> None:
     assert "was not done by midnight. It takes turns with the other runs" in line.text
     assert LOST in line.text
     # Today's copy goes on by itself, so there is nothing to do.
-    line = only(copies(*late, turn(5, 2)))
+    line = only(copies(*late, turn(5, 2), queued=frozenset({"daily"})))
     assert not line.needs and not line.resolved and line.runs == {4}
     assert line.text.endswith("Another run is going on now.")
     line = only(copies(*late, turn(5, 2), copied(6, 1)))
@@ -484,7 +492,20 @@ async def test_a_run_that_gave_way_is_known_from_its_row(
     await _run(sessions, source_id, 4.5, status=S.CANCELLED, why=[GAVE_WAY])
     found = await _read(sessions, source)
     assert [fact.copy and fact.copy.gave_way for fact in found.runs] == [False, True]
+    assert found.queued == frozenset()
+    async with sessions.begin() as session:
+        await session.execute(
+            text_of(
+                "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status) VALUES "
+                "('runs', 'x', 'lawc.run:daily', 'todo'), ('runs', 'x', 'lawc.run:eu', 'succeeded')"
+            )
+        )
+    found = await _read(sessions, source)
+    assert found.queued == {"daily"}
     assert problems(found) == []
+    # Of an email for a day long ago nobody knows what waited then.
+    later = await _read(sessions, source, now=AT + 99 * HOUR)
+    assert later.queued == {"daily"}
 
 
 async def test_a_run_that_never_came_ends_with_the_next_complete_copy(

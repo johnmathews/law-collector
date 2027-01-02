@@ -12,3 +12,7 @@ so a source that only keeps copies now takes turns.
 4. **A turn under way at midnight is finished.** Ending it there would throw away a copy that needs ten minutes more.
 5. **The alert "daily copy missed"** counts from the end of the last copy. A slow copy that is done in the evening would have set it
    off, so it waits while today's copy takes turns. When yesterday's is missing too, it comes as before.
+6. **The queue takes one waiting run of a source.** The review found that a turn of yesterday which still waits makes procrastinate drop today's
+   run, and then did nothing itself: a second day without a copy. Such a turn now makes today's copy.
+7. **A 404 was asked again in every turn,** as the collector calls it no use. Some 23 chapters of the FCA always answer so, and could have
+   filled the turns as failed ones could. What a turn asked is now settled until the copy's next try.

@@ -42,6 +42,7 @@ from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.runs.cancel import cancel_run
 from lawc.runs.copies import GAVE_WAY
+from lawc.runs.jobs import run_lock
 from lawc.runs.locking import SourceLock, source_lock
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import RunEnvironment, _close_abandoned
@@ -1232,15 +1233,32 @@ async def test_before_its_first_complete_copy_a_source_shows_since_when_one_is_m
     assert seen(figures, COPY_FAILED) == {("daily",): 2}
 
 
+async def _queue(sessions: Sessions, source: str = "daily", status: str = "todo") -> None:
+    """A run of the source that waits for the worker, or that it is making."""
+    async with sessions.begin() as session:
+        await session.execute(
+            text(
+                "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status) "
+                "VALUES ('runs', 'x', :lock, CAST(:status AS procrastinate_job_status))"
+            ),
+            {"lock": run_lock(source), "status": status},
+        )
+
+
+CUT = {"complete": False, "why": ["the run did not reach its end"]}
+
+
 @pytest.mark.parametrize(
-    ("whole", "turn", "after", "shown"),
+    ("whole", "turn", "after", "job", "shown"),
     [
-        (1, 0, None, True),
-        (2, 0, None, False),  # yesterday has no copy: that one was missed
-        (1, 1, None, False),  # the day of the turn is over
-        (None, 0, None, False),  # a first copy
-        (1, 0, {"complete": True}, False),
-        (1, 0, {"complete": False, "why": ["1 request got no answer"]}, False),
+        (1, 0, None, "todo", True),
+        (1, 0, None, "doing", True),
+        (1, 0, None, "succeeded", False),  # nothing goes on from it
+        (1, 0, CUT, "todo", True),  # a deploy cut the next turn short
+        (2, 0, None, "todo", False),  # yesterday has no copy: that one was missed
+        (1, 1, None, "todo", False),  # the day of the turn is over
+        (None, 0, None, "todo", False),  # a first copy
+        (1, 0, {"complete": True}, "todo", False),
     ],
 )
 async def test_a_copy_that_takes_turns_is_shown_while_only_todays_is_missing(
@@ -1250,6 +1268,7 @@ async def test_a_copy_that_takes_turns_is_shown_while_only_todays_is_missing(
     whole: int | None,
     turn: int,
     after: dict[str, Any] | None,
+    job: str,
     shown: bool,
 ) -> None:
     if whole is not None:
@@ -1257,6 +1276,8 @@ async def test_a_copy_that_takes_turns_is_shown_while_only_todays_is_missing(
     await _copy_run(sessions, days=turn, copies={"complete": False, "why": [GAVE_WAY]})
     if after is not None:
         await _copy_run(sessions, copies=after)
+    await _queue(sessions, status=job)
+    await _queue(sessions, "another")
     await show_sources(sessions, [_copying(toy)], [], figures, NOW)
     assert seen(figures, "lawc_source_copy_takes_turns") == ({("daily",): 1} if shown else {})
 
@@ -1403,6 +1424,7 @@ async def test_a_missed_day_raises_the_alert(
     ended = NOW - whole_ended
     await _copy_run(sessions, started_at=ended - timedelta(hours=1), finished_at=ended)
     await _copy_run(sessions, copies={"complete": False, "why": [why]})  # today's run
+    await _queue(sessions)
     await show_sources(sessions, [_copying(toy)], [], figures, NOW)
     [rule] = [
         rule

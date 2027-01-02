@@ -61,7 +61,7 @@ from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
 from lawc.runs.copies import COPIES, GAVE_WAY, READ_COPIES, WORKS, day_in
 from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large, tried_before
-from lawc.runs.jobs import run_lock_held
+from lawc.runs.jobs import run_lock_held, sources_in_the_queue
 from lawc.runs.look_back import REMEMBER_LONGER
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import NO_ANSWER, SHORT, STARTS_LATE, on_primary_route
@@ -1085,6 +1085,7 @@ async def collect(
         )
         records = tuple(_incident(row, at) for row in incidents)
         closed = await _closed(session, at) if live else ()
+        queued = await sources_in_the_queue(session) if live else frozenset(by_key)
         batch_released = frozenset(
             await session.scalars(
                 select(Source.key)
@@ -1108,6 +1109,7 @@ async def collect(
         closed=closed,
         closed_known=live,
         scheduled=scheduled,
+        queued=queued,
         healer_enabled=healer_enabled,
         batch_released=batch_released,
         last_sent=last_sent,

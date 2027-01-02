@@ -863,16 +863,17 @@ def _no_copy(run: RunFact, made: CopyFact, *, over: bool) -> str:
 
 
 def takes_turns(facts: Facts, source: str) -> bool:
-    """Whether today's copy gave way to other runs and goes on by itself after them."""
+    """Whether today's copy gave way to other runs and goes on by itself after them: its next turn
+    waits, or is going on."""
     runs = [run for run in facts.runs if run.source == source and run.copy is not None]
     newest = max(runs, key=lambda run: run.id, default=None)
-    if newest is None or newest.copy is None:
+    if newest is None or newest.copy is None or source not in facts.queued:
         return False
     return newest.copy.gave_way and newest.copy.day == facts.at.astimezone(AMSTERDAM).date()
 
 
 def _without_turns(
-    runs: Sequence[tuple[RunFact, CopyFact]], done: date
+    runs: Sequence[tuple[RunFact, CopyFact]], done: date | None
 ) -> list[tuple[RunFact, CopyFact]]:
     """`runs` without those that only gave way. Of a day that ended so, its last one stays. None
     does of the day `done`, whose copy is complete or still goes on."""
@@ -916,8 +917,10 @@ def _copies(facts: Facts, names: Mapping[str, str]) -> list[Problem]:
                 )
             if ended is not None:
                 lacking = []
-        today = facts.at.astimezone(AMSTERDAM).date()
-        lacking = _without_turns(lacking, today)
+        goes_on = takes_turns(facts, source.key)
+        lacking = _without_turns(
+            lacking, facts.at.astimezone(AMSTERDAM).date() if goes_on else None
+        )
         if lacking and (source.enabled or lacking[-1][0].ended > facts.since):
             found.append(_open_copy(lacking, source, facts, names, first=whole is None))
     return found
@@ -971,6 +974,8 @@ def _open_copy(
     today = made.day == facts.at.astimezone(AMSTERDAM).date()
     whose = "Today's copy" if today else f"The copy of {day_name(made.day)}"
     why = f"{whose} {_no_copy(newest, made, over=False)}"
+    if made.gave_way and today:
+        why = f"{whose} is not done. It gave way to other runs, and nothing goes on from it."
     line = replace(
         _copy_line(runs, names), what="no complete copy today" if today else "no complete copy"
     )

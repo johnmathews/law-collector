@@ -21,7 +21,7 @@ from sqlalchemy import func, insert, select, text
 from sqlalchemy.exc import IntegrityError
 
 from lawc.blobstore import InMemoryBlobStore
-from lawc.collectors.base import BaseCollector, DocRef
+from lawc.collectors.base import BaseCollector, DocRef, SourceHttp
 from lawc.collectors.base import RawSnapshot as RawFile
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings
@@ -993,29 +993,38 @@ async def test_runs_that_publish_write_no_copies(
 # --- the worker -------------------------------------------------------------------------- #
 
 
+def _app(
+    url: str, env: RunEnvironment, source: RegisteredSource, *, enabled: bool = True, cron: str = ""
+) -> RunApp:
+    """The worker's app with this one source. It queues nothing by the clock."""
+    config = source.config.model_copy(update={"enabled": enabled})
+    if cron:
+        daily = config.schedule.model_copy(update={"cron": cron})
+        config = config.model_copy(update={"schedule": daily})
+    return create_app(
+        conninfo=conninfo_from_url(url),
+        registry=Registry([replace(source, config=config)]),
+        environment=lambda: env,
+        verdicts=HealthEvaluator(metrics=HealthMetrics(CollectorRegistry())),
+        maintenance=Maintenance(settings=Settings(_env_file=None), sessions=env.session_factory),
+        schedule_sources=False,  # its own schedule is due at 04:30, when a test may run
+    )
+
+
 @pytest.fixture
 async def app(
     fresh_database_url: str, run_env: RunEnvironment, source: RegisteredSource
 ) -> AsyncIterator[RunApp]:
-    enabled = source.config.model_copy(update={"enabled": True})
-    app = create_app(
-        conninfo=conninfo_from_url(fresh_database_url),
-        registry=Registry([replace(source, config=enabled)]),
-        environment=lambda: run_env,
-        verdicts=HealthEvaluator(metrics=HealthMetrics(CollectorRegistry())),
-        maintenance=Maintenance(
-            settings=Settings(_env_file=None), sessions=run_env.session_factory
-        ),
-        schedule_sources=False,  # its own schedule is due at 04:30, when a test may run
-    )
+    app = _app(fresh_database_url, run_env, source)
     async with app.open_async():
         yield app
 
 
 async def _work(app: RunApp, *queues: str) -> None:
-    await app.run_worker_async(
-        queues=list(queues), wait=False, install_signal_handlers=False, listen_notify=False
-    )
+    async with asyncio.timeout(60):  # a job that queues itself again without end fails the test
+        await app.run_worker_async(
+            queues=list(queues), wait=False, install_signal_handlers=False, listen_notify=False
+        )
 
 
 async def _waiting(app: RunApp) -> list[Job]:
@@ -1418,9 +1427,10 @@ def test_a_try_is_made_on_the_same_day_of_the_source(
 
 
 async def test_a_stopping_worker_queues_the_copy_again(
-    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+    app: RunApp, run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
-    """A deploy: the next worker goes on, and the stopped run is no failed try."""
+    """A deploy: the next worker goes on, and the stopped run is no failed try. A turn still knows
+    of which copy it is."""
     toy_api.add("A")
     toy_api.add("B")
     at_b = asyncio.Event()
@@ -1431,8 +1441,9 @@ async def test_a_stopping_worker_queues_the_copy_again(
             await asyncio.Event().wait()
         return await toy_api.handle(request)
 
+    gave = (await collect(run_env, source, turn=timedelta(0))).run.run_id
     portal, run_env.transport = run_env.transport, httpx2.MockTransport(handle)
-    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED, again_after=gave)
     worker = asyncio.create_task(
         app.run_worker_async(
             queues=[QUEUE],
@@ -1450,11 +1461,12 @@ async def test_a_stopping_worker_queues_the_copy_again(
     assert stopped.status is RunStatus.CANCELLED
     [job] = await _waiting(app)
     assert job.scheduled_at is None
+    assert job.task_kwargs["again_after"] == gave
     run_env.transport = portal
     await _work(app, QUEUE)
     run = await newest(run_env)
     assert run.stats["copies"]["complete"] is True
-    assert run.stats["copies"]["goes_on_from"] == [stopped.id]
+    assert run.stats["copies"]["goes_on_from"] == [stopped.id, gave]
     assert _asked(toy_api).count("/docs/A.json") == 1
 
 
@@ -1566,7 +1578,7 @@ async def test_broken_documents_do_not_fill_every_turn(
     asked = [path for path in _asked(toy_api) if path != "/changes"]
     assert asked == [f"/docs/{n}.json" for n in "ABCDEF"]
     made = runs[1].stats["copies"]
-    assert made["why"] == ["1 request got no answer", "4 documents failed (fetch 4)"]
+    assert made["why"] == ["4 requests got no answer", "4 documents failed (fetch 4)"]
     # Its next try, after the usual pause, asks them again.
     [job] = await _waiting(app)
     assert job.scheduled_at is not None
@@ -1594,29 +1606,197 @@ async def test_a_document_that_failed_in_a_turn_does_not_show_that_the_portal_is
     assert asked.count("/docs/A.json") == 1
 
 
+async def _a_turn_of_yesterday(env: RunEnvironment, source: RegisteredSource) -> int:
+    """A complete copy of three days ago, and yesterday's, which gave way after one document."""
+    await days_ago(env, (await collect(env, source)).run.run_id, 3)
+    gave = await collect(env, source, turn=timedelta(0))
+    assert gave.gave_way
+    await days_ago(env, gave.run.run_id, 1)
+    return gave.run.run_id
+
+
+DUE = "0 0 * * *"
+"""A schedule whose time of today has passed."""
+NOT_YET = "59 23 * * *"
+
+
+@pytest.mark.parametrize(("cron", "enabled"), [(NOT_YET, True), (DUE, False)])
 async def test_no_turn_begins_on_the_next_day(
-    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch
+    fresh_database_url: str,
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    cron: str,
+    enabled: bool,
 ) -> None:
-    for name in "ABCD":
+    """It waited behind the others until then, and does nothing."""
+    for name in "AB":
         toy_api.add(name)
-    _slow(run_env, toy_api)
-    # Midnight came during the turn: the next one does nothing.
-    monkeypatch.setattr("lawc.runs.collect_only.same_day", lambda source, now, later: False)
-    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
-    await _work(app, QUEUE)
-    run = await newest(run_env)
-    assert run.status is RunStatus.CANCELLED
-    assert await _waiting(app) == []
-    assert await count(run_env, Run) == 1
-    # Nor one that waited behind the others until the next day.
-    monkeypatch.undo()
-    await days_ago(run_env, run.id, 1)
+    gave = await _a_turn_of_yesterday(run_env, source)
     toy_api.requests.clear()
-    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED, again_after=run.id)
-    await _work(app, QUEUE)
-    assert (await newest(run_env)).id == run.id
+    app = _app(fresh_database_url, run_env, source, cron=cron, enabled=enabled)
+    async with app.open_async():
+        await defer_run(app, "toy_source", again_after=gave)
+        await _work(app, QUEUE)
+        assert await _waiting(app) == []
+    assert (await newest(run_env)).id == gave
     assert toy_api.requests == []
-    assert await _waiting(app) == []
+
+
+@pytest.mark.parametrize("had", [False, True], ids=["it is missing", "a person made it"])
+async def test_a_turn_of_yesterday_that_kept_the_daily_run_out_makes_todays_copy(
+    fresh_database_url: str,
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    had: bool,
+) -> None:
+    """The queue takes one waiting run of a source, so procrastinate dropped the daily one."""
+    for name in "AB":
+        toy_api.add(name)
+    gave = await _a_turn_of_yesterday(run_env, source)
+    if had:
+        assert (await collect(run_env, source)).complete
+    runs = await count(run_env, Run)
+    app = _app(fresh_database_url, run_env, source, cron=DUE)
+    async with app.open_async():
+        late = datetime.now(UTC) - timedelta(minutes=5)
+        await defer_run(app, "toy_source", route="all", since=late, again_after=gave)
+        await _work(app, QUEUE)
+        assert await _waiting(app) == []
+    run = await newest(run_env)
+    assert await count(run_env, Run) == runs + (not had)
+    assert run.stats["copies"]["complete"] is True
+    if not had:
+        assert (run.kind, run.stats["copies"]["goes_on_from"]) == (RunKind.SCHEDULED, [])
+
+
+async def test_a_turn_ends_with_the_switch_of_its_source(
+    fresh_database_url: str, run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A run that a person queued goes on: a first copy is made while the source is off."""
+    for name in "AB":
+        toy_api.add(name)
+    gave = (await collect(run_env, source, turn=timedelta(0))).run.run_id
+    app = _app(fresh_database_url, run_env, source, enabled=False)
+    async with app.open_async():
+        await defer_run(app, "toy_source", kind=RunKind.SCHEDULED, again_after=gave)
+        await _work(app, QUEUE)
+        assert await count(run_env, Run) == 1
+        await defer_run(app, "toy_source", kind=RunKind.MANUAL, again_after=gave)
+        await _work(app, QUEUE)
+    assert (await newest(run_env)).stats["copies"]["complete"] is True
+
+
+@pytest.mark.parametrize("route", [None, "all"])
+async def test_a_copy_that_a_person_completed_between_two_turns_is_not_made_again(
+    app: RunApp,
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    route: str | None,
+) -> None:
+    for name in "AB":
+        toy_api.add(name)
+    gave = (await collect(run_env, source, route=route, turn=timedelta(0))).run.run_id
+    assert (await collect(run_env, source)).complete
+    await defer_run(app, "toy_source", route=route, again_after=gave)
+    await _work(app, QUEUE)
+    # A turn of another route has documents of its own.
+    assert await count(run_env, Run) == (2 if route is None else 3)
+
+
+async def test_a_run_by_hand_between_two_turns_asks_what_failed(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in "AB":
+        toy_api.add(name)
+    toy_api.statuses["A"] = 400
+    assert (await collect(run_env, source, turn=timedelta(0))).gave_way
+    toy_api.statuses.clear()
+    assert (await collect(run_env, source)).complete
+
+
+async def test_a_first_copy_asks_again_on_the_next_day_what_failed_in_a_turn(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in "AB":
+        toy_api.add(name)
+    toy_api.statuses["A"] = 400
+    gave = await collect(run_env, source, turn=timedelta(0))
+    await days_ago(run_env, gave.run.run_id, 1)
+    toy_api.statuses.clear()
+    outcome = await collect(run_env, source, turn=timedelta(hours=1))
+    assert outcome.complete and outcome.copies["goes_on_from"] == [gave.run.run_id]
+
+
+async def test_an_answer_that_the_collector_cannot_use_is_not_asked_in_every_turn(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the last turn it is asked again, as by any run that goes on."""
+    for name in "AB":
+        toy_api.add(name)
+    get = SourceHttp.get
+
+    async def picky(self: SourceHttp, url: str, **more: Any) -> Any:
+        return await get(self, url, **more, usable=lambda had: False)
+
+    monkeypatch.setattr(SourceHttp, "get", picky)
+    assert (await collect(run_env, source, turn=timedelta(0))).gave_way
+    toy_api.statuses["B"] = 400
+    outcome = await collect(run_env, source, turn=timedelta(hours=1))
+    docs = ["/docs/A.json", "/docs/B.json"]
+    assert [path for path in _asked(toy_api) if path != "/changes"] == docs
+    assert not outcome.gave_way and not outcome.complete
+    await collect(run_env, source, turn=timedelta(hours=1))
+    assert [path for path in _asked(toy_api) if path != "/changes"] == docs * 2
+
+
+async def test_a_failure_that_the_collector_bears_still_counts_after_a_turn(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A request that failed keeps a copy from being complete, also when its document has come."""
+    for name in "AB":
+        toy_api.add(name)
+    toy_api.statuses["X"] = 400
+
+    class WithExtra(source.collector_class):  # type: ignore[name-defined,misc]
+        async def fetch(self, ref: DocRef) -> Any:
+            if ref.native_id.startswith("A"):
+                await self.http.get("https://toy.example.test/docs/X.json")
+            return await super().fetch(ref)
+
+    there = replace(source, collector_class=WithExtra)
+    assert (await collect(run_env, there, turn=timedelta(0))).gave_way
+    outcome = await collect(run_env, there, turn=timedelta(hours=1))
+    assert outcome.copies["why"] == ["1 request got no answer"]
+
+
+async def test_todays_copy_began_today_also_when_it_goes_on_from_one_over_midnight(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """What is asked by the day goes by when the copy began."""
+    await days_ago(run_env, (await collect(run_env, source)).run.run_id, 3)
+    for name in "AB":
+        toy_api.add(name)
+    gave = (await collect(run_env, source, turn=timedelta(0))).run.run_id
+    async with run_env.session_factory.begin() as session:  # its answers stay of today
+        await session.execute(
+            text(
+                "UPDATE run SET started_at = started_at - interval '1 day', stats = jsonb_set("
+                "stats, '{copies,began}', to_jsonb((stats #>> '{copies,began}')::timestamptz - "
+                "interval '1 day')) WHERE id = :run"
+            ),
+            {"run": gave},
+        )
+    outcome = await collect(run_env, source)
+    assert outcome.complete and outcome.copies["goes_on_from"] == [gave]
+    zone = ZoneInfo(source.config.schedule.timezone)
+    midnight = datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+    assert datetime.fromisoformat(outcome.copies["began"]) == midnight
 
 
 async def test_a_copy_by_hand_keeps_its_place(

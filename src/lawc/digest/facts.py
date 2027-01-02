@@ -238,6 +238,9 @@ class Facts:
     """False for a day long ago: the table knows only which portals are closed now."""
     scheduled: frozenset[str] = field(default_factory=frozenset)
     """The sources that ever had a daily run."""
+    queued: frozenset[str] = field(default_factory=frozenset)
+    """The sources with a run that waits for the worker, or that it is making. For a day long ago
+    nobody knows: then each one counts."""
     healer_enabled: bool = False
     batch_released: frozenset[str] = field(default_factory=frozenset)
     """The sources whose first batch the owner had released by then (`lawc batch release`)."""

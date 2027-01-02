@@ -99,7 +99,7 @@ from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipelin
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
 from lawc.runs.cancel import RunCancelledError
-from lawc.runs.collect_only import TURN, again_in, collect, is_over
+from lawc.runs.collect_only import TURN, NextTurn, again_in, collect, next_turn
 from lawc.runs.copies import COPIES
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
 from lawc.runs.service import AGAIN_AFTER, SHORT, RunEnvironment, discovery_start
@@ -511,6 +511,20 @@ def run_lock_held(source_id: InstrumentedAttribute[int]) -> ColumnElement[bool]:
         cast(_PG_LOCKS.c.objid, BigInteger) == source_id,
         _PG_LOCKS.c.objsubid == 2,
     )
+
+
+async def sources_in_the_queue(session: AsyncSession) -> frozenset[str]:
+    """The sources with a run that waits for the worker, or that it is making."""
+    prefix = run_lock("")
+    locks = await session.scalars(
+        select(_JOBS.c.lock)
+        .where(
+            cast(_JOBS.c.status, Text).in_([Status.TODO.value, Status.DOING.value]),
+            _JOBS.c.lock.startswith(prefix, autoescape=True),
+        )
+        .distinct()
+    )
+    return frozenset(lock.removeprefix(prefix) for lock in locks)
 
 
 async def find_dead_publishes(
@@ -1026,14 +1040,16 @@ async def _keep_copies(
     an incomplete one waits for the worker once more, within the limits of any automatic run.
 
     One that gave way waits behind the other runs for its next turn. `turn_after` is the run whose
-    turn came before this one. On a later day than that run's, nothing is done."""
-    if turn_after is not None and await is_over(env, source, turn_after):
-        log.info(
-            "no further turn: the day of run %d is over",
-            turn_after,
-            extra={"source": source.key, "run_id": turn_after},
-        )
-        return {"source": source.key, "status": "day_over", "again_after": turn_after}
+    turn came before this one, and `next_turn` says what is left to do."""
+    if turn_after is not None:
+        todo = await next_turn(env, source, turn_after, kind=kind, route=route)
+        extra = {"source": source.key, "run_id": turn_after}
+        if todo is NextTurn.TODAYS_COPY:
+            log.info("the day of run %d is over: this makes today's copy", turn_after, extra=extra)
+            kind, route, since = RunKind.SCHEDULED, None, None
+        elif todo is not NextTurn.GOES_ON:
+            log.info("no further turn after run %d: %s", turn_after, todo.value, extra=extra)
+            return {"source": source.key, "status": todo.value, "again_after": turn_after}
     outcome = await collect(env, source, kind=kind, route=route, since=since, turn=TURN)
     delay = await again_in(
         env,

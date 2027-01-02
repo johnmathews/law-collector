@@ -149,6 +149,50 @@ async def test_a_copy_in_many_turns_asks_for_the_same_chapters_once(
     assert sorted(of_chapters) == sorted(due)
 
 
+async def test_chapters_that_are_not_there_do_not_fill_every_turn(
+    env: RunEnvironment, fca: RegisteredSource, quiet: "FcaApi"
+) -> None:
+    """A 404 is asked again by a run that goes on, as it can be a fault of the API, and some 23
+    chapters always answer so. Not by the next turn of the same copy."""
+    gone, there = turn_in(3, 2)
+    quiet.answers |= {gone: NOT_THERE}
+    quiet.asked = []
+    outcome = await collect(env, fca, turn=timedelta(0))
+    while outcome.gave_way:
+        assert quiet.asked_for().count(gone) <= 1
+        outcome = await collect(env, fca, turn=timedelta(0))
+    assert outcome.complete
+    assert (quiet.asked_for().count(gone), quiet.asked_for().count(there)) == (1, 1)
+    async with env.session_factory() as session:
+        made = (await session.get_one(Run, outcome.run.run_id)).stats["copies"]
+    assert list(made["ask_again"]) == [gone]
+
+
+async def test_after_a_turn_over_midnight_the_slice_is_that_of_today(
+    env: RunEnvironment, fca: RegisteredSource, quiet: "FcaApi"
+) -> None:
+    yesterdays, todays = turn_in(-1, 2), turn_in(0, 2)
+    quiet.chapters = [chapter(name) for name in yesterdays]
+    quiet.standards = [chapter(name) for name in todays]
+    await asked(env, fca, quiet)
+    await days_ago(env, 2)
+    gave = await collect(env, fca, turn=timedelta(0))
+    assert gave.gave_way
+    async with env.session_factory.begin() as session:  # its answers stay of today
+        await session.execute(
+            text(
+                "UPDATE run SET started_at = started_at - interval '1 day', stats = jsonb_set("
+                "stats, '{copies,began}', to_jsonb((stats #>> '{copies,began}')::timestamptz - "
+                "interval '1 day')) WHERE id = :run"
+            ),
+            {"run": gave.run.run_id},
+        )
+    quiet.asked = []
+    outcome = await collect(env, fca)
+    assert outcome.complete and outcome.copies["goes_on_from"] == [gave.run.run_id]
+    assert {name for name in quiet.asked_for() if name not in LISTS} == set(todays)
+
+
 async def test_a_new_date_a_new_chapter_and_a_date_below_are_asked(
     env: RunEnvironment, fca: RegisteredSource, quiet: "FcaApi"
 ) -> None:

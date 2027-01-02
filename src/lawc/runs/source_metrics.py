@@ -63,8 +63,8 @@ from lawc.health.causes import NONE, cause
 from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import COPIES, GAVE_WAY, day_in
-from lawc.runs.jobs import run_lock_held
+from lawc.runs.copies import COPIES, GAVE_WAY, day_in, start_of
+from lawc.runs.jobs import run_lock_held, sources_in_the_queue
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import ABANDONED, SHORT, on_primary_route
@@ -164,7 +164,7 @@ ALERTED: Metrics = {
         ("source",),
     ),
     "lawc_source_copy_takes_turns": (
-        "1 while today's copy of such a source gave way to other runs and goes on after them, and "
+        "1 while today's copy of such a source gave way to other runs, its next run waits, and "
         "the copy of the day before was complete. Absent otherwise.",
         ("source",),
     ),
@@ -653,7 +653,6 @@ async def _copies(
             Run.started_at,
             Run.finished_at,
             copies["failed"].as_integer().label("failed"),
-            copies["why"].label("why"),
         )
         .join(Source, Source.id == Run.source_id)
         .where(
@@ -671,18 +670,19 @@ async def _copies(
     elif (first := (await session.execute(runs.order_by(Run.id).limit(1))).first()) is not None:
         began = first.started_at.timestamp()
         samples.append(("lawc_source_copies_since_timestamp_seconds", (key,), began))
+    today = day_in(source, now)
+    if whole is not None and day_in(source, whole.started_at) == today - timedelta(days=1):
+        # Not only the newest one: a deploy can cut a turn short, and the next goes on all the same.
+        turns = runs.where(
+            Run.started_at >= start_of(source, today), copies["why"].contains([GAVE_WAY])
+        )
+        gave_way = (await session.execute(turns.limit(1))).first() is not None
+        if gave_way and key in await sources_in_the_queue(session):
+            samples.append(("lawc_source_copy_takes_turns", (key,), 1))
     counted = (await session.execute(newest.where(copies.has_key("failed")))).first()
     if counted is None:
         return samples
     samples.append(("lawc_source_copy_failed_requests", (key,), counted.failed))
-    today = day_in(source, now)
-    if (
-        GAVE_WAY in (counted.why or ())
-        and day_in(source, counted.started_at) == today
-        and whole is not None
-        and today - day_in(source, whole.started_at) <= timedelta(days=1)
-    ):
-        samples.append(("lawc_source_copy_takes_turns", (key,), 1))
     figures = ("requests", "new_bytes")
     day = cast(func.timezone(AMSTERDAM.key, Run.finished_at), Date).label("day")
     grown = {

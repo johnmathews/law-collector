@@ -10,7 +10,7 @@ import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -118,8 +118,9 @@ class Copying(DbFetchState):
 
     `turn` is how long the run may ask for documents before it gives way (`GaveWayError`), by
     `clock`. None: until it is done. `turns` names the runs just before this one that gave way:
-    what failed in them is not asked again. Broken documents at the start of the list would else
-    fill every turn, and the others would never be reached.
+    nothing that they asked is asked again, not even what failed or what the collector cannot use.
+    Such documents at the start of the list would else fill every turn, and the others would never
+    be reached.
     """
 
     def __init__(
@@ -154,6 +155,7 @@ class Copying(DbFetchState):
         self._clock = clock or SystemClock()
         self._turn_began = 0.0
         self._sent = 0
+        self._failed_before: set[str] = set()
         self._got_one = False
         self._gave_way = False
 
@@ -249,17 +251,19 @@ class Copying(DbFetchState):
     ) -> Fetched | None:
         """An earlier run's answer, or None when the portal has to be asked: there is none, it is
         of another day, its file is missing, damaged or not the one that the source declares
-        now, or the collector cannot use it. A failed try of an earlier turn of today counts as the
-        answer of this one too: the run ends as not complete, and its next try asks again."""
+        now, or the collector cannot use it. What an earlier turn of today got counts for this one
+        as it is, a failed try too: then the copy ends as not complete, and its next try asks it."""
         key = copy_key(url, request_key, variant)
         async with self._sessions() as session:
             found = await answer_to(session, self.goes_on_from, key)
         if found is None:
             return None
         today = day_in(self._source, found.row.fetched_at) == self._day
+        in_a_turn = today and found.row.run_id in self._turns
         if not found.is_answer:
-            if not today or found.row.run_id not in self._turns:
+            if not in_a_turn:
                 return None
+            self._failed_before.add(key)
             tried = await found.fetched(self._store, url, request_key, None)
             return replace(tried, failed_before=True)
         if not self._first_copy and not today:
@@ -271,7 +275,7 @@ class Copying(DbFetchState):
             return None
         if had.result.integrity is Integrity.UNVERIFIED:  # the source has another file by now
             return None
-        if usable is not None and not usable(had):
+        if usable is not None and not in_a_turn and not usable(had):
             log.info("an answer of run %d is no good and is asked for again", found.row.run_id)
             return None
         self.taken_over.add(key)
@@ -321,6 +325,7 @@ class Copying(DbFetchState):
                 )
             ).one()
             new_files, new_bytes = (await session.execute(files)).one()
+        failed += len(self._failed_before)  # in an earlier turn, so this run has no row of it
         why = []
         if not succeeded:
             why.append(GAVE_WAY if self._gave_way else NOT_ENDED)
@@ -391,6 +396,11 @@ class Copy:
 def day_in(source: RegisteredSource, at: datetime) -> date:
     """The day of a moment in the source's own time zone, as its schedule names it."""
     return at.astimezone(ZoneInfo(source.config.schedule.timezone)).date()
+
+
+def start_of(source: RegisteredSource, day: date) -> datetime:
+    """When that day begins in the source's own time zone."""
+    return datetime.combine(day, time.min, ZoneInfo(source.config.schedule.timezone))
 
 
 async def copies_of(session: AsyncSession, source: RegisteredSource) -> list[Copy]:

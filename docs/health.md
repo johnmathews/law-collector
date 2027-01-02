@@ -467,7 +467,7 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_unknown_names` | `source` | marks and elements in the files of published runs that today's code does not know. A run keeps 50 names at most |
 | `lawc_source_last_copy_timestamp_seconds` | `source` | only for a source that keeps daily copies and publishes nothing ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)): when its last complete copy ended; absent before the first |
 | `lawc_source_copies_since_timestamp_seconds` | `source` | the same, until its first complete copy: when the first of these runs started |
-| `lawc_source_copy_takes_turns` | `source` | the same: 1 while today's copy gave way to other runs and goes on after them, and the copy of the day before was complete; absent otherwise |
+| `lawc_source_copy_takes_turns` | `source` | the same: 1 while today's copy gave way to other runs, a run of the source waits or is going on, and the copy of the day before was complete; absent otherwise |
 | `lawc_source_copy_failed_requests` | `source` | the same: requests without an answer in its newest run that ended (a killed run counts nothing) |
 | `lawc_source_copies` | `source`, `figure`, `day` | the same, of the runs that ended that day: `requests` (rows of `fetch_copy`) and `new_bytes` (the size of the files that we did not have yet) |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far; for a run that keeps copies, its answers |

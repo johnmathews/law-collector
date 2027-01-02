@@ -1132,11 +1132,18 @@ copy gives way after 90 minutes (`lawc.runs.collect_only.TURN`), between two doc
 - All turns make one copy. Its `began` stays that of the first one, so what is asked by the day does not change on the way.
 - The 90 minutes count from the first document that the portal is asked for. So each turn gets at least one. A request that
   has begun is finished first, with every pause that the portal asks for.
-- A document that failed in an earlier turn is not asked again before the last turn has ended. The copy is then not complete,
-  and its next try asks it. Else broken documents at the start of a list would fill every turn.
+- What an earlier turn asked is not asked again before the last turn has ended, also when it failed or the collector cannot use
+  the answer. Else such documents at the start of a list would fill every turn. A failed one counts against the copy, and the
+  copy's next try asks it.
 - Giving way is no failed try, and raises no alert. The daily email says nothing of it, unless the copy is not done when its day ends.
 - No turn begins on a later day of the source than the one before it. One that is under way at midnight still uses its 90 minutes, so a
-  copy that is nearly done is not lost.
+  copy that is nearly done is not lost. The queue takes one waiting run of a source, so a turn that waits past the time of the next daily
+  run keeps that one out. Then it makes the copy of the new day in its place.
+- A turn does nothing when another run has completed the copy meanwhile, or when its source was switched off. One that a person
+  queued goes on with a source that is off.
+
+A run that a person queues while a turn is under way takes the place of the next turn. When it has another route or a later `--since`, the
+day's copy does not go on after it. The daily email then says so, with the command, and the alert no longer waits.
 
 A copy by hand (`lawc run`) keeps its place, as it has a process of its own. So does a queued run with a later `--since` than was
 due: nothing goes on from it. A source that publishes never gives way.
@@ -1151,6 +1158,9 @@ due: nothing goes on from it. A source that publishes never gives way.
 
 A run through another route, and one that a person gave a later `--since` than was due, is passed over, and the one before
 it counts. Whoever went on from a late one would leave out the same days.
+
+When the run before went on past midnight, today's copy takes over what came since, and its `began` is that midnight. So what is asked by the
+day is that of today.
 
 It asks the lists again, from the same `since`, and takes a document's answers from the earlier rows. Those rows stay
 where they are: `goes_on_from` names their runs, the newest first, and `lawc.runs.copies.answers_of` gives the whole

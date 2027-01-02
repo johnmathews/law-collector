@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+import httpx2
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -17,6 +18,7 @@ from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings, get_settings
 from lawc.db.models import Expression, Run
 from lawc.db.session import create_session_factory
+from lawc.fetch.clock import ManualClock
 from lawc.runs.locking import source_lock
 from lawc.runs.service import RunEnvironment, ensure_source
 
@@ -83,6 +85,23 @@ async def _yesterday(env: RunEnvironment) -> None:
             text("UPDATE run SET started_at = started_at - :ago, finished_at = finished_at - :ago"),
             ago,
         )
+
+
+async def test_run_keeps_its_place_however_long_the_copy_takes(
+    env: RunEnvironment, toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the worker makes a copy take turns: nothing would queue the next one here."""
+    for name in "ABCDEF":
+        toy_api.add(name)
+    clock = ManualClock()
+
+    async def slow(request: httpx2.Request) -> httpx2.Response:
+        clock.now += 40 * 60
+        return await toy_api.handle(request)
+
+    slowly = replace(env, clock=clock, transport=httpx2.MockTransport(slow))
+    monkeypatch.setattr(cli, "open_environment", lambda settings: slowly)
+    assert await cli.main_async(["run", "toy_source"]) == cli.EXIT_OK
 
 
 async def test_run_says_whether_the_copy_is_complete(
