@@ -61,6 +61,20 @@ a note in the database (`lawc notes`, migration `0017`). The choices:
 - **A late repair comes back to the owner** a day after its planned go-live. Without that, a forgotten note would keep
   a problem quiet for good.
 
-## Still to do
+## What the owner said of the first real email
 
-- The owner has not yet seen a real email in this layout.
+The first email with both changes went out at 15:10 CET on 2 January. The owner found it much improved and asked for
+three things:
+
+- **Wider:** the text was 600 pixels wide, and is now at most 900.
+- **Numbered lists** in "What is wrong". One part alone has no number.
+- **"Needed from you"** in place of "What you do": green when it is nothing, red when it is not.
+
+Reading it showed four more things, which the same change mends:
+
+| In the email | Now |
+| --- | --- |
+| A stopped run was red and asked the owner to wait, while another run did its work again | It needs nobody while another run of its source goes on |
+| It blamed our software for that run. A person had stopped it | "Our server restarted, or somebody stopped it. We do not know which." |
+| It called that run a one-time collection. It was a correction | "run started by hand", as nothing records more |
+| The address of one page three times in a sentence, with "unknown type None", and two lines that read the same | Each page and each line once, with a count |

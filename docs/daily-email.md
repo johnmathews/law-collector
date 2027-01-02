@@ -19,7 +19,7 @@ them: `[Constanto] Tue 29 Dec: 3 problems open, nothing for you to do`. The aler
 ## 2. What it looks like
 
 The owner picked the board from two mockups on 2026-12-31, and the headline and the four answers on 2027-01-02.
-From top to bottom:
+The text is at most 900 pixels wide (`WIDTH` in `render.py`), and a phone uses its whole width. From top to bottom:
 
 1. **The headline,** which is the subject too. It always says how many problems are open, so it never reads as if
    there were none:
@@ -50,12 +50,12 @@ Each open problem answers the same four questions, in the same order (`Problem` 
 
 | Question | The answer |
 | --- | --- |
-| What is wrong | One sentence. Its parts are a list: "102 of 2,337 documents are missing:" and then why, per number. A document is counted once |
+| What is wrong | One sentence. More than one part is a numbered list, in which the same line is there once: "102 of 2,337 documents are missing:" and then why, per number. A document is counted once |
 | Whose fault | "Our software.", "The home server.", "The portal.", "Nobody." or "Not clear yet.", and the reason in a sentence. It names a side only when the tables show it |
 | What happens now | What comes by itself, or "Nothing by itself" |
-| What you do | "Nothing.", or what to do, with its command |
+| Needed from you | "Nothing.", or what to do, with its command. Green when it is nothing, red when it is not |
 
-**"What you do" decides what needs the owner,** for the headline, the board and the colour. So they cannot
+**"Needed from you" decides what needs the owner,** for the headline, the board and the colour. So they cannot
 contradict each other, and a command is there only when there is something to do. The rules:
 
 - **A fault of ours that nobody works on needs the owner,** who decides whether it is repaired. A
@@ -63,6 +63,9 @@ contradict each other, and a command is there only when there is something to do
 - **A daily run or copy that failed through the portal, or was cut off, needs nobody at first:** the next one tries
   again. A copy needs the owner from the second day, since what the portal changes in between is lost.
 - **A fault that is not clear needs the owner,** as the next run can fail in the same way.
+- **A run that was stopped halfway** says that our server restarted or that somebody stopped it: nothing records which.
+  One that was started by hand needs the owner, who closes it. But not while another run of its source goes on: that
+  one often does its work, and until it ends this one cannot be closed.
 
 ### 2.2 The plain text, and the names of documents
 
@@ -106,7 +109,7 @@ and the line says where they are. The names are made in `src/lawc/digest/names.p
 No table shows who works on a repair. So a person or a session says it in a note (`repair_note`,
 `src/lawc/digest/notes.py`), and the email then reads:
 
-> What you do: Nothing. Session X works on the repair. Go-live planned: today, 13:00 CET.
+> Needed from you: Nothing. Session X works on the repair. Go-live planned: today, 13:00 CET.
 
 | Command | What it does |
 | --- | --- |

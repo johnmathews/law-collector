@@ -11,7 +11,9 @@ from lawc.digest.view import Email, Entry, Item, Line, State
 from lawc.product import PRODUCT
 
 INK, GREY, LINE = "#22211f", "#5d5a53", "#e8e4dc"
-RED, CODE = "#b3261e", "#f3f0e9"
+RED, GREEN, CODE = "#b3261e", "#1f7a43", "#f3f0e9"
+WIDTH = 900
+"""In pixels, at most. The owner found 600 too narrow on 2027-01-02. A phone uses all it has."""
 DOT = {State.OK: "#17b26a", State.NONE: "#a39a8a", State.ACT: "#d92d20"}
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 FOOTER = f"Sent by {PRODUCT}'s daily summary."
@@ -42,7 +44,7 @@ def _board(lines: tuple[Line, ...]) -> str:
     return _table(rows)
 
 
-WRONG, FAULT, NOW, YOU = "What is wrong", "Whose fault", "What happens now", "What you do"
+WRONG, FAULT, NOW, YOU = "What is wrong", "Whose fault", "What happens now", "Needed from you"
 WAS_WRONG, SOLVED = "What was wrong", "How it was solved"
 
 
@@ -54,20 +56,19 @@ def _name(entry: Entry) -> str:
 
 
 def _list(parts: list[str]) -> str:
-    """Of parts that are HTML already."""
-    if not parts:
-        return ""
+    """Of parts that are HTML already. One alone needs no number."""
+    if len(parts) < 2:
+        return "".join(f'<div style="margin:2px 0 0;">{part}</div>' for part in parts)
     lines = "".join(f'<li style="margin:2px 0 0;">{part}</li>' for part in parts)
-    return f'<ul style="margin:2px 0 0;padding:0 0 0 18px;">{lines}</ul>'
+    return f'<ol style="margin:2px 0 0;padding:0 0 0 22px;">{lines}</ol>'
 
 
 def _wrong(item: Item) -> str:
-    """A sentence and its parts as a list. One document alone needs no list."""
+    """A sentence, its parts as a numbered list, and how many more there are."""
     first, *parts = item.wrong or ("",)
-    listed = [_name(entry) for entry in item.entries] + [escape(part) for part in parts]
-    if not first and len(listed) == 1:
-        return listed[0]
-    return escape(first) + _list(listed)
+    listed = [escape(part) for part in parts] + [_name(entry) for entry in item.entries]
+    more = f'<div style="margin:2px 0 0;">{escape(item.more)}</div>' if item.more else ""
+    return escape(first) + _list(listed) + more
 
 
 def _commands(commands: tuple[str, ...]) -> str:
@@ -92,15 +93,16 @@ def _answers(item: Item) -> list[tuple[str, str, str]]:
         (WRONG, _wrong(item), INK),
         (FAULT, fault, INK),
         (NOW, escape(item.now), INK),
-        (YOU, you, RED if item.red else INK),
+        (YOU, you, RED if item.red else GREEN),
     ]
 
 
 def _item(item: Item, *, last: bool) -> str:
     rows = "".join(
         f'<tr><td style="vertical-align:top;width:112px;padding:3px 10px 3px 0;font-size:13px;'
-        f'line-height:21px;color:{GREY};">{question}</td><td style="vertical-align:top;'
-        f'padding:3px 0;font-size:14px;line-height:21px;color:{colour};">{answer}</td></tr>'
+        f'white-space:nowrap;line-height:21px;color:{GREY};">{question}</td>'
+        f'<td style="vertical-align:top;padding:3px 0;font-size:14px;line-height:21px;'
+        f'color:{colour};">{answer}</td></tr>'
         for question, answer, colour in _answers(item)
         if answer
     )
@@ -132,7 +134,7 @@ def html(email: Email) -> str:
         '<meta name="color-scheme" content="light">'
         f"<title>{escape(email.subject)}</title></head>"
         f'<body style="margin:0;padding:16px;background:#ffffff;font-family:{FONT};color:{INK};'
-        'font-size:15px;line-height:1.5;"><div style="max-width:600px;margin:0 auto;">'
+        f'font-size:15px;line-height:1.5;"><div style="max-width:{WIDTH}px;margin:0 auto;">'
         f'<div style="font-size:13px;color:{GREY};">{escape(email.covers)}</div>'
         f"{note}"
         f'<h1 style="font-size:22px;font-weight:700;margin:0 0 14px;">{escape(email.title)}</h1>'
@@ -145,12 +147,15 @@ def html(email: Email) -> str:
 
 def _text_wrong(item: Item) -> list[str]:
     first, *parts = item.wrong or ("",)
-    lines = [first] if first else []
+    listed = [[part] for part in parts]
     for entry in item.entries:
-        lines.append(f"- {entry.name}{entry.text}")
-        if entry.url and entry.shown:
-            lines.append(f"  {entry.url}")
-    return [*lines, *(f"- {part}" for part in parts)]
+        url = [entry.url] if entry.url and entry.shown else []
+        listed.append([f"{entry.name}{entry.text}", *url])
+    lines = [first] if first else []
+    for number, (line, *under) in enumerate(listed, 1):
+        mark = f"{number}. " if len(listed) > 1 else ""
+        lines += [f"{mark}{line}", *(f"{' ' * len(mark)}{more}" for more in under)]
+    return [*lines, *([item.more] if item.more else [])]
 
 
 def text_item(item: Item) -> str:
@@ -158,7 +163,7 @@ def text_item(item: Item) -> str:
     lines = [item.title, f"  {item.when}"]
     wrong = _text_wrong(item)
     question = WAS_WRONG if item.solved else WRONG
-    if wrong and wrong[0].startswith("- "):
+    if not any(item.wrong[:1]) and len(wrong) > 1:
         wrong = ["", *wrong]
     if wrong:
         lines.append(f"  {question}: {wrong[0]}".rstrip())
