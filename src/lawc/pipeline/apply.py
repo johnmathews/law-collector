@@ -327,13 +327,24 @@ class Applier:
         ).all()
         if (version := version_of(versions, expression)) is not None:
             return await self.session.get(Expression, version.id)
-        same = [row.id for row in versions if has_content(row.native_id, expression.native_id)]
-        return await self.session.scalar(
+        return await self._taken_down(work_id, expression)
+
+    async def _taken_down(
+        self, work_id: int, expression: NormalizedExpression
+    ) -> Expression | None:
+        """A version with this content that was taken down, and not by the source."""
+        hidden = await self.session.scalars(
             select(Expression)
             .join(Tombstone, Tombstone.expression_id == Expression.id)
-            .where(Expression.id.in_(same), Tombstone.reason != TombstoneReason.SOURCE_WITHDRAWN)
-            .limit(1)
+            .where(
+                Expression.work_id == work_id,
+                Expression.language == expression.language,
+                Tombstone.reason != TombstoneReason.SOURCE_WITHDRAWN,
+            )
+            .order_by(Expression.id)
         )
+        same = (row for row in hidden if has_content(row.native_id, expression.native_id))
+        return next(same, None)
 
     async def _dates_of_first_seen(
         self, work_id: int, expression: NormalizedExpression
@@ -569,7 +580,7 @@ class Applier:
         existing = None if new_work else await self._find_expression(work.id, document.expression)
         seen = document.expression
         if existing is not None and seen.first_seen and await self._came_back(work, existing, seen):
-            existing = None
+            existing = await self._taken_down(work.id, seen)
         if existing is not None:
             self._note_name(seen, entry.raw_sha256, existing)
         if existing is None:

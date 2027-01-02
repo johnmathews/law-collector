@@ -461,6 +461,21 @@ async def test_the_only_version_that_the_source_withdrew_can_come_back(
     assert await stored(harness) == [("A", 1, 6), ("A~2", 6, 8), ("B", 8, 9)]
 
 
+async def test_a_text_that_was_taken_down_stays_hidden_after_the_source_withdrew_it_too(
+    harness: "PipelineHarness",
+) -> None:
+    for day, text in ((1, "A"), (3, "B"), (5, "A")):
+        await publish(harness, page(harness, text, day))
+    await take_down(harness, "A")
+    await harness.publish_items(
+        harness.withdrawal("P", expression_native_id="A~2", language="nl"), staged_at=at(6)
+    )
+    events = await harness.events()
+    assert (await publish(harness, page(harness, "A", 7))).changes.skipped_withdrawn == 1
+    assert await harness.events() == events
+    assert await shown(harness, 7) is None
+
+
 async def test_a_withdrawn_page_that_comes_back(harness: "PipelineHarness") -> None:
     """With its old text it is the version that we had; with another one a new version."""
     await publish(harness, page(harness, "A", 1))
