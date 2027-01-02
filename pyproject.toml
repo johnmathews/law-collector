@@ -78,7 +78,7 @@ ignore = ["ANN401"]
 python_version = "3.13"
 strict = true
 files = ["src", "tests", "scripts", "deploy", "migrations", "docs-site"]
-mypy_path = "src"
+mypy_path = "src:tests/guard"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 # Vendored from the design-system skill; see [tool.ruff].

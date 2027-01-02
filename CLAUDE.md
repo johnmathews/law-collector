@@ -131,6 +131,9 @@ documents, consultation papers). So:
   `LAWC_REQUIRE_STACK=1`, when they fail instead. CI sets it, and its `test` job starts
   Postgres and Garage from `docker-compose.yml`, so a stack-backed test never passes in CI
   by skipping.
+- **No test reaches another machine.** `tests/guard/network_guard.py` refuses each connection and
+  name lookup outside this one and fails the test. Give a test a fake transport, never an
+  exception in the guard.
 - **Actions are pinned to commit SHAs**, with the release in a comment
   (`uses: owner/action@<40-char sha> # v1.2.3`). Tags can move; a SHA cannot. Dependabot
   (`.github/dependabot.yml`) opens weekly PRs to bump the pins, `uv.lock` and
