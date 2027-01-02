@@ -7,15 +7,17 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Select, create_engine, func, select
+from sqlalchemy import Select, create_engine, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.api.routes import search, works
 from lawc.api.routes.search import SearchRequest, hits_statement, matches, search_configs
+from lawc.api.routes.works import holds_on, today_by_jurisdiction
 from lawc.api.schemas.common import SEARCH_CURSOR, encode_cursor
-from lawc.db.models import ProvisionVersion
+from lawc.db.models import Expression, ProvisionVersion, Work
 
 if TYPE_CHECKING:
+    from tests.api.conftest import FrozenClock
     from tests.api.routes.conftest import ExpectProblem, Seeder
 
 GIN_INDEX = "ix_provision_version_text_search"
@@ -275,6 +277,49 @@ def test_the_default_date_is_per_jurisdiction() -> None:
     assert "'2020-01-01'" in str(
         fixed.compile(dialect=DIALECT, compile_kwargs={"literal_binds": True})
     )
+
+
+async def _two_countries(seed: "Seeder", sessions: async_sessionmaker[AsyncSession]) -> None:
+    """A Dutch law and one of a country on UTC, each with a new version from 5 December."""
+    for name in ("UTC", "NL"):
+        for version, start in (("1", "2026-01-01"), ("2", "2026-12-05")):
+            native = {"native_id": name, "version": f"{name}@{version}", "valid_from": start}
+            await seed.toy(native | {"articles": (("1", None, f"Huurprijs {version}."),)})
+    async with sessions.begin() as session:
+        await session.execute(update(Work).where(Work.native_id == "NL").values(jurisdiction="NL"))
+
+
+async def test_around_midnight_each_law_is_read_on_its_own_countrys_day(
+    client: TestClient,
+    headers: dict[str, str],
+    seed: "Seeder",
+    sessions: async_sessionmaker[AsyncSession],
+    clock: "FrozenClock",
+) -> None:
+    """At 23:30 UTC on 4 December it is already the 5th in Amsterdam."""
+    await _two_countries(seed, sessions)
+    clock.now = datetime(2026, 12, 4, 23, 30, tzinfo=UTC)
+    hits = _hits(client, headers, q="huurprijs")
+    assert {hit["work"]["native_id"]: hit["version"]["native_id"] for hit in hits} == {
+        "NL": "NL@2",
+        "UTC": "UTC@1",
+    }
+
+
+async def test_the_version_in_force_is_the_same_inside_another_query(
+    seed: "Seeder", sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """Used in a subquery, the rule once looked at every work in the table for its date. Then a
+    law on UTC had no version in force while a Dutch one was a day further."""
+    await _two_countries(seed, sessions)
+    day = today_by_jurisdiction(Work.jurisdiction, datetime(2026, 12, 4, 23, 30, tzinfo=UTC))
+    served = select(Expression.native_id).join(Work).where(holds_on(Expression, day))
+    nested = select(Work.native_id).where(
+        exists().where(Expression.work_id == Work.id, holds_on(Expression, day))
+    )
+    async with sessions() as session:
+        assert set(await session.scalars(served)) == {"NL@2", "UTC@1"}
+        assert set(await session.scalars(nested)) == {"NL", "UTC"}
 
 
 # --- bounded searches ------------------------------------------------------------------ #

@@ -233,14 +233,17 @@ def holds_on(
     return and_(
         expression_is_visible(expression.id, expression.work_id),
         valid_on(expression, on),
-        ~exists().where(
+        ~exists()
+        .where(
             other.work_id == expression.work_id,
             other.language == expression.language,
             other.id != expression.id,
             expression_not_tombstoned(other.id),
             valid_on(other, on),
             beats,
-        ),
+        )
+        # `on` can read `work`. Two levels down it is named here, or SQL would look at every work.
+        .correlate(expression, db.Work),
     )
 
 
