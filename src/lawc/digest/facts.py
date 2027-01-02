@@ -52,6 +52,8 @@ class CopyFact:
     """Why it is not complete (`lawc.runs.copies`). Empty also for a run that was killed."""
     failed: tuple[str, ...] = ()
     """The ids of the documents that failed, as far as the run names them."""
+    called: Mapping[str, str] = field(default_factory=dict)
+    """What the source's own list calls those, where it says."""
     gave_way: bool = False
     """Whether the run ended because its turn was over (`lawc.runs.copies.GAVE_WAY`)."""
 

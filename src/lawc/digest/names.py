@@ -20,8 +20,13 @@ GOVUK_PAGE = "https://www.gov.uk"
 OP_PAGE = "https://zoek.officielebekendmakingen.nl/{}.html"
 """The address in `nl_op`'s `AUTHENTIC_URL`. A test compares the two."""
 
+FCA_PAGE = "https://handbook.fca.org.uk/handbook/"
+"""With the id of a chapter behind it, as `prin2a`. Nothing of ours ever asks for it."""
+
 MAX_NAME, MAX_SUBJECT = 80, 90
 NUMBERLESS = "An EU document without a number"
+
+_FCA_STANDARD = re.compile(r"s\d+c\d+")
 
 _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\.[a-z]{2,3}\b)?", re.IGNORECASE)
 _SERIES = "consolidated:"
@@ -142,11 +147,23 @@ def _govuk(document: str, _: str | None, title: str | None) -> Named:
     return Named(short(name or document, MAX_NAME), document, shown=False)
 
 
+def _fca(document: str, _: str | None, title: str | None) -> Named:
+    """A chapter by its name in the FCA's own list. The address of a technical standard's page is
+    not known: its id is one for machines."""
+    if document == "glossary":
+        return Named("The FCA's glossary")
+    if _FCA_STANDARD.match(document):
+        return Named(short(title or "A technical standard of the FCA", MAX_NAME))
+    name = title or f"FCA Handbook, {document.upper()}"
+    return Named(short(name, MAX_NAME), FCA_PAGE + quote(document, safe=""))
+
+
 NAMERS: dict[str, Callable[[str, str | None, str | None], Named]] = {
     "eu_cellar": _eu,
     "nl_bwb": _bwb,
     "nl_op": _op,
     "uk_govuk": _govuk,
+    "uk_fca_handbook": _fca,
 }
 """How each source's documents are called. A test asks for one for every source we collect."""
 

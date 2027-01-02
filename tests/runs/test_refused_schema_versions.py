@@ -8,11 +8,14 @@ other. A name a source neither declares nor refuses is still drift, for every so
 """
 
 import dataclasses
+from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select
 
+from lawc.collectors.base import BaseCollector, DocRef
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import Run, RunKind
 from lawc.runs.replay import FixtureMeta
@@ -95,6 +98,31 @@ async def test_the_first_files_that_could_not_be_read_keep_their_whole_reference
     assert meta.ref.native_id == failed[0]["native_id"]
     assert (meta.ref.route, meta.source_url) == (run.stats["route"], failed[0]["url"])
     assert meta.media_type == "application/json"
+
+
+async def test_a_name_that_postgres_refuses_does_not_stop_the_runs_record(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The source's list words the name, and both lists of failures keep it."""
+    toy_discover = toy.collector_class.discover
+
+    async def discover(
+        self: BaseCollector, since: datetime, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]:
+        async for ref in toy_discover(self, since, route=route):
+            yield ref.model_copy(update={"name": "a\x00b" + "x" * 300})
+
+    monkeypatch.setattr(toy.collector_class, "discover", discover)
+    toy_api.add("R", toy_api.document("R", schema="toy-0"))
+    await run_source(run_env, toy, kind=RunKind.MANUAL)
+    async with run_env.session_factory() as session:
+        [run] = (await session.scalars(select(Run))).all()
+    [failed], [kept] = run.stats["failed_documents"], run.stats["failed_refs"]
+    assert failed["name"] == "a\ufffdb" + "x" * 197
+    assert kept["ref"]["name"] == "a\ufffdb" + "x" * 300
 
 
 async def test_the_same_file_is_drift_when_the_source_does_not_refuse_it(

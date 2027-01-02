@@ -129,6 +129,8 @@ class DocRef(BaseModel):
     - `accept`: an Accept header for this request only (content negotiation).
     - `route`: the route that discovered it. `note`: a human-readable remark, such as a
       withdrawal reason. `hints`: source-specific JSON the collector passes to itself.
+    - `name`: what the source's list calls the document, for a person. When it fails, the daily
+      email has nothing else to name it by than an id.
     - `source_modified`: the source's own last-modified time. It never decides whether a
       published text changed (F4). A rerun with `--reuse-run` does use it, to decide
       whether a stored file still stands (`lawc.runs.reuse`).
@@ -148,6 +150,7 @@ class DocRef(BaseModel):
     accept: str | None = None
     source_modified: datetime | None = None
     note: str | None = None
+    name: str | None = None
     hints: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")

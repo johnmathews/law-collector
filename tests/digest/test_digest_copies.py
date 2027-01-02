@@ -585,6 +585,17 @@ def test_the_first_documents_that_fail_are_named_with_a_link() -> None:
     assert FILE in html(build(found)) and "towing.pdf" in text(build(found))
 
 
+def test_a_document_that_failed_has_the_name_of_its_list() -> None:
+    made = failing("prin2a")
+    assert made.copy is not None
+    called = replace(made.copy, called={"prin2a": "PRIN 2A The Consumer Duty"})
+    sources = (SourceInfo("uk_fca_handbook", "FCA Handbook", (HOST,), copies=True),)
+    found = copies(replace(made, source="uk_fca_handbook", copy=called), sources=sources)
+    [about] = only(found).about
+    assert about.named.name == "PRIN 2A The Consumer Duty"
+    assert about.named.url == "https://handbook.fca.org.uk/handbook/prin2a"
+
+
 def test_of_a_run_that_stopped_no_document_is_named() -> None:
     """The portal was down: every document after that failed."""
     made = failing("/guidance/vat", status=S.FAILED, unreachable=True)
@@ -595,9 +606,11 @@ async def test_the_failed_documents_come_from_the_row_of_the_run(
     sessions: Sessions, source: RegisteredSource, source_id: int
 ) -> None:
     failed = [{"native_id": name, "url": "x"} for name in ("one", "two", "one")]
+    failed[1]["name"] = "The second act"
     made = {"complete": False, "why": ["3 documents failed (fetch 3)"]}
     good = V.PUBLISHABLE
     await _run(sessions, source_id, 4, stats={"copies": made, "failed_documents": failed})
     await _run(sessions, source_id, 3, stats={"failed_documents": failed}, verdict=good)
     found = [run.copy for run in (await _read(sessions, source)).runs]
     assert [copy and copy.failed for copy in found] == [("one", "two"), None]
+    assert found[0] is not None and found[0].called == {"two": "The second act"}

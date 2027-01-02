@@ -333,3 +333,18 @@ async def test_a_refused_key_stops_the_run_at_its_first_request(
     outcome = await collect(env, fca)
     assert (outcome.complete, outcome.run.status) == (False, "failed")
     assert api.asked_for() == [GLOSSARY]
+
+
+async def test_a_chapter_that_failed_is_named_as_the_list_names_it(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    """Its id says little to a person, such as `s1c1`."""
+    api.answers = {name: httpx2.Response(200, content=b"no JSON") for name in ("prin2a", "s1c1")}
+    del api.standards[0]["name"]
+    outcome = await collect(env, fca)
+    assert not outcome.complete
+    failed = (await stats(env, outcome))["failed_documents"]
+    assert [(each["native_id"], each.get("name")) for each in failed] == [
+        ("prin2a", "prin2a A made-up chapter"),
+        ("s1c1", None),
+    ]

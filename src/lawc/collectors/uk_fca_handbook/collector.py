@@ -145,11 +145,11 @@ class FcaHandbookCollector(CollectorWithoutReader):
                     f"{tree.name} names {len(chapters)} chapters, and at least {tree.fewest} are "
                     "expected"
                 )
-            for chapter_id, dated in chapters.items():
+            for chapter_id, (name, dated) in chapters.items():
                 last = had.get(self._key(tree, chapter_id))
                 if (why := self._due(chapter_id, dated, last, since, again)) is not None:
                     asked[why] += 1
-                    yield self._ref(tree.chapters, chapter_id)
+                    yield self._ref(tree.chapters, chapter_id, name)
             if empty := [_name(node) for node in nodes if _has_a_gap(node)]:
                 broken.append(
                     f"{self.config.endpoint(tree.endpoint)}: nothing is listed under "
@@ -224,14 +224,15 @@ class FcaHandbookCollector(CollectorWithoutReader):
         _entries(snapshot.body, name)
         return snapshot
 
-    def _ref(self, endpoint: str, native_id: str) -> DocRef:
-        return DocRef(native_id=native_id, url=self.config.endpoint(endpoint), route=ROUTE)
+    def _ref(self, endpoint: str, native_id: str, name: str | None = None) -> DocRef:
+        url = self.config.endpoint(endpoint)
+        return DocRef(native_id=native_id, url=url, route=ROUTE, name=name)
 
-    def _chapters(self, nodes: list[Node]) -> dict[str, date | None]:
-        """The ids of a tree's chapters, each once, with the newest date in or below it. One that
-        cannot be asked is counted and named. One that is marked as deleted is asked too: a 404 is
-        an answer, and a gap is for good."""
-        found: dict[str, date | None] = {}
+    def _chapters(self, nodes: list[Node]) -> dict[str, tuple[str | None, date | None]]:
+        """The ids of a tree's chapters, each once, with the name that the tree gives and the newest
+        date in or below it. One that cannot be asked is counted and named. One that is marked as
+        deleted is asked too: a 404 is an answer, and a gap is for good."""
+        found: dict[str, tuple[str | None, date | None]] = {}
         for node in nodes:
             if node.get("type") != "chapter":
                 continue
@@ -243,7 +244,8 @@ class FcaHandbookCollector(CollectorWithoutReader):
             elif chapter_id in found:
                 reason = TWICE
             else:
-                found[chapter_id] = _newest(node)
+                name = node.get("name")
+                found[chapter_id] = (name if isinstance(name, str) else None, _newest(node))
                 continue
             self._skipped[reason] += 1
             if reason != TWICE:

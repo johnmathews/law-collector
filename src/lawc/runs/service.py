@@ -155,6 +155,8 @@ STARTS_LATE = "starts_late"
 first run of a source that publishes is never late: there is no run to go on from."""
 AGAIN_AFTER = "again_after"
 """The `run.stats` key of a daily run made once more: the id of the run that got too little."""
+MAX_NAME = 200
+"""Characters of a failed document's own name that the run's row keeps."""
 MAX_FAILED_DOCUMENTS = 50
 MAX_FAILED_REFS = 5
 """As many files as the repair agent gets (`lawc.healer.bundle`)."""
@@ -455,6 +457,7 @@ class _Tally:
                     "reason": kept_reason(reason),
                     "raw_sha256": raw_sha256,
                 }
+                | ({"name": ref.name[:MAX_NAME]} if ref.name else {})
             )
         if (
             stage in READ_STAGES

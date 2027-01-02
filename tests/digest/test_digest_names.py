@@ -41,6 +41,23 @@ def test_a_page_of_govuk_has_its_path_and_a_file_its_name(document: str, expecte
     assert named("uk_govuk", document) == expected
 
 
+@pytest.mark.parametrize(
+    ("document", "title", "name", "url"),
+    [
+        ("prin2a", "PRIN 2A The Consumer Duty", "PRIN 2A The Consumer Duty", "prin2a"),
+        ("prin2a", None, "FCA Handbook, PRIN2A", "prin2a"),
+        ("s17c122", "MAR 2016/1052", "MAR 2016/1052", ""),
+        ("s17c122", None, "A technical standard of the FCA", ""),
+        ("glossary", None, "The FCA's glossary", ""),
+    ],
+)
+def test_a_chapter_of_the_fca_has_the_name_of_its_list(
+    document: str, title: str | None, name: str, url: str
+) -> None:
+    page = f"https://handbook.fca.org.uk/handbook/{url}" if url else ""
+    assert named("uk_fca_handbook", document, title=title) == Named(name, page)
+
+
 def test_every_source_we_collect_has_names_and_links() -> None:
     registry = Registry.discover()
     assert {source.key for source in registry.enabled()} <= NAMERS.keys()

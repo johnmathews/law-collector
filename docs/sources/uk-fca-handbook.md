@@ -84,6 +84,8 @@ From fourteen requests, made between 19:05 and 19:14 CET:
 - **A rule has two dates,** `ProvisionDate` and `TimeLine`. `TimeLine` often differs from the section's `lastmodifieddate` in the
   tree: in 101 sections of SUP 16. The reader has to find out what each means.
 - **The limit stands in the headers:** `x-ratelimit-limit: 60`, `x-ratelimit-reset: 60`, counted for each route.
+- **A chapter that fails** is in the daily email by the name that the FCA's tree gives it, with a link to its page. A technical
+  standard has its name only: its id (`s17c122`) is no part of a page's address.
 
 ### 3.2 Supposed, not seen
 

@@ -933,7 +933,9 @@ def _failed_in(run: RunFact, made: CopyFact) -> tuple[About, ...]:
     if run.status is not RunStatus.SUCCEEDED:
         return ()
     return tuple(
-        About(named(run.source, document), "could not be collected.")
+        About(
+            named(run.source, document, title=made.called.get(document)), "could not be collected."
+        )
         for document in made.failed[:FAILED_NAMED]
     )
 
