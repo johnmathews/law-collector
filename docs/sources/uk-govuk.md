@@ -243,7 +243,8 @@ docker compose -f compose.prod.yml run --detach --name lawc-first-copy worker ru
 
 The steps around it are in [operations §2.4](../operations.md#24-a-source-that-only-keeps-copies). With `files_of` in force this copy has the files too.
 
-**All files in one go,** for documents that an earlier copy has without them: after the first copy, and after each type that is added to `files_of`.
+**All files in one go,** for documents that an earlier copy has without them: after a complete first copy, and after each type that is added to `files_of`.
+A first copy that is not complete needs no run of its own: going on from it with `--reuse-run N` asks for the files of every document that it has.
 
 ```bash
 docker compose -f compose.prod.yml run --detach --name lawc-files worker run uk_govuk --route files
