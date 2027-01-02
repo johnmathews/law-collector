@@ -1,0 +1,157 @@
+{
+ "government": {
+  "en": "Constitution and government",
+  "nl": "Staat en bestuur",
+  "covers": "how the state, provinces, municipalities and public bodies are organised, their powers and mandates, elections, administrative law, human rights"
+ },
+ "foreign": {
+  "en": "Foreign affairs and sanctions",
+  "nl": "Buitenlandse zaken en sancties",
+  "covers": "relations with other countries, treaties, international organisations, sanctions, development aid"
+ },
+ "migration": {
+  "en": "Migration and nationality",
+  "nl": "Migratie en nationaliteit",
+  "covers": "visas, asylum, residence, border control, nationality"
+ },
+ "security": {
+  "en": "Public safety and defence",
+  "nl": "Veiligheid en defensie",
+  "covers": "police, fire service, disasters, public order, intelligence, the armed forces"
+ },
+ "criminal": {
+  "en": "Criminal law",
+  "nl": "Strafrecht",
+  "covers": "crimes, penalties, prosecution, prisons, fighting crime"
+ },
+ "courts": {
+  "en": "Courts and procedure",
+  "nl": "Rechtspraak en procesrecht",
+  "covers": "courts, judges, procedure, notices of court cases, lawyers, bailiffs, legal aid, disciplinary law"
+ },
+ "civil": {
+  "en": "Civil and family law",
+  "nl": "Burgerlijk recht en familierecht",
+  "covers": "contracts, liability, property, family, children, inheritance"
+ },
+ "business": {
+  "en": "Business and company law",
+  "nl": "Ondernemingen en ondernemingsrecht",
+  "covers": "companies, chambers of commerce, accounting, support for business and industry"
+ },
+ "insolvency": {
+  "en": "Insolvency and restructuring",
+  "nl": "Insolventie en herstructurering",
+  "covers": "bankruptcy, suspension of payments, debt restructuring, winding up of firms and banks"
+ },
+ "competition": {
+  "en": "Competition and state aid",
+  "nl": "Mededinging en staatssteun",
+  "covers": "mergers, cartels, abuse of market power, state aid"
+ },
+ "procurement": {
+  "en": "Public procurement",
+  "nl": "Aanbesteding",
+  "covers": "public tenders, concessions, the rules for buying by public bodies"
+ },
+ "finance": {
+  "en": "Banking and financial markets",
+  "nl": "Banken en financiële markten",
+  "covers": "banks, investment, securities, payment services, and their supervision"
+ },
+ "insurance": {
+  "en": "Insurance",
+  "nl": "Verzekeringen",
+  "covers": "insurers, insurance contracts and products, and their supervision; not social insurance"
+ },
+ "tax": {
+  "en": "Tax",
+  "nl": "Belastingen",
+  "covers": "taxes and levies, and the tax authority"
+ },
+ "customs": {
+  "en": "Customs and trade",
+  "nl": "Douane en handel",
+  "covers": "customs duties, tariffs, import, export, trade measures"
+ },
+ "economy": {
+  "en": "Economic policy and public finance",
+  "nl": "Economisch beleid en overheidsfinanciën",
+  "covers": "economic and monetary policy, public budgets and accounts, funds, statistics, exchange rates"
+ },
+ "employment": {
+  "en": "Employment",
+  "nl": "Arbeid",
+  "covers": "working conditions, pay, collective agreements, the employment of civil servants, safety at work"
+ },
+ "social": {
+  "en": "Social security",
+  "nl": "Sociale zekerheid",
+  "covers": "benefits, social insurance, allowances, child care, youth care and social support"
+ },
+ "pensions": {
+  "en": "Pensions",
+  "nl": "Pensioenen",
+  "covers": "old-age, survivors' and occupational pensions, pension funds"
+ },
+ "health": {
+  "en": "Health and medicines",
+  "nl": "Gezondheid en geneesmiddelen",
+  "covers": "health care and its payment, public health, medicines, medical devices, health professions"
+ },
+ "food": {
+  "en": "Agriculture, fisheries and food",
+  "nl": "Landbouw, visserij en voedsel",
+  "covers": "farming, animals, plants, manure, fisheries, food safety, protected food names"
+ },
+ "products": {
+  "en": "Consumers and product rules",
+  "nl": "Consumenten en producteisen",
+  "covers": "consumer protection, safety and technical requirements of products, chemicals, standards, gambling"
+ },
+ "environment": {
+  "en": "Environment, nature and water",
+  "nl": "Milieu, natuur en water",
+  "covers": "pollution, waste, climate, nature, water management"
+ },
+ "energy": {
+  "en": "Energy",
+  "nl": "Energie",
+  "covers": "electricity, gas, oil, heat, renewable and nuclear energy"
+ },
+ "housing": {
+  "en": "Real estate, building and planning",
+  "nl": "Vastgoed, bouwen en ruimtelijke ordening",
+  "covers": "land use plans, building and its permits, housing, rent, land registry, expropriation"
+ },
+ "transport": {
+  "en": "Transport",
+  "nl": "Verkeer en vervoer",
+  "covers": "roads, traffic, rail, shipping, aviation, vehicles"
+ },
+ "privacy": {
+  "en": "Privacy and data protection",
+  "nl": "Privacy en gegevensbescherming",
+  "covers": "personal data, data protection authorities, confidentiality of communication"
+ },
+ "digital": {
+  "en": "Telecoms and digital services",
+  "nl": "Telecom en digitale diensten",
+  "covers": "telecommunications, internet, online platforms, artificial intelligence, cybersecurity, digital government"
+ },
+ "ip": {
+  "en": "Intellectual property",
+  "nl": "Intellectuele eigendom",
+  "covers": "patents, trade marks, copyright, designs"
+ },
+ "education": {
+  "en": "Education and science",
+  "nl": "Onderwijs en wetenschap",
+  "covers": "schools, universities, training, research"
+ },
+ "culture": {
+  "en": "Culture, media and sport",
+  "nl": "Cultuur, media en sport",
+  "covers": "arts, heritage, archives, media, sport, recreation, honours"
+ }
+}

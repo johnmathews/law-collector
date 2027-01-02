@@ -10,7 +10,7 @@ asked for summaries of changes and for law topics (issue #157).
 - **Summaries:** build them with Claude Sonnet 5.6, at most $12 a day and $40 a month, in English only at first, and
   switched on only after a test on 200 changes ([design](../docs/specs/270101-change-summaries.md)).
 - **Topics:** one list of 26 for every country, filled from the publishers' own values and a few rules, with no model
-  ([design](../docs/specs/270101-law-topics.md)). UK Acts start with "no topic".
+  ([design](../docs/archive/270101-law-topics-from-publishers.md)). UK Acts start with "no topic".
 
 ## 2. What we learned
 

@@ -1,6 +1,6 @@
 # law-collector documentation
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2026-12-17 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
 
 > Purpose
 >
@@ -84,8 +84,11 @@
 - [The agent gate](specs/261229-agent-gate.md): how a session gets its containers without giving the
   worker access to Docker, and the two counts of the month's money
   ([ADR-0021](adr/0021-agent-gate.md)).
-- [Change summaries](specs/270101-change-summaries.md) and [law topics](specs/270101-law-topics.md): two designs
-  the owner approved on 2027-01-01. Nothing of them is built.
+- [Change summaries](specs/270101-change-summaries.md): the design the owner approved on 2027-01-01. The classes of a
+  change are built, the summaries are not.
+- Law topics, approved on 2027-01-02 and not built yet: [how a law gets its topics](explainers/law-topics.md) in plain
+  words, [the design](specs/270102-law-topics.md), and [the tests](research/law-topics.md) behind the choice of the model
+  ([ADR-0024](adr/0024-law-topics-by-jev.md)).
 - [Operations: the home server](operations.md): the production Compose file, deploys and
   upgrades, migrations, backups and a test restore, rotating keys, stopping a source,
   switching the repair agent on, the owner's steps, and Garage in one page.
@@ -102,6 +105,9 @@ The M1 build plan is tracked in
 | ADR | `docs/adr/` | point-in-time | why one hard-to-reverse decision was made |
 | Decisions in force | `docs/adr/in-force.md` | kept current by CI | nothing. It points at the ADRs. |
 | Architecture, data model, guides | `docs/*.md`, `docs/sources/`, `docs/legal/` | living | how the system works now |
+| Design | `docs/specs/` | living until it is built | what a feature will do, and what the owner decided about it |
+| Research | `docs/research/` | living | what was measured, how, and how to count it again |
+| Explainer | `docs/explainers/` | living | nothing. It teaches one idea and points at the documents that decide. |
 | Journal | `journal/` | point-in-time | nothing. It records what happened. |
 | Archived docs | `docs/archive/` | point-in-time | nothing. Each names the doc that replaced it. |
 
