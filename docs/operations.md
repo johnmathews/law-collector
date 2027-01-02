@@ -134,6 +134,19 @@ runs `migrate` on its own before `up` in the same way. The home server's role ad
 WUD's labels and that trigger; this repository has none. A trigger that recreates one
 container on the new image skips `migrate`.
 
+**When `migrate` fails half-way.** Each migration is committed by itself. Those before the one that failed stay, and
+the database is whole at the last good one: `docker compose -f compose.prod.yml run --rm migrate current`, with the newer
+image, names it. The old API and worker go on, because every migration lets the version before it work
+([data model §9](data-model.md#9-working-with-the-schema)). The ways out:
+
+- **Forward,** the usual one: deploy again when nothing holds the tables, or deploy a mended image. It goes on where it stopped.
+- **Back,** with the **newer** image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`. The old
+  one answers "Can't locate revision", as it does not know the newer migration.
+
+Until then the old image runs on a newer database, and each `docker compose run worker ...` by hand fails: it runs the old image's `migrate`
+first, which gives the same answer. Add `--no-deps` after `run` when Postgres and Garage are up. A reboot is no problem, as the
+containers start again without `migrate`.
+
 **The worker's stop.** On SIGTERM the worker takes no new job and gives those in hand
 `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` (30 s; a webhook attempt takes at most 10 s by
 default). A run still going is then closed `cancelled` and queued again as a new job,

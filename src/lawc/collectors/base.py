@@ -37,10 +37,18 @@ from collections.abc import (
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, ClassVar, Protocol, Self, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, ClassVar, Protocol, Self, runtime_checkable
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from lawc.blobstore import BlobIntegrityError, BlobStore
 from lawc.fetch import (
@@ -55,6 +63,7 @@ from lawc.fetch.classify import is_web_page
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.request import json_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
+from lawc.vocabulary import ProvisionKind, ProvisionState, VersionState
 
 if TYPE_CHECKING:
     from lawc.collectors.marks import FileChecks
@@ -284,6 +293,11 @@ class RawSnapshot:
 # --- the normalised document --------------------------------------------------------- #
 
 
+def _not_given(value: object) -> bool:
+    """A field that the source does not have stays out of the golden files."""
+    return value is None or value is False
+
+
 class Alias(BaseModel):
     """Another identifier of the work: a scheme (`celex`, `eli`, `oj`, `bwb`,
     `juriconnect`) and a value. Values are never checked against a shape (F23)."""
@@ -292,6 +306,17 @@ class Alias(BaseModel):
 
     scheme: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
     value: str = Field(min_length=1)
+
+
+def _codes(codes: tuple[str, ...]) -> tuple[str, ...]:
+    if len(set(codes)) != len(codes) or not all(codes):
+        msg = "extent is a list of different codes"
+        raise ValueError(msg)
+    return codes
+
+
+Extent = Annotated[tuple[str, ...], Field(min_length=1), AfterValidator(_codes)]
+"""Where a text applies, as codes of the source's own list, in the source's order."""
 
 
 class NormalizedWork(BaseModel):
@@ -316,6 +341,11 @@ class NormalizedWork(BaseModel):
         return aliases
 
 
+AGAIN = "~"
+"""What publishing puts between a version's id and a number when the content of an earlier version
+comes back (`first_seen`): `2026-03-02.5c1f77ab~2`. So no reader may use it in such an id."""
+
+
 class NormalizedExpression(BaseModel):
     """One version of the work in one language. Field names are the `expression` table's.
 
@@ -326,6 +356,14 @@ class NormalizedExpression(BaseModel):
     `source_url` and `retrieved_at` are the provenance of the raw file it was parsed from:
     copy them from the `RawSnapshot`. `schema_version` is the format version the file
     itself declares (F15). `metadata` holds source fields that have no column.
+
+    `first_seen` is for a source that publishes only its current text. `valid_from` is then the
+    day of this reading, and publishing keeps the day on which it first saw the version. The
+    `native_id` has to change with the content: the source's date of last change, and a short code
+    of the source's own content, never of our text, or a better reader would make new versions.
+
+    `extent` is a list of codes of `[extents]` in `source.toml`; None says that the source does
+    not say where the text applies. `state` is a mark of the source on the whole version.
     """
 
     model_config = _FROZEN
@@ -348,6 +386,34 @@ class NormalizedExpression(BaseModel):
     source_format: str = Field(min_length=1)
     schema_version: str | None = None
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
+    first_seen: bool = Field(default=False, exclude_if=_not_given)
+    extent: Extent | None = Field(default=None, exclude_if=_not_given)
+    source_changed_on: date | None = Field(default=None, exclude_if=_not_given)
+    state: VersionState | None = Field(default=None, exclude_if=_not_given)
+    state_since: date | None = Field(default=None, exclude_if=_not_given)
+    page_url: str | None = Field(default=None, min_length=1, exclude_if=_not_given)
+
+    @model_validator(mode="after")
+    def _a_state_has_its_date(self) -> Self:
+        if self.state_since is not None and self.state is None:
+            msg = "state_since needs a state"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _first_seen_is_our_date(self) -> Self:
+        if self.first_seen and (
+            self.source_declared
+            or self.native_id is None
+            or AGAIN in self.native_id
+            or self.valid_to is not None
+        ):
+            msg = (
+                f"first_seen needs a native_id without {AGAIN!r}, source_declared = false and no "
+                "valid_to: the source publishes only its current text, so publishing sets the dates"
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _intervals(self) -> Self:
@@ -366,7 +432,10 @@ class NormalizedExpression(BaseModel):
 
 class NormalizedProvision(BaseModel):
     """One provision: a stable `path` within the work (such as `art5/par1`), plus the
-    number, heading and text W6 hashes to decide whether it changed."""
+    number, heading and text W6 hashes to decide whether it changed.
+
+    The other fields are not part of the hash: a change in only those is published without an
+    event. `extent` None says that the version's extent holds."""
 
     model_config = _FROZEN
 
@@ -374,6 +443,10 @@ class NormalizedProvision(BaseModel):
     number: str | None = None
     heading: str | None = None
     text: str
+    kind: ProvisionKind | None = Field(default=None, exclude_if=_not_given)
+    extent: Extent | None = Field(default=None, exclude_if=_not_given)
+    source_changed_on: date | None = Field(default=None, exclude_if=_not_given)
+    state: ProvisionState | None = Field(default=None, exclude_if=_not_given)
 
 
 TEXT = "text"

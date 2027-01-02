@@ -351,7 +351,7 @@ All carry the `lawc_health_` prefix and a `source` label (the source key).
 | `lawc_health_last_good_run_timestamp_seconds` | gauge | `source` | when the source's latest published run finished; the lag is `time() - this` |
 | `lawc_health_run_documents` | gauge | `source` | the volume of the latest run the evaluator measured |
 | `lawc_health_volume_baseline` | gauge | `source` | the baseline median it was compared with; absent while the band applies |
-| `lawc_health_run_changes` | gauge | `source` | that run's changed documents plus withdrawals (`run.changed_count`); absent when that run was rejected before it was applied |
+| `lawc_health_run_changes` | gauge | `source` | that run's documents that changed in text or in state, plus withdrawals (`run.changed_count`); absent when that run was rejected before it was applied |
 | `lawc_health_run_web_pages` | gauge | `source` | web pages that came in place of a document or a list in the latest judged run, also in its look-back (`stats.web_pages`) |
 | `lawc_health_quarantines_total` | counter | `source`, `check` | quarantined runs, once per cause: each check that decided it (`completion`, `schema_drift`, `parse_failures`, `null_rate`, `fetch_failures`, `volume`), or `apply` (a staged item could not be applied) or `provider_error` (the provider or its hook raised) |
 | `lawc_health_triage_actions_total` | counter | `source`, `action` | triage actions of the evaluator's stored verdicts (section 6) |

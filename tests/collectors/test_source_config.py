@@ -38,6 +38,9 @@ website = "https://www.demo.example.test/laws"
 [about.types]
 wet = "Act of parliament"
 
+[classes]
+wet = "legislation"
+
 [endpoints]
 changes = "https://api.example.test/changes"
 
@@ -192,6 +195,7 @@ def test_the_model_validates_dicts_too() -> None:
             "website": "https://example.test",
             "types": {"act": "Act"},
         },
+        "classes": {"act": "legislation"},
         "endpoints": {},
         "hosts": {"a.example.test": {"accept": "*/*"}},
         "schedule": {"cron": "0 4 * * *"},

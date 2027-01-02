@@ -35,6 +35,7 @@ from lawc.db.text_check import (
     Finding,
     count_open,
     count_unread,
+    name_as_published,
     note_checked,
     open_rows,
     open_texts,
@@ -47,6 +48,7 @@ from lawc.db.text_check import (
 from lawc.pipeline import service
 from lawc.pipeline.publish import release_run
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
+from lawc.pipeline.verdicts import RunReview, Verdict
 from lawc.runs import check_texts, source_metrics, text_check
 from lawc.runs.service import RunEnvironment
 from lawc.runs.source_metrics import SourceFigures, show_sources
@@ -530,6 +532,114 @@ async def test_what_a_person_found_right_stays_settled_for_that_file(
     last = await collect(run_env, checked, daily=True)
     assert last.publish.verdict is RunVerdict.PUBLISHABLE
     assert await still_open(run_env) == [name("A")]
+
+
+async def read_page(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    api: "ToyApi",
+    version: str,
+    text: str,
+    **more: Any,
+) -> PipelineOutcome:
+    """A source that publishes only its current text shows a page, and a run reads it."""
+    body = json.loads(api.document("P", text=text)) | {"version": version, "first_seen": True}
+    del body["valid_from"]
+    api.items.clear()
+    api.add("P", json.dumps(body).encode(), version=version)
+    return await collect(env, source, **more)
+
+
+async def source_of(session: AsyncSession) -> int:
+    source_id = await session.scalar(select(Run.source_id).limit(1))
+    assert source_id is not None
+    return source_id
+
+
+class Held:
+    async def judge(self, review: RunReview) -> Verdict:
+        return Verdict(RunVerdict.HELD, "held for the test")
+
+
+async def test_a_text_that_came_back_has_its_own_row(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """The source gives it the id of the earlier version, which is right. The second look must
+    not take that one for it."""
+    for version, text in (("v1", "Good."), ("v2", "Better.")):
+        await released(run_env, await read_page(run_env, checked, toy_api, version, text))
+    outcome = await read_page(run_env, checked, toy_api, "v1", "Is WRONG")
+    await released(run_env, outcome)
+    found = [(row.native_id, row.run_id) for row in await rows(run_env)]
+    assert found == [("v1~2", outcome.run.run_id)]
+    look = partial(check_open, run_env.session_factory, run_env.blobstore, checked)
+    assert await look() == {"open": 1, "compared": 1, "settled": 0}
+    assert await still_open(run_env) == ["v1~2"]
+    assert (await alerts(run_env, checked))["differing"] == 1
+
+    # What a person says of it counts for the next run that reads the same page.
+    async with run_env.session_factory.begin() as session:
+        [row] = await open_rows(session, await source_of(session), "v1~2")
+        await settle(session, [row.id], SettledHow.RIGHT, by="a tester", why="the page says so")
+    await released(run_env, await read_page(run_env, checked, toy_api, "v1", "Is WRONG"))
+    both = [(row.native_id, row.settled_by) for row in await rows(run_env)]
+    assert both == [("v1~2", "a tester")] * 2
+    assert await still_open(run_env) == []
+
+
+async def test_only_the_row_of_this_run_and_this_file_gets_the_published_id(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    runs = []
+    for version, text in (("v1", "Is WRONG"), ("v2", "Better."), ("v1", "Is WRONG")):
+        outcome = await read_page(run_env, checked, toy_api, version, text)
+        await released(run_env, outcome)
+        runs.append(outcome.run.run_id)
+    found = [(row.native_id, row.run_id) for row in await rows(run_env)]
+    assert found == [("v1", runs[0]), ("v1~2", runs[2])]
+
+    # One run can read two files of a document. Its row is about one of them.
+    async with run_env.session_factory.begin() as session:
+        names = {("v1", "another file"): "v1~3"}
+        await name_as_published(session, await source_of(session), runs[0], names)
+    assert (await rows(run_env))[0].native_id == "v1"
+
+
+async def test_a_run_can_name_more_texts_than_a_query_has_room_for(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    outcome = await read_page(run_env, checked, toy_api, "v1", "Is WRONG")
+    [row] = await rows(run_env)
+    names = {(f"v{n}", row.raw_sha256): f"v{n}~2" for n in range(70_000)}
+    async with run_env.session_factory.begin() as session:
+        await name_as_published(session, row.source_id, outcome.run.run_id, names)
+    assert [found.native_id for found in await rows(run_env)] == ["v1~2"]
+
+
+async def test_a_row_of_a_held_run_gets_its_id_when_the_run_is_released(
+    run_env: RunEnvironment,
+    checked: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only publishing knows which version a text is. Also when the row could not be written."""
+
+    async def broken(*_: object) -> int:
+        msg = "no"
+        raise OSError(msg)
+
+    for version, text in (("v1", "Good."), ("v2", "Better.")):
+        await released(run_env, await read_page(run_env, checked, toy_api, version, text))
+    with monkeypatch.context() as patched:
+        patched.setattr(text_check, "record_findings", broken)
+        page = run_env, checked, toy_api, "v1", "Is WRONG"
+        lost = await read_page(*page, verdicts=Held())
+    assert list((await stats(run_env, lost.run.run_id))["unsaved"]) == ["v1"]
+    await release_run(run_env.session_factory, lost.run.run_id)
+    assert list((await stats(run_env, lost.run.run_id))["unsaved"]) == ["v1~2"]
+    async with run_env.session_factory.begin() as session:
+        await write_unsaved(session, checked.key, await source_of(session))
+    assert [row.native_id for row in await rows(run_env)] == ["v1~2"]
 
 
 async def test_a_daily_run_compares_open_texts_for_a_limited_time(

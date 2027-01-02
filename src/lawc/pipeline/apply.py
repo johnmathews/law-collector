@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, insert, select, tuple_
+from sqlalchemy import delete, func, insert, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import lawc.collectors
@@ -55,12 +55,21 @@ from lawc.db.models import (
 )
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import expression_not_tombstoned
-from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
+from lawc.pipeline.align import (
+    AlignedProvision,
+    ChangeOp,
+    ProvisionFacts,
+    ProvisionItem,
+    align,
+    provision_items,
+)
 from lawc.pipeline.classify import ChangeClass, classify
+from lawc.pipeline.first_seen import IN_ORDER, OURS, SEEN, has_content, next_id, version_of
 from lawc.pipeline.read_again import only_the_reader, text_of
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
 from lawc.pipeline.verdicts import CORRECTS, ChangeSummary, RunFacts
 from lawc.runs.copies import READ_COPIES
+from lawc.vocabulary import VersionState
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -121,7 +130,7 @@ class _Fresh:
 
     base_id: int | None  # the predecessor it was diffed against; None for an `added`
     new_work: bool  # its `added` event was the work's
-    changed: bool  # counted in `changed`
+    changed: bool  # counted in `changed`: its text, or its state
 
 
 class _Applied(Enum):
@@ -172,7 +181,17 @@ def _expression_fields(expression: NormalizedExpression, raw_sha256: str) -> dic
         "source_format": expression.source_format,
         "schema_version": expression.schema_version,
         "source_metadata": dict(expression.metadata),
+        # A list, as the database gives it: a tuple would differ from it at each reading.
+        "extent": _listed(expression.extent),
+        "source_changed_on": expression.source_changed_on,
+        "state": expression.state,
+        "state_since": expression.state_since,
+        "page_url": expression.page_url,
     }
+
+
+def _listed(codes: tuple[str, ...] | None) -> list[str] | None:
+    return None if codes is None else list(codes)
 
 
 _OF_THE_FILE = ("raw_sha256", "source_format", "schema_version", "source_url")
@@ -234,6 +253,8 @@ class Applier:
         self.run = run
         self.changes = changes
         self.events: list[PendingEvent] = []
+        # The id of each version that publishing named, by the source's own id and the file.
+        self.published_as: dict[tuple[str, str], str] = {}
         self._fresh: dict[int, _Fresh] = {}
         self._created: set[int] = set()  # the expressions this run inserted
         self._created_in: set[tuple[int, str]] = set()  # and their (work, language)
@@ -279,6 +300,8 @@ class Applier:
     async def _find_expression(
         self, work_id: int, expression: NormalizedExpression
     ) -> Expression | None:
+        if expression.first_seen:
+            return await self._find_first_seen(work_id, expression)
         query = select(Expression).where(
             Expression.work_id == work_id, Expression.language == expression.language
         )
@@ -289,6 +312,95 @@ class Applier:
                 Expression.native_id.is_(None), Expression.valid_from == expression.valid_from
             )
         return await self.session.scalar(query.order_by(Expression.id).limit(1))
+
+    async def _find_first_seen(
+        self, work_id: int, expression: NormalizedExpression
+    ) -> Expression | None:
+        """The version that a reading of the current text belongs to. A text that was taken down
+        and comes back belongs to the version that was: it is not published as a new one."""
+        versions = (
+            await self.session.execute(
+                select(*SEEN)
+                .where(Expression.work_id == work_id, Expression.language == expression.language)
+                .order_by(*IN_ORDER)
+            )
+        ).all()
+        if (version := version_of(versions, expression)) is not None:
+            return await self.session.get(Expression, version.id)
+        return await self._taken_down(work_id, expression)
+
+    async def _taken_down(
+        self, work_id: int, expression: NormalizedExpression
+    ) -> Expression | None:
+        """A version with this content that was taken down, and not by the source."""
+        hidden = await self.session.scalars(
+            select(Expression)
+            .join(Tombstone, Tombstone.expression_id == Expression.id)
+            .where(
+                Expression.work_id == work_id,
+                Expression.language == expression.language,
+                Tombstone.reason != TombstoneReason.SOURCE_WITHDRAWN,
+            )
+            .order_by(Expression.id)
+        )
+        same = (row for row in hidden if has_content(row.native_id, expression.native_id))
+        return next(same, None)
+
+    async def _dates_of_first_seen(
+        self, work_id: int, expression: NormalizedExpression
+    ) -> dict[str, Any]:
+        """The id and the end of a new version of a source that publishes only its current text:
+        it ends when the next one starts. The versions before it end when it starts."""
+        here = (Expression.work_id == work_id, Expression.language == expression.language)
+        start = expression.valid_from
+        taken = await self.session.scalars(select(Expression.native_id).where(*here))
+        end = await self.session.scalar(
+            select(func.min(Expression.valid_from)).where(*here, Expression.valid_from > start)
+        )
+        await self._end_before(work_id, expression)
+        return {"native_id": next_id(str(expression.native_id), taken), "valid_to": end}
+
+    def _note_name(
+        self, normalized: NormalizedExpression, raw_sha256: str, version: Expression
+    ) -> None:
+        """Remember the id that this text is published under, if it is not the source's own. An
+        outdated copy can belong to a version with another text: that is not its id."""
+        own, published = normalized.native_id, version.native_id
+        if normalized.first_seen and published != own and has_content(published, own):
+            self.published_as[str(own), raw_sha256] = str(published)
+
+    async def _end_before(
+        self, work_id: int, expression: NormalizedExpression, *, read: int | None = None
+    ) -> None:
+        """End each earlier version on the day of this reading, but not the one that was `read`:
+        the source shows another text. Their `run_id` stays, as this run did not read them."""
+        start = expression.valid_from
+        await self.session.execute(
+            update(Expression)
+            .where(
+                Expression.work_id == work_id,
+                Expression.language == expression.language,
+                Expression.valid_from < start,
+                Expression.id.is_distinct_from(read),
+                or_(Expression.valid_to.is_(None), Expression.valid_to > start),
+            )
+            .values(valid_to=start)
+        )
+
+    async def _came_back(
+        self, work: Work, existing: Expression, expression: NormalizedExpression
+    ) -> bool:
+        """Whether the source withdrew this version and shows its text again since. That is a new
+        version, and the old one stays withdrawn."""
+        withdrawn = await self.session.scalar(
+            select(Tombstone).where(
+                Tombstone.expression_id == existing.id,
+                Tombstone.reason == TombstoneReason.SOURCE_WITHDRAWN,
+            )
+        )
+        if withdrawn is None:
+            return False
+        return expression.retrieved_at > await self._withdrawn_since(withdrawn, work.native_id)
 
     async def _predecessor(
         self, work_id: int, expression: NormalizedExpression
@@ -326,16 +438,18 @@ class Applier:
     async def _superseded_in_force(self, work_id: int, expression: NormalizedExpression) -> bool:
         """Whether a visible expression in the language starts after this one and is in
         force on the run's date. Versions this run inserted do not count: applied by
-        start date, they would come after this one."""
-        later = await self.session.scalars(
-            select(Expression.id).where(
-                Expression.work_id == work_id,
-                Expression.language == expression.language,
-                Expression.valid_from > expression.valid_from,
-                Expression.valid_from <= await self._run_date(),
-                expression_not_tombstoned(Expression.id),
-            )
+        start date, they would come after this one. A `first_seen` version starts when it is
+        read, so the source has moved on when there is a later one, whatever the date of a run
+        that waited, and also when that one is hidden."""
+        query = select(Expression.id).where(
+            Expression.work_id == work_id,
+            Expression.language == expression.language,
+            Expression.valid_from > expression.valid_from,
         )
+        if not expression.first_seen:
+            in_force = Expression.valid_from <= await self._run_date()
+            query = query.where(in_force, expression_not_tombstoned(Expression.id))
+        later = await self.session.scalars(query)
         return any(found not in self._created for found in later)
 
     async def _base_of(self, later: Expression) -> int | None:
@@ -402,6 +516,10 @@ class Applier:
                 ProvisionVersion.text,
                 ExpressionProvision.provision_id,
                 ExpressionProvision.provision_version_id,
+                ExpressionProvision.kind,
+                ExpressionProvision.extent,
+                ExpressionProvision.source_changed_on,
+                ExpressionProvision.state,
             )
             .join(Provision, Provision.id == ExpressionProvision.provision_id)
             .join(ProvisionVersion, ProvisionVersion.id == ExpressionProvision.provision_version_id)
@@ -416,6 +534,12 @@ class Applier:
                     number=row.number,
                     heading=row.heading,
                     text=row.text,
+                    facts=ProvisionFacts(
+                        kind=row.kind,
+                        extent=None if row.extent is None else tuple(row.extent),
+                        source_changed_on=row.source_changed_on,
+                        state=row.state,
+                    ),
                 ),
                 provision_id=row.provision_id,
                 version_id=row.provision_version_id,
@@ -457,6 +581,11 @@ class Applier:
         items = provision_items(document)
         start = len(self.events)
         existing = None if new_work else await self._find_expression(work.id, document.expression)
+        seen = document.expression
+        if existing is not None and seen.first_seen and await self._came_back(work, existing, seen):
+            existing = await self._taken_down(work.id, seen)
+        if existing is not None:
+            self._note_name(seen, entry.raw_sha256, existing)
         if existing is None:
             applied = await self._new_expression(entry, work.id, items, new_work=new_work)
         elif await self._existing_expression(entry, existing, items):
@@ -539,15 +668,19 @@ class Applier:
                 self.changes.stale += 1
                 return _Applied.SKIPPED
         earlier_in_run = (work_id, normalized.language) in self._created_in
+        fields = _expression_fields(normalized, entry.raw_sha256)
+        if normalized.first_seen:
+            fields |= await self._dates_of_first_seen(work_id, normalized)
         expression = Expression(
             work_id=work_id,
-            **_expression_fields(normalized, entry.raw_sha256),
+            **fields,
             retrieved_at=normalized.retrieved_at,
             observed_at=normalized.retrieved_at,
             run_id=self.run.id,
         )
         self.session.add(expression)
         await self.session.flush()
+        self._note_name(normalized, entry.raw_sha256, expression)
         self._created.add(expression.id)
         self._created_in.add((work_id, expression.language))
 
@@ -621,25 +754,57 @@ class Applier:
                     expression_id=expression.id,
                     details={
                         "scope": "work" if new_work else "expression",
-                        "language": expression.language,
-                        "valid_from": expression.valid_from.isoformat(),
-                        "expression_native_id": expression.native_id,
+                        **_about(expression),
                         "provisions": len(new_ids),
                     },
                 )
             )
             return
         self.changes.new_versions += 1
-        changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
+
+        def correction(op: AlignedProvision) -> bool:
+            return again is not None and only_the_reader(op, again)
+
+        text_changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
+        if text_changed:
+            self._provision_events(ops, old, new_ids, expression, predecessor.id, correction)
+        same_file = expression.raw_sha256 == predecessor.raw_sha256
+        state_told = self._state_event(
+            expression, predecessor.id, predecessor.state, same_file=same_file
+        )
+        changed = text_changed or state_told
         self._fresh[expression.id] = _Fresh(base_id=predecessor.id, new_work=False, changed=changed)
         if changed:
             self.changes.changed += 1
             self.changes.mark_changed(work_id)
 
-            def correction(op: AlignedProvision) -> bool:
-                return again is not None and only_the_reader(op, again)
-
-            self._provision_events(ops, old, new_ids, expression, predecessor.id, correction)
+    def _state_event(
+        self,
+        expression: Expression,
+        previous_expression_id: int,
+        before: VersionState | None,
+        *,
+        same_file: bool,
+    ) -> bool:
+        """Tell that the source gave the text another mark, or took it away. Not when only our
+        reader changed: the file is the same one, or the run corrects what is published."""
+        if expression.state == before or same_file or CORRECTS in self.run.stats:
+            return False
+        self._emit(
+            PendingEvent(
+                kind=ChangeKind.STATE_CHANGED,
+                work_id=expression.work_id,
+                expression_id=expression.id,
+                previous_expression_id=previous_expression_id,
+                details={
+                    "scope": "expression",
+                    **_about(expression),
+                    "state_before": before,
+                    "state_after": expression.state,
+                },
+            )
+        )
+        return True
 
     async def _demote(self, current: Expression, fresh: _Fresh) -> Expression | None:
         """Make `current`, which this run made current, history: drop its pending events
@@ -683,6 +848,8 @@ class Applier:
         normalized = entry.document.expression
         if await self._expression_tombstoned(existing.id):
             self.changes.skipped_withdrawn += 1
+            if normalized.first_seen:  # nobody sees the text, but the one before it has ended
+                await self._end_before(existing.work_id, normalized, read=existing.id)
             return False
         # A correction (`lawc.runs.correct`) has the retrieval time of the copy it read again,
         # so only the run tells that another run has written the document since.
@@ -692,6 +859,11 @@ class Applier:
             return False
         old = await self._linked(existing.id)
         fields = _expression_fields(normalized, entry.raw_sha256)
+        if normalized.first_seen:  # our own id and dates, set when the version was first read
+            fields |= {name: getattr(existing, name) for name in OURS}
+        if CORRECTS in self.run.stats:  # the version can have ended since the run read it
+            fields["valid_to"] = existing.valid_to
+        before, same_file = existing.state, existing.raw_sha256 == entry.raw_sha256
         # The retrieval time belongs to the file, like its hash: a text that stays keeps it, so
         # a newer text is still newer than ours, whenever it comes.
         retrieved_at = normalized.retrieved_at
@@ -700,9 +872,12 @@ class Applier:
             retrieved_at = existing.retrieved_at
         ops = align([linked.item for linked in old], items)
         text_changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
-        reordered = [linked.item.path for linked in old] != [item.path for item in items]
+        # The same texts, in another order or with other facts beside them.
+        relinked = [(linked.item.path, linked.item.facts) for linked in old] != [
+            (item.path, item.facts) for item in items
+        ]
         metadata_changed = any(getattr(existing, name) != value for name, value in fields.items())
-        if not (text_changed or reordered or metadata_changed):
+        if not (text_changed or relinked or metadata_changed):
             self.changes.unchanged += 1
             if retrieved_at > existing.retrieved_at:
                 # The same bytes, seen again: record the later observation, nothing else.
@@ -716,20 +891,20 @@ class Applier:
         existing.retrieved_at = retrieved_at
         existing.run_id = self.run.id
         await self.session.flush()
-        if not (text_changed or reordered):
+        if text_changed or relinked:
+            await self.session.execute(
+                delete(ExpressionProvision).where(ExpressionProvision.expression_id == existing.id)
+            )
+            new_ids = await self._link(existing, items, ops, old)
+        if text_changed:
+            self.changes.corrections += 1
+            self._provision_events(ops, old, new_ids, existing, existing.id, lambda _: True)
+        else:
             self.changes.metadata_updates += 1
-            return True
-        await self.session.execute(
-            delete(ExpressionProvision).where(ExpressionProvision.expression_id == existing.id)
-        )
-        new_ids = await self._link(existing, items, ops, old)
-        if not text_changed:  # the same provisions, in another order
-            self.changes.metadata_updates += 1
-            return True
-        self.changes.corrections += 1
-        self.changes.changed += 1
-        self.changes.mark_changed(existing.work_id)
-        self._provision_events(ops, old, new_ids, existing, existing.id, lambda _: True)
+        state_told = self._state_event(existing, existing.id, before, same_file=same_file)
+        if text_changed or state_told:
+            self.changes.changed += 1
+            self.changes.mark_changed(existing.work_id)
         return True
 
     def _keep_unstated(
@@ -873,6 +1048,10 @@ class Applier:
                     "work_id": work_id,
                     "language": language,
                     "ordinal": item.ordinal,
+                    "kind": item.facts.kind,
+                    "extent": _listed(item.facts.extent),
+                    "source_changed_on": item.facts.source_changed_on,
+                    "state": item.facts.state,
                 }
                 for item, key in zip(items, keys, strict=True)
             ],
@@ -890,12 +1069,7 @@ class Applier:
     ) -> None:
         old_by_path = {linked.item.path: linked for linked in old}
         deleted = expression.source_metadata.get(DELETED_KEY) or {}
-        about = {
-            "scope": "provision",
-            "language": expression.language,
-            "valid_from": expression.valid_from.isoformat(),
-            "expression_native_id": expression.native_id,
-        }
+        about = {"scope": "provision", **_about(expression)}
         # What goes is told first: a provision that takes the path of a removed one is then not
         # lost by a client that keeps the text by path.
         for op in sorted(ops, key=lambda op: op.new is not None):
@@ -905,6 +1079,9 @@ class Applier:
             change_class = _class_of(op, correction=corrected)
             common = {**about, "correction": corrected, "change_class": change_class}
             previous = old_by_path[op.old.path] if op.old is not None else None
+            told = op.new or op.old  # one that goes has the kind that it had
+            if told is not None and told.facts.kind is not None:
+                common["provision_kind"] = told.facts.kind
             if op.new is None:  # removed
                 if previous is None or op.old is None:  # pragma: no cover - align sets old
                     msg = "a removed provision needs the version it removes"
@@ -956,11 +1133,11 @@ class Applier:
         The withdrawals this document supersedes are the work's and, when the document
         matches a stored version that was withdrawn on its own, that version's. Each must
         be `source_withdrawn` and staged before the document was retrieved, or nothing is
-        lifted (`REFUSED`): a takedown stays, and an older copy never undoes a newer
-        withdrawal. A withdrawal this run staged itself is taken back, as a superseded
-        withdrawal: its pending `withdrawn` event and counts go, and clients never see
-        the work leave (`LIFTED`). Otherwise the work was hidden before the run, and the
-        caller announces it (`RESTORED`).
+        lifted (`REFUSED`): a takedown stays, also that of an earlier version with the same
+        content, and an older copy never undoes a newer withdrawal. A withdrawal this run
+        staged itself is taken back, as a superseded withdrawal: its pending
+        `withdrawn` event and counts go, and clients never see the work leave (`LIFTED`).
+        Otherwise the work was hidden before the run, and the caller announces it (`RESTORED`).
         """
         lifted = [tombstone]
         existing = await self._find_expression(work.id, normalized)
@@ -969,6 +1146,8 @@ class Applier:
                 select(Tombstone).where(Tombstone.expression_id == existing.id)
             )
             if own is not None:
+                if normalized.first_seen and await self._taken_down(work.id, normalized):
+                    return _Lifted.REFUSED
                 lifted.append(own)
         withdrawn: list[datetime] = []
         for found in lifted:
@@ -1061,9 +1240,7 @@ class Applier:
         )
         return {
             "scope": "work",
-            "language": expression.language,
-            "valid_from": expression.valid_from.isoformat(),
-            "expression_native_id": expression.native_id,
+            **_about(expression),
             "provisions": int(provisions or 0),
             "restored": True,
         }
@@ -1224,6 +1401,29 @@ def _class_of(op: AlignedProvision, *, correction: bool) -> ChangeClass | None:
         return None
 
 
+def _about(expression: Expression) -> dict[str, Any]:
+    """What the `details` of an event say of its version: how it is when the event is written. The
+    version can get another mark or page later, and an event never changes."""
+    page = {} if expression.page_url is None else {"page_url": expression.page_url}
+    return {
+        "language": expression.language,
+        "valid_from": expression.valid_from.isoformat(),
+        "expression_native_id": expression.native_id,
+        **_state_of(expression),
+        **page,
+    }
+
+
+def _state_of(expression: Expression) -> dict[str, Any]:
+    """The source's mark on the version and its date, only when they are set."""
+    details: dict[str, Any] = {}
+    if expression.state is not None:
+        details["state"] = expression.state
+    if expression.state_since is not None:
+        details["state_since"] = expression.state_since.isoformat()
+    return details
+
+
 def _restores(event: PendingEvent) -> bool:
     """Whether `event` is a restored work's `added` (`Applier._announce_restore`)."""
     return event.details.get("restored") is True
@@ -1240,6 +1440,7 @@ def withdrawn_event(
     if expression is not None:
         details["language"] = expression.language
         details["valid_from"] = expression.valid_from.isoformat()
+        details |= _state_of(expression)  # and not the page: the text is gone
     return PendingEvent(
         kind=ChangeKind.WITHDRAWN,
         work_id=work_id,

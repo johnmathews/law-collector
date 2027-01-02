@@ -12,6 +12,8 @@ live in `lawc.collectors.contract`:
 - an offline collector cannot fetch;
 - fixtures exist, and every declared schema version has one;
 - every work type of a fixture has an English name for the dashboards;
+- its extents and kinds of provisions are declared in `source.toml`;
+- a version that we date ourselves starts on the day of its retrieval;
 - the golden replay matches every field value, with parse pure and deterministic (F24);
 - its country has a name and a time zone;
 - an enabled source has nothing left to do in its `source.toml`;
@@ -87,7 +89,9 @@ def test_a_type_without_an_english_name_breaks_the_contract(
     check_types_are_named(source)
     path = source.path / "source.toml"
     path.write_text(
-        path.read_text().replace('gazette_publication = "Toy gazette item"', 'law = "Toy law"')
+        path.read_text()
+        .replace('gazette_publication = "Toy gazette item"', 'law = "Toy law"')
+        .replace('gazette_publication = "publication"', 'law = "legislation"')
     )
     with pytest.raises(ContractError, match=r"no name for \['gazette_publication'\]"):
         check_types_are_named(toy_copy())

@@ -171,8 +171,9 @@ def _work_metadata(cls: str, metadata: Metadata) -> dict[str, JsonValue]:
         "titles": dict(sorted(titles.items())),
         "languages": _json(sorted(titles)),
     }
-    if value := _first(metadata, "sector"):
-        out["sector"] = value
+    # An answer can leave the sector out. It is also the first character of the CELEX number.
+    if sector := _first(metadata, "sector") or (_first(metadata, "celex") or "")[:1]:
+        out["sector"] = sector
     if cls != ACT_CONSOLIDATED:
         out.update(_dated(metadata))
         if collection := _collection(metadata):
@@ -280,7 +281,7 @@ def _unstated(
     keys += ["eli", "consolidation_number", "consolidation_date"] if consolidated else []
     names = ["work.metadata.titles", "work.metadata.languages"]
     names += [f"{own_name}.{key}" for key in keys if key not in own]
-    if "sector" not in work.metadata:
+    if not _first(metadata, "sector"):
         names.append("work.metadata.sector")
     if code not in _titles(metadata):
         names.append("expression.title")

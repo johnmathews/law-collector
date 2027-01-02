@@ -12,8 +12,10 @@ is the toy source with one fault in it.
 """
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 from itertools import pairwise
 from pathlib import Path
 
@@ -36,7 +38,7 @@ from lawc.collectors.contract_marks import EXEMPT, PLACES, _spread
 from lawc.collectors.marks import Example, HardCase
 from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.collectors.scaffold import scaffold_source
-from lawc.runs.replay import replay_source
+from lawc.runs.replay import fixtures_of, replay_source
 from lawc.runs.text_check import second_reader
 
 REFUSED = "toy-0"
@@ -777,3 +779,78 @@ def test_an_enabled_source_has_nothing_left_to_do_in_its_settings(
     _settings(tmp_path / "toy_source", enabled="true")
     with pytest.raises(ContractError, match=f"toy_source is enabled.*{left}"):
         check_nothing_left_to_do(toy_copy())
+
+
+# --- codes, kinds and our own dates (W10) ------------------------------------------------- #
+
+ZONE = "zone = self.config.schedule.timezone\n"
+
+
+def _with_a_page(source: RegisteredSource, **body: object) -> RegisteredSource:
+    """The source with one more fixture: a page that shows only its current text, read on
+    23 December in Amsterdam, when it was still the 22nd in UTC."""
+    raw = {
+        "schema": "toy-1",
+        "id": "TOY-9",
+        "version": "TOY-9.5c1f",
+        "language": "nl",
+        "title": "Een pagina",
+        "articles": [{"number": "1", "text": "Speelgoed is rond.", "kind": "rule"}],
+        "first_seen": True,
+        **body,
+    }
+    _add_fixture(source.fixtures_dir, "page", "toy-1", {})
+    (source.fixtures_dir / "page.raw.json").write_text(json.dumps(raw), encoding="utf-8")
+    meta = source.fixtures_dir / "page.meta.json"
+    meta.write_text(meta.read_text().replace("2026-12-23T00:00", "2026-12-22T23:30"))
+    replay_source(source, update=True)
+    return source
+
+
+def _refusals(source: RegisteredSource) -> list[str]:
+    found = []
+    for check in CHECKS:
+        try:
+            check(source)
+        except ContractError as error:
+            found.append(str(error))
+    return found
+
+
+def test_a_page_with_declared_codes_that_starts_on_its_day_is_good(
+    toy_copy: Callable[[], RegisteredSource],
+) -> None:
+    source = _with_a_page(toy_copy(), extent=["XX-N", "XX-S"])
+    assert _refusals(source) == []
+    (page,) = (f for f in fixtures_of(source) if f.name == "page")
+    document = source.create().parse(page.raw_snapshot())
+    assert document.expression.valid_from == date(2026, 12, 23)
+
+
+@pytest.mark.parametrize(
+    ("body", "says"),
+    [
+        ({"extent": ["XX-N", "XX-E"]}, "page.*extent XX-E"),
+        (
+            {"articles": [{"number": "1", "text": "Speelgoed is rond.", "extent": ["XX-W"]}]},
+            "page.*extent XX-W",
+        ),
+        (
+            {"articles": [{"number": "1", "text": "Speelgoed is rond.", "kind": "other"}]},
+            "page.*kind of provision other",
+        ),
+    ],
+)
+def test_a_code_that_source_toml_does_not_declare_is_refused(
+    toy_copy: Callable[[], RegisteredSource], body: dict[str, object], says: str
+) -> None:
+    (refusal,) = _refusals(_with_a_page(toy_copy(), **body))
+    assert re.search(says, refusal)
+
+
+def test_a_page_that_starts_on_the_day_of_another_time_zone_is_refused(
+    broken: Broken,
+) -> None:
+    source = _with_a_page(broken(ZONE, 'zone = "UTC"\n', "collector.py"))
+    (refusal,) = _refusals(source)
+    assert re.search("page.*2026-12-22.*2026-12-23.*Europe/Amsterdam", refusal)

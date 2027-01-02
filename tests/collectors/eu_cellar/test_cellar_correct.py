@@ -12,7 +12,7 @@ import json
 import re
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -563,8 +563,15 @@ async def test_every_other_field_is_kept_and_a_difference_counted(library: Libra
         "source_format": "kept",
         "schema_version": "kept",
         "source_metadata": {"kept": True},
+        "extent": ["XX-N", "XX-S"],
+        "source_changed_on": date(2001, 1, 3),
+        "state": "no_longer_current",
+        "state_since": date(2001, 1, 4),
+        "page_url": "https://example.test/page",
     }
     work = {"jurisdiction": "XX", "type": "kept", "source_metadata": {"kept": "too"}}
+    config = library.source.config.model_copy(update={"extents": {"XX-N": "N", "XX-S": "S"}})
+    library.source = replace(library.source, config=config)
     async with library.env.session_factory.begin() as session:
         found = await session.scalar(select(Expression).where(Expression.native_id == EN))
         assert found is not None
@@ -578,6 +585,7 @@ async def test_every_other_field_is_kept_and_a_difference_counted(library: Libra
     names = {name.replace("source_metadata", "metadata") for name in odd}
     names |= {f"work.{name.replace('source_metadata', 'metadata')}" for name in work}
     identity = {"native_id", "language", "raw_sha256", "source_url", "retrieved_at"}
+    identity |= {"first_seen"}  # what a reader tells publishing: it has no column
     assert {n for n in names if "." not in n} == set(NormalizedExpression.model_fields) - identity
     kept = (await library.stats(outcome.run.run_id))[CORRECTS]["kept"]
     assert kept == dict.fromkeys(sorted(names), 1)

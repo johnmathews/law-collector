@@ -40,6 +40,7 @@ from lawc.db.models import (
 )
 from lawc.db.repository import expression_not_tombstoned
 from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
+from lawc.pipeline.first_seen import IN_ORDER, SEEN, version_of
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -87,7 +88,7 @@ async def read_version_before(
     expression = document.expression
     async with session_factory() as session:
         published = (
-            select(Expression.id, Expression.native_id, Expression.raw_sha256)
+            select(*SEEN, Expression.raw_sha256)
             .join(Work, Work.id == Expression.work_id)
             .join(Run, Run.source_id == Work.source_id)
             .where(
@@ -96,8 +97,13 @@ async def read_version_before(
                 Expression.language == expression.language,
             )
         )
-        same = published.where(Expression.native_id == expression.native_id).limit(1)
-        if (await session.execute(same)).first() is not None:
+        if expression.first_seen:
+            versions = (await session.execute(published.order_by(*IN_ORDER))).all()
+            same = version_of(versions, expression)
+        else:
+            known = published.where(Expression.native_id == expression.native_id).limit(1)
+            same = (await session.execute(known)).first()
+        if same is not None:
             return None
         # The order of `Applier._predecessor`, which publishing compares with.
         earlier = published.where(

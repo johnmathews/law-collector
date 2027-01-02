@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); on 2026-12-27 the backfill counts, read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the class](../../tests/collectors/test_classes.py)); 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); on 2026-12-27 the backfill counts, read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -243,7 +243,9 @@ parser. It refuses a file with a DOCTYPE (no entity expansion) and anything whos
 is not `<toestand>`.
 
 **Work.** Native id: the root's `bwb-id`. Type: the `soort` of `<wetgeving>` (`wet`,
-`AMvB`, `ministeriele-regeling`, `zbo`, `verdrag`, ...). Aliases: `bwb:<BWB-id>` and
+`AMvB`, `ministeriele-regeling`, `zbo`, `verdrag`, ...). Its [class](../collectors.md#23-classes-extents-and-kinds-of-provisions)
+for clients is `regulator_rules` for `zbo` and `pbo`, `guidance` for a `beleidsregel` or a `circulaire`, and `legislation` for
+the others. A type that `source.toml` does not name has none. Aliases: `bwb:<BWB-id>` and
 `juriconnect:jci1.3:c:<BWB-id>`.
 
 **Expression.**

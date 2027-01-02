@@ -52,7 +52,7 @@ LATER = NOW + timedelta(days=1)
 # When the harness stages items, unless a test says otherwise: after every retrieval time
 # the tests use, so a staged withdrawal is never older than the documents before it.
 STAGED = NOW + timedelta(days=7)
-Article = tuple[str, str | None, str]
+Article = tuple[str, str | None, str] | tuple[str, str | None, str, dict[str, Any]]
 ToyBody = Callable[..., bytes]
 DEFAULT_VERSION = "<native_id>@1"
 
@@ -85,12 +85,14 @@ def make_toy_body(
     language: str = "nl",
     **fields: Any,
 ) -> bytes:
-    """A toy-1 document: one article per (number, heading, text), path `art<number>`.
+    """A toy-1 document: one article per (number, heading, text), path `art<number>`. A fourth
+    item holds what the source says beside the text: `kind`, `extent`, `state`.
 
     `version` is the expression's native id (default `<native_id>@1`; None for none).
 
     Extra keyword arguments become fields of the document (`title`, `valid_to`,
-    `aliases`); fields the toy parser ignores (`modified`) change only the bytes.
+    `aliases`, `state`); fields the toy parser ignores (`modified`) change only the bytes.
+    With `first_seen=True` the version starts on the day of retrieval.
     """
     body: dict[str, Any] = {
         "schema": "toy-1",
@@ -100,8 +102,8 @@ def make_toy_body(
         "title": f"Wet {native_id}",
         "valid_from": valid_from,
         "articles": [
-            {"number": number, "heading": heading, "text": text}
-            for number, heading, text in articles
+            {"number": number, "heading": heading, "text": text, **(more[0] if more else {})}
+            for number, heading, text, *more in articles
         ],
     }
     body.update(fields)

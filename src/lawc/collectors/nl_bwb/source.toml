@@ -49,6 +49,28 @@ circulaire-BES = "Circular, Caribbean Netherlands"
 reglement = "Rules of procedure"
 verdrag = "Treaty"
 
+# The class of each type (docs/collectors.md section 2.3).
+[classes]
+wet = "legislation"
+wet-BES = "legislation"
+rijkswet = "legislation"
+AMvB = "legislation"
+AMvB-BES = "legislation"
+rijksAMvB = "legislation"
+KB = "legislation"
+rijksKB = "legislation"
+ministeriele-regeling = "legislation"
+ministeriele-regeling-BES = "legislation"
+ministeriele-regeling-archiefselectielijst = "legislation"
+zbo = "regulator_rules"
+pbo = "regulator_rules"
+beleidsregel = "guidance"
+beleidsregel-BES = "guidance"
+circulaire = "guidance"
+circulaire-BES = "guidance"
+reglement = "legislation"
+verdrag = "legislation"
+
 [endpoints]
 # Event files (<repository>/_events/<day>.xml), manifests and toestand files.
 repository = "https://repository.officiele-overheidspublicaties.nl/bwb"

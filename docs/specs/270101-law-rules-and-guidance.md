@@ -1,6 +1,6 @@
 # Law, rules and guidance: what an API client sees
 
-**Status:** active, accepted by the owner on 2027-01-01, not built yet. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([publishing](../../src/lawc/pipeline/apply.py) and [the API's objects](../../src/lawc/api/schemas/common.py), read at 6ceb572). **Supersedes:** none.
+**Status:** active, accepted by the owner on 2027-01-01. The data and publishing are built, and the API follows. **Last updated:** 2027-01-02. **Last verified:** 2027-01-01 ([publishing](../../src/lawc/pipeline/apply.py) and [the API's objects](../../src/lawc/api/schemas/common.py), read at 6ceb572). **Supersedes:** none.
 
 > Purpose
 >

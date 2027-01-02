@@ -1,0 +1,230 @@
+{
+ "first publish": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "events": {"added": 4}, "new_works": 4},
+  "events": [
+   ["added", "stcrt-2026-45311", "stcrt-2026-45311 nl", null, null, {"expression_native_id": "stcrt-2026-45311", "language": "nl", "provisions": 4, "scope": "work", "valid_from": "2026-12-16"}],
+   ["added", "stcrt-2026-90004", "stcrt-2026-90004 nl", null, null, {"expression_native_id": "stcrt-2026-90004", "language": "nl", "provisions": 4, "scope": "work", "valid_from": "2026-12-15"}],
+   ["added", "stb-2026-454", "stb-2026-454 nl", null, null, {"expression_native_id": "stb-2026-454", "language": "nl", "provisions": 3, "scope": "work", "valid_from": "2026-12-11"}],
+   ["added", "kst-21501-02-3517", "kst-21501-02-3517 nl", null, null, {"expression_native_id": "kst-21501-02-3517", "language": "nl", "provisions": 1, "scope": "work", "valid_from": "2026-12-11"}]
+  ],
+  "works": [
+   ["stcrt-2026-45311", "staatscourant", ["op:stcrt-2026-45311"], {"collection": "stcrt", "creator": "Ministerie van Volkshuisvesting en Ruimtelijke Ordening", "document_types": "{\"OVERHEIDop.Rubriek\": \"algemeen verbind... (81, 6c62029c1e05d274)", "publication_name": "Staatscourant"}],
+   ["stcrt-2026-90004", "staatscourant", ["op:stcrt-2026-90004"], {"collection": "stcrt", "creator": "Rechtbank Amsterdam", "document_types": "{\"OVERHEIDop.Rubriek\": \"faillissement, s... (81, 497d5c1e66e55c6d)", "publication_name": "Staatscourant"}],
+   ["stb-2026-454", "staatsblad", ["op:stb-2026-454"], {"collection": "stb", "creator": "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties", "document_types": {"OVERHEIDop.Staatsblad": "Klein Koninklijk Besluit"}, "publication_name": "Staatsblad"}],
+   ["kst-21501-02-3517", "kamerstuk", ["kamerstuk:21501-02-3517", "op:kst-21501-02-3517"], {"collection": "kst", "creator": "Tweede Kamer der Staten-Generaal", "document_types": {"OVERHEIDop.KamerstukTypen": "Motie", "OVERHEIDop.Parlementair": "Kamerstuk"}, "dossier": "21501-02", "dossier_title": "Raad Algemene Zaken en Raad Buitenlandse Zaken", "publication_name": "Kamerstuk", "vergaderjaar": "2026-2027"}]
+  ],
+  "versions": [
+   ["stcrt-2026-45311 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2026-12-16", null, "public"],
+   ["stcrt-2026-90004 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2026-12-15", null, "public"],
+   ["stb-2026-454 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2026-12-11", null, "public"],
+   ["kst-21501-02-3517 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2026-12-11", null, "public"]
+  ]
+ },
+ "second reading": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "published_works": 4, "unchanged": 4},
+  "events": [],
+  "works": [],
+  "versions": []
+ },
+ "correction in place": {
+  "verdict": "publishable",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 4, "computed": true, "corrections": 4, "documents": 4, "events": {"modified": 4}, "published_works": 4},
+  "events": [
+   ["modified", "stcrt-2026-45311", "stcrt-2026-45311 nl", "stcrt-2026-45311 nl", "tekst-1", {"change_class": "correction", "correction": true, "expression_native_id": "stcrt-2026-45311", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2026-12-16"}],
+   ["modified", "stcrt-2026-90004", "stcrt-2026-90004 nl", "stcrt-2026-90004 nl", "tekst-1", {"change_class": "correction", "correction": true, "expression_native_id": "stcrt-2026-90004", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2026-12-15"}],
+   ["modified", "stb-2026-454", "stb-2026-454 nl", "stb-2026-454 nl", "tekst-1", {"change_class": "correction", "correction": true, "expression_native_id": "stb-2026-454", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2026-12-11"}],
+   ["modified", "kst-21501-02-3517", "kst-21501-02-3517 nl", "kst-21501-02-3517 nl", "tekst-1", {"change_class": "correction", "correction": true, "expression_native_id": "kst-21501-02-3517", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2026-12-11"}]
+  ],
+  "works": [
+   ["stcrt-2026-45311", "staatscourant", ["op:stcrt-2026-45311", "test:stcrt-2026-45311 corrected"], {"collection": "stcrt", "creator": "Ministerie van Volkshuisvesting en Ruimtelijke Ordening", "document_types": "{\"OVERHEIDop.Rubriek\": \"algemeen verbind... (81, 6c62029c1e05d274)", "publication_name": "Staatscourant", "test": "corrected"}],
+   ["stcrt-2026-90004", "staatscourant", ["op:stcrt-2026-90004", "test:stcrt-2026-90004 corrected"], {"collection": "stcrt", "creator": "Rechtbank Amsterdam", "document_types": "{\"OVERHEIDop.Rubriek\": \"faillissement, s... (81, 497d5c1e66e55c6d)", "publication_name": "Staatscourant", "test": "corrected"}],
+   ["stb-2026-454", "staatsblad", ["op:stb-2026-454", "test:stb-2026-454 corrected"], {"collection": "stb", "creator": "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties", "document_types": {"OVERHEIDop.Staatsblad": "Klein Koninklijk Besluit"}, "publication_name": "Staatsblad", "test": "corrected"}],
+   ["kst-21501-02-3517", "kamerstuk", ["kamerstuk:21501-02-3517", "op:kst-21501-02-3517", "test:kst-21501-02-3517 corrected"], {"collection": "kst", "creator": "Tweede Kamer der Staten-Generaal", "document_types": {"OVERHEIDop.KamerstukTypen": "Motie", "OVERHEIDop.Parlementair": "Kamerstuk"}, "dossier": "21501-02", "dossier_title": "Raad Algemene Zaken en Raad Buitenlandse Zaken", "publication_name": "Kamerstuk", "test": "corrected", "vergaderjaar": "2026-2027"}]
+  ],
+  "versions": [
+   ["stcrt-2026-45311 nl", "\"Regeling van de Minister van Landbouw, ... (247, e310d7c35f9662fa)", "2026-12-16", null, "public"],
+   ["stcrt-2026-90004 nl", "\"Rechtbank Amsterdam; Faillissementen,su... (81, 19f6a295c890de3e)", "2026-12-15", null, "public"],
+   ["stb-2026-454 nl", "\"Besluit van 7 december 2026 tot vastste... (400, 51d4d9e7456ba53f)", "2026-12-11", null, "public"],
+   ["kst-21501-02-3517 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (228, 35182da537abbe28)", "2026-12-11", null, "public"]
+  ]
+ },
+ "new version": {
+  "verdict": "publishable",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 4, "computed": true, "documents": 4, "events": {"added": 4, "modified": 4, "renumbered": 3}, "lost": {"work.metadata.test": 4}, "new_versions": 4, "published_works": 4},
+  "events": [
+   ["modified", "stcrt-2026-45311", "stcrt-2026-45311.2 nl", "stcrt-2026-45311 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "stcrt-2026-45311.2", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-02-14"}],
+   ["renumbered", "stcrt-2026-45311", "stcrt-2026-45311.2 nl", "stcrt-2026-45311 nl", "tekst-2-moved-2", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-45311.2", "language": "nl", "number": "92", "path": "tekst-2-moved-2", "previous_number": null, "previous_path": "tekst-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-02-14"}],
+   ["added", "stcrt-2026-45311", "stcrt-2026-45311.2 nl", "stcrt-2026-45311 nl", "new-2", {"change_class": "added", "correction": false, "expression_native_id": "stcrt-2026-45311.2", "language": "nl", "number": "99", "path": "new-2", "scope": "provision", "valid_from": "2027-02-14"}],
+   ["modified", "stcrt-2026-90004", "stcrt-2026-90004.2 nl", "stcrt-2026-90004 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "stcrt-2026-90004.2", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-02-13"}],
+   ["renumbered", "stcrt-2026-90004", "stcrt-2026-90004.2 nl", "stcrt-2026-90004 nl", "divisie@3-moved-2", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-90004.2", "language": "nl", "number": "92", "path": "divisie@3-moved-2", "previous_number": null, "previous_path": "divisie@3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-02-13"}],
+   ["added", "stcrt-2026-90004", "stcrt-2026-90004.2 nl", "stcrt-2026-90004 nl", "new-2", {"change_class": "added", "correction": false, "expression_native_id": "stcrt-2026-90004.2", "language": "nl", "number": "99", "path": "new-2", "scope": "provision", "valid_from": "2027-02-13"}],
+   ["modified", "stb-2026-454", "stb-2026-454.2 nl", "stb-2026-454 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "stb-2026-454.2", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-02-09"}],
+   ["renumbered", "stb-2026-454", "stb-2026-454.2 nl", "stb-2026-454 nl", "tekst-2-moved-2", {"change_class": "moved", "correction": false, "expression_native_id": "stb-2026-454.2", "language": "nl", "number": "92", "path": "tekst-2-moved-2", "previous_number": null, "previous_path": "tekst-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-02-09"}],
+   ["added", "stb-2026-454", "stb-2026-454.2 nl", "stb-2026-454 nl", "new-2", {"change_class": "added", "correction": false, "expression_native_id": "stb-2026-454.2", "language": "nl", "number": "99", "path": "new-2", "scope": "provision", "valid_from": "2027-02-09"}],
+   ["modified", "kst-21501-02-3517", "kst-21501-02-3517.2 nl", "kst-21501-02-3517 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "kst-21501-02-3517.2", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-02-09"}],
+   ["added", "kst-21501-02-3517", "kst-21501-02-3517.2 nl", "kst-21501-02-3517 nl", "new-2", {"change_class": "added", "correction": false, "expression_native_id": "kst-21501-02-3517.2", "language": "nl", "number": "99", "path": "new-2", "scope": "provision", "valid_from": "2027-02-09"}]
+  ],
+  "works": [
+   ["stcrt-2026-45311", "staatscourant", ["op:stcrt-2026-45311", "test:stcrt-2026-45311 corrected"], {"collection": "stcrt", "creator": "Ministerie van Volkshuisvesting en Ruimtelijke Ordening", "document_types": "{\"OVERHEIDop.Rubriek\": \"algemeen verbind... (81, 6c62029c1e05d274)", "publication_name": "Staatscourant"}],
+   ["stcrt-2026-90004", "staatscourant", ["op:stcrt-2026-90004", "test:stcrt-2026-90004 corrected"], {"collection": "stcrt", "creator": "Rechtbank Amsterdam", "document_types": "{\"OVERHEIDop.Rubriek\": \"faillissement, s... (81, 497d5c1e66e55c6d)", "publication_name": "Staatscourant"}],
+   ["stb-2026-454", "staatsblad", ["op:stb-2026-454", "test:stb-2026-454 corrected"], {"collection": "stb", "creator": "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties", "document_types": {"OVERHEIDop.Staatsblad": "Klein Koninklijk Besluit"}, "publication_name": "Staatsblad"}],
+   ["kst-21501-02-3517", "kamerstuk", ["kamerstuk:21501-02-3517", "op:kst-21501-02-3517", "test:kst-21501-02-3517 corrected"], {"collection": "kst", "creator": "Tweede Kamer der Staten-Generaal", "document_types": {"OVERHEIDop.KamerstukTypen": "Motie", "OVERHEIDop.Parlementair": "Kamerstuk"}, "dossier": "21501-02", "dossier_title": "Raad Algemene Zaken en Raad Buitenlandse Zaken", "publication_name": "Kamerstuk", "vergaderjaar": "2026-2027"}]
+  ],
+  "versions": [
+   ["stcrt-2026-45311.2 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-02-14", null, "public"],
+   ["stcrt-2026-90004.2 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2027-02-13", null, "public"],
+   ["stb-2026-454.2 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2027-02-09", null, "public"],
+   ["kst-21501-02-3517.2 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-02-09", null, "public"]
+  ]
+ },
+ "late older copy": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "published_works": 4, "stale": 4},
+  "events": [],
+  "works": [],
+  "versions": []
+ },
+ "withdrawal of a work and of a version": {
+  "verdict": "publishable",
+  "counts": {"changed_share": 0.5, "changed_works": 2, "computed": true, "events": {"withdrawn": 2}, "published_works": 4, "withdrawals": 2, "withdrawn": 2},
+  "events": [
+   ["withdrawn", "stcrt-2026-45311", null, null, null, {"note": "Verwijderd", "reason": "source_withdrawn", "scope": "work"}],
+   ["withdrawn", "kst-21501-02-3517", "kst-21501-02-3517.2 nl", null, null, {"language": "nl", "note": "Verwijderd", "reason": "source_withdrawn", "scope": "expression", "valid_from": "2027-02-09"}]
+  ],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311 nl", "\"Regeling van de Minister van Landbouw, ... (247, e310d7c35f9662fa)", "2026-12-16", null, "hidden"],
+   ["stcrt-2026-45311.2 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-02-14", null, "hidden"],
+   ["kst-21501-02-3517.2 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-02-09", null, "hidden"]
+  ]
+ },
+ "return": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "events": {"added": 1}, "published_works": 3, "skipped_withdrawn": 1, "unchanged": 3},
+  "events": [
+   ["added", "stcrt-2026-45311", "stcrt-2026-45311 nl", null, null, {"expression_native_id": "stcrt-2026-45311", "language": "nl", "provisions": 4, "restored": true, "scope": "work", "valid_from": "2026-12-16"}]
+  ],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311 nl", "\"Regeling van de Minister van Landbouw, ... (247, e310d7c35f9662fa)", "2026-12-16", null, "public"],
+   ["stcrt-2026-45311.2 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-02-14", null, "public"]
+  ]
+ },
+ "before a hidden one": {
+  "verdict": "publishable",
+  "counts": {"changed": 1, "changed_share": 0.25, "changed_works": 1, "computed": true, "documents": 1, "events": {"added": 1, "modified": 1}, "new_versions": 1, "published_works": 4},
+  "events": [
+   ["modified", "kst-21501-02-3517", "kst-21501-02-3517.1 nl", "kst-21501-02-3517 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "kst-21501-02-3517.1", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["added", "kst-21501-02-3517", "kst-21501-02-3517.1 nl", "kst-21501-02-3517 nl", "new-1", {"change_class": "added", "correction": false, "expression_native_id": "kst-21501-02-3517.1", "language": "nl", "number": "99", "path": "new-1", "scope": "provision", "valid_from": "2027-01-10"}]
+  ],
+  "works": [],
+  "versions": [
+   ["kst-21501-02-3517.1 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-01-10", null, "public"]
+  ]
+ },
+ "held": {
+  "verdict": "held",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 4, "computed": true, "documents": 4, "events": {"modified": 4, "renumbered": 7}, "new_versions": 4, "published_works": 4},
+  "events": [],
+  "works": [],
+  "versions": []
+ },
+ "released": {
+  "verdict": "publishable",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 4, "computed": true, "documents": 4, "events": {"modified": 4, "renumbered": 7}, "new_versions": 4, "published_works": 4},
+  "events": [
+   ["modified", "stcrt-2026-45311", "stcrt-2026-45311.3 nl", "stcrt-2026-45311.2 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-45311.3", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-03-16"}],
+   ["renumbered", "stcrt-2026-45311", "stcrt-2026-45311.3 nl", "stcrt-2026-45311.2 nl", "tekst-2-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-45311.3", "language": "nl", "number": "93", "path": "tekst-2-moved-3", "previous_number": "92", "previous_path": "tekst-2-moved-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-03-16"}],
+   ["renumbered", "stcrt-2026-45311", "stcrt-2026-45311.3 nl", "stcrt-2026-45311.2 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-45311.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-2", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-03-16"}],
+   ["modified", "stcrt-2026-90004", "stcrt-2026-90004.3 nl", "stcrt-2026-90004.2 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-90004.3", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-03-15"}],
+   ["renumbered", "stcrt-2026-90004", "stcrt-2026-90004.3 nl", "stcrt-2026-90004.2 nl", "divisie@3-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-90004.3", "language": "nl", "number": "93", "path": "divisie@3-moved-3", "previous_number": "92", "previous_path": "divisie@3-moved-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-03-15"}],
+   ["renumbered", "stcrt-2026-90004", "stcrt-2026-90004.3 nl", "stcrt-2026-90004.2 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-90004.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-2", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-03-15"}],
+   ["modified", "stb-2026-454", "stb-2026-454.3 nl", "stb-2026-454.2 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "stb-2026-454.3", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-03-11"}],
+   ["renumbered", "stb-2026-454", "stb-2026-454.3 nl", "stb-2026-454.2 nl", "tekst-2-moved-3", {"change_class": "moved", "correction": false, "expression_native_id": "stb-2026-454.3", "language": "nl", "number": "93", "path": "tekst-2-moved-3", "previous_number": "92", "previous_path": "tekst-2-moved-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-03-11"}],
+   ["renumbered", "stb-2026-454", "stb-2026-454.3 nl", "stb-2026-454.2 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "stb-2026-454.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-2", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-03-11"}],
+   ["modified", "kst-21501-02-3517", "kst-21501-02-3517.3 nl", "kst-21501-02-3517.1 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "kst-21501-02-3517.3", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-03-11"}],
+   ["renumbered", "kst-21501-02-3517", "kst-21501-02-3517.3 nl", "kst-21501-02-3517.1 nl", "new-3", {"change_class": "figures", "correction": false, "expression_native_id": "kst-21501-02-3517.3", "language": "nl", "number": "99", "path": "new-3", "previous_number": "99", "previous_path": "new-1", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-03-11"}]
+  ],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311.3 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-03-16", null, "public"],
+   ["stcrt-2026-90004.3 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2027-03-15", null, "public"],
+   ["stb-2026-454.3 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2027-03-11", null, "public"],
+   ["kst-21501-02-3517.3 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-03-11", null, "public"]
+  ]
+ },
+ "closed by the source": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "metadata_updates": 4, "published_works": 4},
+  "events": [],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311.3 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-03-16", "2028-04-19", "public"],
+   ["stcrt-2026-90004.3 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2027-03-15", "2028-04-18", "public"],
+   ["stb-2026-454.3 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2027-03-11", "2028-04-14", "public"],
+   ["kst-21501-02-3517.3 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-03-11", "2028-04-14", "public"]
+  ]
+ },
+ "starts later": {
+  "verdict": "publishable",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 4, "computed": true, "documents": 4, "events": {"modified": 4, "renumbered": 7}, "new_versions": 4, "published_works": 4},
+  "events": [
+   ["modified", "stcrt-2026-45311", "stcrt-2026-45311.10 nl", "stcrt-2026-45311.3 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-45311.10", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "stcrt-2026-45311", "stcrt-2026-45311.10 nl", "stcrt-2026-45311.3 nl", "tekst-2-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-45311.10", "language": "nl", "number": "910", "path": "tekst-2-moved-10", "previous_number": "93", "previous_path": "tekst-2-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "stcrt-2026-45311", "stcrt-2026-45311.10 nl", "stcrt-2026-45311.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-45311.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "stcrt-2026-90004", "stcrt-2026-90004.10 nl", "stcrt-2026-90004.3 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-90004.10", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "stcrt-2026-90004", "stcrt-2026-90004.10 nl", "stcrt-2026-90004.3 nl", "divisie@3-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-90004.10", "language": "nl", "number": "910", "path": "divisie@3-moved-10", "previous_number": "93", "previous_path": "divisie@3-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "stcrt-2026-90004", "stcrt-2026-90004.10 nl", "stcrt-2026-90004.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "stcrt-2026-90004.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "stb-2026-454", "stb-2026-454.10 nl", "stb-2026-454.3 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "stb-2026-454.10", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "stb-2026-454", "stb-2026-454.10 nl", "stb-2026-454.3 nl", "tekst-2-moved-10", {"change_class": "moved", "correction": false, "expression_native_id": "stb-2026-454.10", "language": "nl", "number": "910", "path": "tekst-2-moved-10", "previous_number": "93", "previous_path": "tekst-2-moved-3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-09-01"}],
+   ["renumbered", "stb-2026-454", "stb-2026-454.10 nl", "stb-2026-454.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "stb-2026-454.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}],
+   ["modified", "kst-21501-02-3517", "kst-21501-02-3517.10 nl", "kst-21501-02-3517.3 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "kst-21501-02-3517.10", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-09-01"}],
+   ["renumbered", "kst-21501-02-3517", "kst-21501-02-3517.10 nl", "kst-21501-02-3517.3 nl", "new-10", {"change_class": "figures", "correction": false, "expression_native_id": "kst-21501-02-3517.10", "language": "nl", "number": "99", "path": "new-10", "previous_number": "99", "previous_path": "new-3", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-09-01"}]
+  ],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311.10 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-09-01", null, "public"],
+   ["stcrt-2026-90004.10 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2027-09-01", null, "public"],
+   ["stb-2026-454.10 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2027-09-01", null, "public"],
+   ["kst-21501-02-3517.10 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-09-01", null, "public"]
+  ]
+ },
+ "in force before that": {
+  "verdict": "publishable",
+  "counts": {"changed": 4, "changed_share": 1.0, "changed_works": 4, "computed": true, "documents": 4, "events": {"added": 3, "modified": 4, "renumbered": 4}, "new_versions": 4, "published_works": 4},
+  "events": [
+   ["modified", "stcrt-2026-45311", "stcrt-2026-45311.11 nl", "stcrt-2026-45311 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "stcrt-2026-45311.11", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "stcrt-2026-45311", "stcrt-2026-45311.11 nl", "stcrt-2026-45311 nl", "tekst-2-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-45311.11", "language": "nl", "number": "911", "path": "tekst-2-moved-11", "previous_number": null, "previous_path": "tekst-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["added", "stcrt-2026-45311", "stcrt-2026-45311.11 nl", "stcrt-2026-45311 nl", "new-11", {"change_class": "added", "correction": false, "expression_native_id": "stcrt-2026-45311.11", "language": "nl", "number": "99", "path": "new-11", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["modified", "stcrt-2026-90004", "stcrt-2026-90004.11 nl", "stcrt-2026-90004 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "stcrt-2026-90004.11", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "stcrt-2026-90004", "stcrt-2026-90004.11 nl", "stcrt-2026-90004 nl", "divisie@3-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "stcrt-2026-90004.11", "language": "nl", "number": "911", "path": "divisie@3-moved-11", "previous_number": null, "previous_path": "divisie@3", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["added", "stcrt-2026-90004", "stcrt-2026-90004.11 nl", "stcrt-2026-90004 nl", "new-11", {"change_class": "added", "correction": false, "expression_native_id": "stcrt-2026-90004.11", "language": "nl", "number": "99", "path": "new-11", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["modified", "stb-2026-454", "stb-2026-454.11 nl", "stb-2026-454 nl", "tekst-1", {"change_class": "text", "correction": false, "expression_native_id": "stb-2026-454.11", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "stb-2026-454", "stb-2026-454.11 nl", "stb-2026-454 nl", "tekst-2-moved-11", {"change_class": "moved", "correction": false, "expression_native_id": "stb-2026-454.11", "language": "nl", "number": "911", "path": "tekst-2-moved-11", "previous_number": null, "previous_path": "tekst-2", "scope": "provision", "similarity": 1.0, "text_changed": false, "valid_from": "2027-01-10"}],
+   ["added", "stb-2026-454", "stb-2026-454.11 nl", "stb-2026-454 nl", "new-11", {"change_class": "added", "correction": false, "expression_native_id": "stb-2026-454.11", "language": "nl", "number": "99", "path": "new-11", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["modified", "kst-21501-02-3517", "kst-21501-02-3517.11 nl", "kst-21501-02-3517.1 nl", "tekst-1", {"change_class": "figures", "correction": false, "expression_native_id": "kst-21501-02-3517.11", "language": "nl", "number": null, "path": "tekst-1", "previous_number": null, "previous_path": "tekst-1", "scope": "provision", "valid_from": "2027-01-10"}],
+   ["renumbered", "kst-21501-02-3517", "kst-21501-02-3517.11 nl", "kst-21501-02-3517.1 nl", "new-11", {"change_class": "figures", "correction": false, "expression_native_id": "kst-21501-02-3517.11", "language": "nl", "number": "99", "path": "new-11", "previous_number": "99", "previous_path": "new-1", "scope": "provision", "similarity": 0.8571, "text_changed": true, "valid_from": "2027-01-10"}]
+  ],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311.11 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2027-01-10", null, "public"],
+   ["stcrt-2026-90004.11 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2027-01-10", null, "public"],
+   ["stb-2026-454.11 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2027-01-10", null, "public"],
+   ["kst-21501-02-3517.11 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2027-01-10", null, "public"]
+  ]
+ },
+ "a later one is in force": {
+  "verdict": "publishable",
+  "counts": {"computed": true, "documents": 4, "historical": 4, "published_works": 4},
+  "events": [],
+  "works": [],
+  "versions": [
+   ["stcrt-2026-45311.12 nl", "\"Regeling van de Minister van Landbouw, ... (235, 12125e7c6bae646f)", "2026-12-20", null, "public"],
+   ["stcrt-2026-90004.12 nl", "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen", "2026-12-20", null, "public"],
+   ["stb-2026-454.12 nl", "\"Besluit van 7 december 2026 tot vastste... (388, 884df9b2b458fa9c)", "2026-12-20", null, "public"],
+   ["kst-21501-02-3517.12 nl", "\"Raad Algemene Zaken en Raad Buitenlands... (216, c2793cc24bb128e4)", "2026-12-20", null, "public"]
+  ]
+ }
+}

@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py); §6.6: [copies](../tests/runs/test_collect_only.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§2.3: [classes](../tests/collectors/test_classes.py), [codes](../tests/runs/test_undeclared_codes.py); §5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [`check-texts`](../tests/runs/test_text_check.py); §6.6: [copies](../tests/runs/test_collect_only.py)); 2026-12-31 (§6.5: [the look-back](../tests/runs/test_look_back.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -72,6 +72,7 @@ read_copies = false                # true, only beside collect_only: the copies 
 first_batch = 200                  # the most public documents until the owner has released them (pipeline §2.2)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
+# provision_kinds = ["rule"]       # optional, above the first table: the kinds of provisions that parse gives (section 2.3)
 # [document_types]                 # optional: the portal's own types to ask for, and the fewest of each
 # hmrc_manual = 240                # that a whole list names (section 2.2)
 # files_of = ["hmrc_manual"]       # optional, above the first table: the types whose files are copied too (section 2.2)
@@ -79,6 +80,12 @@ refused_schema_versions = []       # versions named only to be refused: parse fa
 
 [about]                            # what the owner's dashboards say about it (section 2.1)
 # ... name, country, holds, description, publisher, languages, website, [about.types]
+
+[classes]                          # the class of each type of [about.types] (section 2.3)
+wet = "legislation"
+
+# [extents]                        # optional: the parts of the country where a text can apply (section 2.3)
+# XX-N = "The north"
 
 [endpoints]                        # named URLs; collectors use config.endpoint("sru")
 sru = "https://zoekservice.overheid.nl/sru/Search"
@@ -173,6 +180,29 @@ All three are optional, and only a collector that reads them has any use for the
   not ask for it, counts it in the run's `skipped`, and names it with its reason in every run's log. In a copy of everything `uk_govuk` also
   warns about an address that matched nothing, such as one with a typing error.
 
+### 2.3 Classes, extents and kinds of provisions
+
+Three words that clients can filter on. What a source does not say stays empty.
+
+- **`[classes]`** gives each type of `[about.types]` its class: `legislation`, `regulator_rules`, `guidance` or
+  `publication`. Each source that publishes needs it. When a type mixes two, the source's own label on the document decides:
+
+  ```toml
+  [classes]
+  staatsblad = "legislation"
+  staatscourant = { label = ["document_types", "OVERHEIDop.Rubriek"], starts_with = "algemeen verbindend voorschrift", then = "legislation", otherwise = "publication" }
+  ```
+
+  `label` is a place in the work's `metadata`. A document without the label is `otherwise`. The class is not stored
+  (`lawc.collectors.classes`), so another rule here holds for every document at once, and no event tells it.
+- **`[extents]`** lists the parts of the country that the source names, each code with its name. Use ISO 3166-2 codes
+  where they exist.
+- **`provision_kinds`** lists the kinds that the reader gives to provisions: `rule`, `guidance`, `evidential_provision`
+  and `other`. It stands above the first table of the file. Leave it out when a document is of one kind: its class says it.
+
+A document with a code or a kind that is not declared here is not published. The run counts it as a failure
+of `parse`, and names it.
+
 ## 3. The collector contract
 
 A collector subclasses `BaseCollector`, gets its `SourceConfig` as `self.config` and a
@@ -252,6 +282,23 @@ the provisions in document order (path, number, heading, text; paths unique). It
 validators reject intervals that end before they start and timestamps without a
 timezone. `unstated` names what the source's answer left out, for a source whose answers
 are incomplete for a time ([pipeline §3](pipeline.md#3-publishing-a-staged-document)).
+
+Some fields are only for a source that says them. Leave them out otherwise:
+
+| Field | On | Holds |
+| --- | --- | --- |
+| `extent` | expression, provision | the codes of `[extents]` where the text applies; on a provision only when it differs from the version's |
+| `source_changed_on` | expression, provision | the source's own date of last change |
+| `state`, `state_since` | expression | the source's mark on the whole version (`no_longer_current`), and its date |
+| `state` | provision | `not_in_force`: the source shows a provision that does not hold |
+| `kind` | provision | one of `provision_kinds` |
+| `page_url` | expression | the official page, for people |
+| `first_seen` | expression | true for a source that publishes only its current text, without dates of its own |
+
+With `first_seen`, `valid_from` is the day of retrieval in the source's time zone, `source_declared` is false and there
+is no `valid_to`: publishing keeps the first day and sets the ends. The `native_id` has to change with the source's content
+(its date of last change and a short code of that content, never of our text), and holds no `~`.
+
 `parse` raises `ParseError` for a file it cannot read.
 
 ## 4. Golden fixtures and replay
@@ -314,9 +361,11 @@ with JSON files and `page_source` with web pages. A source passes when:
    hand, because the day of a version can come from it (section 5.1);
 9. it has its list of marks, its second reading and its hard cases, and the count of the marks and the
    second reading notice a broken file (section 5.1);
-10. once it is enabled, the word `TODO` is nowhere in its `source.toml`, not in a comment either.
+10. once it is enabled, the word `TODO` is nowhere in its `source.toml`, not in a comment either;
+11. each extent and each kind of provision in a fixture is declared in `source.toml` (section 2.3);
+12. a `first_seen` version in a fixture starts on the day of its retrieval, in the source's time zone.
 
-Checks 4, 5, 7 and 9 need a reader, so a source with `collect_only = true` passes without them until it has
+Checks 4, 5, 7, 9, 11 and 12 need a reader, so a source with `collect_only = true` passes without them until it has
 `read_copies = true`. The others stay. A source with `enabled = false` is free of check 10 only: a run by hand publishes too.
 
 `lawc new-source <key>` copies `_template` into a new package that passes them all. Each `TODO` in it is for
@@ -943,11 +992,17 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
 - **Checked first.** Each document must be published, in one work and not withdrawn, and have
   stored metadata of its time (below). Otherwise the command exits `2`, names the documents and
   writes nothing.
-- **Only the text changes.** The provisions come from the parser, with the list of those that a
+- **Only the text changes.** The provisions come from the parser, each with its kind, extent, date and
+  state, and with the list of those that a
   later act deleted (`deleted` in the expression's metadata, `eu_cellar`). Every other field of the
   document and its work keeps its published value, and no alias is added. Where the parser reads
   such a field differently, the difference is counted and named (`kept`, `kept_in`): a title
   that a parser fix would change needs another way. Aliases are not compared.
+- **A version with a number of ours**, `<id>~2` ([pipeline §3](pipeline.md#3-publishing-a-staged-document)): name it as it
+  is published. Its collector and its stored metadata know it under the source's own id. Its dates are ours, so they are
+  kept and are not counted as a difference. The second reading writes its row under the source's id too, and publishing
+  puts the published one in it.
+- **No `state_changed`.** A correction keeps the state of the version.
 - **The metadata.** The parser needs the source's metadata of the work, and the published rows
   hold only a part of it. The source's last answer to each question is stored, so each document
   is read with the newest answer that was stored before the run that published it had finished.

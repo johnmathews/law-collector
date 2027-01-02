@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([reader](../tests/pipeline/test_read_again.py), [first batch](../tests/pipeline/test_first_batch.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([state](../tests/pipeline/test_apply_state.py), [first seen](../tests/pipeline/test_apply_first_seen.py), [reader](../tests/pipeline/test_read_again.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -209,8 +209,8 @@ documents, and `hold_rule`. So a run is `held` only when no health check failed.
 these rules alone. A provider that raises, or a staged item that cannot be applied,
 fails closed: the run is `quarantined` and the reason names the error.
 
-`run.verdict`, `run.verdict_reason`, `run.changed_count` (changed documents plus
-withdrawals applied) and
+`run.verdict`, `run.verdict_reason`, `run.changed_count` (documents that changed in text or in
+state, plus withdrawals applied) and
 `run.stats["publish"]` (the change summary) are written for every verdict, so a held
 run shows what it would change. `run.stats["publish"]["computed"]` says whether the
 summary covers the whole run. It is `false` for a run that was not applied, whose
@@ -285,7 +285,7 @@ and never recreates them.
 | belongs to a withdrawn work, or is itself withdrawn, in any other case | skipped (`skipped_withdrawn`) |
 | matches a stored one that was retrieved later than this copy, or, in a correction ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)), one that a later run wrote | skipped (`stale`): an older observation never overwrites a newer one |
 | matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
-| matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
+| matches a stored one, same provisions, other metadata or order, or another kind, extent, date or state of a provision | updated in place, no new expression (`metadata_updates`), and no event unless the version's own state changed (below) |
 | matches a stored one, different provisions | corrected in place: links rewritten, metadata updated, provision events with `correction: true` |
 | is new; a visible expression in its language starts later and is in force on the run's date | inserted as history, no event (`historical`) |
 | is new; its predecessor has the same `valid_from`, is new in this run too, and was retrieved after this copy | inserted as history, no event (`historical`) |
@@ -310,7 +310,8 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   which file it came from, `retrieved_at` included. So a newer text still replaces it, whenever it is
   published. `kept_texts` names up to 1,000 such documents, for the look-back. An end that does not fit the final start is not stored. The price: a value that the source really takes away stays until a
   person removes it. The other sources name nothing, so there a missing value is removed.
-- **Matching.** By `(work, language, native_id)`. An expression without a native id
+- **Matching.** By `(work, language, native_id)`, and for a `first_seen` text also by the time of the
+  reading (below). An expression without a native id
   is matched by `(work, language, valid_from)`, so collectors should set version ids.
 - **Predecessor.** The visible expression of the work in the same language with the
   latest `valid_from` on or before the new one's, then the latest `observed_at`, then
@@ -361,13 +362,42 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   first, its pending events and counts are dropped when the newer one arrives, and the
   newer one is diffed against what the older one was diffed against (or is the work's
   `added`, for a new work).
+- **The source's mark on a version** (`state`, W10), such as `no_longer_current`. One `state_changed`
+  event tells that a published version got another state in place, also one that is not the newest,
+  or that a new current version has another state than the version before it. The latter follows
+  the new version's provision events, and is taken back and made again with them. The work counts for the
+  hold rule, so a fault that marks a whole source is held. There is no such event for a first
+  version (its `added` says the state), for history, in a correction
+  ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)),
+  for another `state_since` alone, or when the file is the one we had: then only our reader changed.
+- **A source that publishes only its current text** (`first_seen`, W10; `lawc.pipeline.first_seen`).
+  Publishing dates its versions. A version starts on the day on which it was first read, and keeps
+  that start. A new one ends every earlier version of the language that is still open then.
+  Two versions of one day are both open until a version of a later day ends them; reads give the one
+  observed last. A copy that is published late gets its end as well: the start of the next version. It is then
+  history without an event, also when its run waited and no later version was public on the day of that run, and
+  when the later version is hidden.
+  - **A text that comes back is a new version.** The source gives A, B and A again. The second A has
+    the id of the first, so publishing adds a number: `<id>~2`, then `~3`. The feed tells it as
+    a change from B. A reading belongs to the version of its own time, found by `observed_at` and
+    `retrieved_at`, never by its id alone.
+  - **An outdated copy is `stale`**: one from between two readings of a single version, and one with the text
+    of the version that follows it.
+  - **A text that was taken down stays down.** It is `skipped_withdrawn` and gets no number. When the source
+    goes back to it, the version before it ends on that day, and nothing is in force until the source shows
+    another text. That one is a new version, also with a text that was there before. A reading of a taken-down text
+    that comes before a held run is released leaves no trace, so the released text is in force until the next reading.
+  - **A text that the source withdrew and shows again** is a new version too (`<id>~2`), with an `added` event.
+    A version of a source with its own dates stays hidden then, until the whole document is withdrawn and returns.
+  - **The run of a version is the last one that read it.** A run that only ends it does not count as one. So a
+    correction that waited still applies, and it keeps the end that the version has by now.
 - **Metadata in place.** Dates (a `valid_to` the source closed later, W7), title,
   provenance and `run_id` are updated on the existing row. `observed_at` keeps the
   first observation, and `retrieved_at` the latest: a byte-identical copy moves it on,
   so a later stale check or withdrawal (section 7) knows the source still served the
-  text. Validity changes emit no event: an event means the text changed. So does a new
-  order of the same provisions (same paths, same text): the links are rewritten and no
-  provision changed.
+  text. Validity changes emit no event: an event means that the text changed, or the source's mark
+  on it. A new order of the same provisions (same paths, same text) emits none either, nor does another
+  kind, extent, date or state of a provision: the links are rewritten and no provision changed.
 - **Provenance.** Every expression stores `source_url`, `retrieved_at`, `raw_sha256`
   (the staged raw snapshot), `authoritative`, `authentic_url`, `source_format`,
   `schema_version`, `run_id` and the source's extra fields in `source_metadata`. A new
@@ -454,6 +484,7 @@ belongs to a work, and `run_id` is the publishing run (NULL for an owner's taked
 | `renumbered` | `provision` | the new expression / its predecessor | the provision at the new path (the same one for a renumbering in place), its version, and the previous version at the old path |
 | `removed` | `provision` | the new expression / its predecessor | the old provision; previous version only |
 | `withdrawn` | `work` or `expression` | the withdrawn expression, or NULL for a work / NULL | NULL |
+| `state_changed` | `expression`: the source's mark on a version came, changed or went (section 3) | the version / the version before it, or the same one when it was marked in place | NULL |
 
 In a correction, `previous_expression_id` equals `expression_id`. `details` (JSON)
 holds what the columns do not:
@@ -463,6 +494,10 @@ holds what the columns do not:
 | `scope` | every event | `work`, `expression` or `provision` |
 | `language`, `valid_from` | all but `withdrawn` of a work | the expression's language and validity start (ISO date) |
 | `expression_native_id` | all but `withdrawn` | the source's version id of the new expression, or null |
+| `state`, `state_since` | every event of a version | the source's mark on the version and its date, as they were when the event was written; absent without one |
+| `page_url` | the same events, but not `withdrawn` | the official page of the version, as it was when the event was written; absent without one |
+| `state_before`, `state_after` | `state_changed` | the two states; null for none |
+| `provision_kind` | provision events | the kind of the provision, such as `rule` or `guidance` (the old one for `removed`); absent when the source gives none |
 | `provisions` | `added` of scope work or expression | how many provisions the expression has |
 | `path`, `number` | provision events | the provision's path and number (the old ones for `removed`) |
 | `previous_path`, `previous_number` | `modified`, `renumbered` | the old path and number (`previous_path` equals `path` for a renumbering in place) |
@@ -474,7 +509,7 @@ holds what the columns do not:
 | `restored` | `added` of a restored work | true; absent from every other event |
 
 Events are written in staged order: per document, the removed provisions in their old order,
-then the new text's in document order. `lawc_pipeline_change_events_total{source,
+then the new text's in document order, and then `state_changed`. `lawc_pipeline_change_events_total{source,
 kind}` counts them and `lawc_pipeline_verdicts_total{source, verdict}` counts judged runs.
 
 ### 6.1 The class of a change
@@ -725,6 +760,17 @@ publishes (W26) on 2026-12-16:
   (`tests/e2e/test_restore_withdrawn.py`): the real nl_op collector and the health
   evaluator on a `Verwijderd` whose XML answers 404, then the `Toegevoegd` of the same
   day: withdrawn, collected again, restored and served, and after a takedown never again
+
+- state, kinds and extents (section 3, 2027-01-02, `test_apply_state.py`): a mark and its end tell one
+  event each, and a second reading none; none for a first version, history, a correction or the same file; three
+  versions of one run in all six staged orders; a whole source that is marked at once is held; each other
+  field is written without an event
+- a source with only its current text (section 3, 2027-01-02, `test_apply_first_seen.py`): starts and ends; A, B and A on one
+  day, in one run, and seven times over; an id of the source that ends in `.2`; late and outdated copies; takedowns and
+  restores; a held version and a correction that are released after a later version
+- the sources of before W10 (2027-01-02, `test_published_as_before.py`): twelve golden documents through fourteen steps, from
+  a first publish to a version that a later one already follows, give the events, works, versions and counts that the release
+  before W10 gave
 
 - the first batch of a new source (section 2.2, 2027-01-01): what counts, a run over the limit held and refused by
   `lawc release`, a run judged before another published, two publishes at once, a publish and a release that died, a
