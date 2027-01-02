@@ -116,7 +116,8 @@ What follows from the first rule:
 - more than 20 documents of a type, and more than half of it, have no text. `hmrc_manual` and `manual` are not judged: their text is in their sections;
 - more than 20 documents or attachments cannot be asked: the address is missing or wrong, the attachment is of an unknown type, or a
   consultation, statutory guidance, regulation, detailed guide or `manual_section` has no list of attachments. On 1 January 2027 all
-  looked at had one, 22 of 30 detailed guides an empty one;
+  looked at had one, 22 of 30 detailed guides an empty one. An attachment without a type is a file when its format is not a web page:
+  CMA cases of 2015 name their PDF files so, and three of them had 26 in the first copy;
 - a copy that asked every document has fewer than 2,000 attachments that are pages (`html_publication`);
 - the files have a gap (§5).
 
@@ -242,7 +243,8 @@ docker compose -f compose.prod.yml run --detach --name lawc-first-copy worker ru
 
 The steps around it are in [operations §2.4](../operations.md#24-a-source-that-only-keeps-copies). With `files_of` in force this copy has the files too.
 
-**All files in one go,** for documents that an earlier copy has without them: after the first copy, and after each type that is added to `files_of`.
+**All files in one go,** for documents that an earlier copy has without them: after a complete first copy, and after each type that is added to `files_of`.
+A first copy that is not complete needs no run of its own: going on from it with `--reuse-run N` asks for the files of every document that it has.
 
 ```bash
 docker compose -f compose.prod.yml run --detach --name lawc-files worker run uk_govuk --route files

@@ -290,7 +290,7 @@ class GovUkCollector(CollectorWithoutReader):
             self._cannot_ask(f"the attachments of {path}, which names none")
         for each in _attachments(item):
             attachment = each if isinstance(each, dict) else {}
-            if (what := attachment.get("attachment_type")) in NO_PAGE:
+            if (what := _type_of(attachment)) in NO_PAGE:
                 continue
             address = _path(attachment.get("url")) if what == PAGE_KIND else None
             if address is not None:
@@ -814,7 +814,16 @@ def _attachments(item: dict[str, Any]) -> list[Any]:
 def _of_kind(item: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     """`PAGE_KIND` is a page of its own, `FILE` a file to download."""
     listed = (each for each in _attachments(item) if isinstance(each, dict))
-    return [each for each in listed if each.get("attachment_type") == kind]
+    return [each for each in listed if _type_of(each) == kind]
+
+
+def _type_of(attachment: dict[str, Any]) -> object:
+    """The type of an attachment. CMA cases of 2015 name files without one: there the format says
+    that it is no page. Without a format too it stays unknown."""
+    named, form = attachment.get("attachment_type"), attachment.get("content_type")
+    if named is None and isinstance(form, str) and form and "html" not in form.lower():
+        return FILE
+    return named
 
 
 def _path(address: object) -> str | None:

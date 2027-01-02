@@ -1288,6 +1288,8 @@ async def test_an_attachment_of_an_attachment_and_one_with_a_whole_address(
         html("https://example.org/page"),
         html(PAGE) | {"attachment_type": "HtmlAttachment"},
         html(PAGE) | {"attachment_type": None},
+        html(PAGE) | {"attachment_type": None, "content_type": "text/html"},
+        html(PAGE) | {"attachment_type": None, "content_type": 7},
         {"title": "x"},
         "x",
     ],
@@ -1309,6 +1311,29 @@ async def test_many_attachments_that_cannot_be_asked_are_a_gap(
     assert (await stats(env, outcome))["skipped"] == {"no address that can be asked": parents}
     if not outcome.complete:
         assert reasons(outcome).startswith("21 documents or attachments cannot be asked: ")
+
+
+async def test_an_old_file_that_is_not_called_one_is_a_file(
+    env: RunEnvironment, govuk: RegisteredSource, api: GovUk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """CMA cases of 2015 name their files without an `attachment_type`. Three of them had 26, which
+    called the first copy incomplete while no page was missing."""
+    old = {
+        "content_id": "89574604-47f2-43ee-9284-779510f5057e",
+        "content_type": "application/pdf",
+        "created_at": "2015-03-23T15:12:50Z",
+        "title": "Notice of appeal",
+        "updated_at": "2015-12-15T16:59:04Z",
+        "url": "https://assets.digital.cabinet-office.gov.uk/media/55102d72ed915d1424000016/"
+        "British_Gas_Trading_Ltd_notice_of_appeal.pdf",
+    }
+    api.add("/cma-cases/old", "cma_case", attachments=[old] * 26)
+    outcome = await collect(env, with_types(govuk, cma_case=1))
+    assert outcome.complete, outcome.copies["why"]
+    assert "cannot be asked" not in caplog.text
+    counted = (await stats(env, outcome))["counted"]["cma_case"]
+    assert (counted["files"], counted["only_files"]) == (26, 1)
+    assert counted["formats"] == {"application/pdf": 26}
 
 
 LEAVES = [

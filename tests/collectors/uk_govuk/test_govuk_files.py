@@ -859,6 +859,23 @@ async def test_all_files_come_in_one_go_after_a_first_copy_without_them(
     assert later.order == [MANUAL]
 
 
+async def test_a_first_copy_that_goes_on_with_files_asks_only_for_what_it_lacks(
+    env: RunEnvironment, govuk: RegisteredSource, filing: RegisteredSource, library: GovUk
+) -> None:
+    """The first copy began before files were copied, and ended incomplete. Going on from it gets
+    the files of the documents that it has, so the route `files` has nothing left to do."""
+    library.answers[SECTIONS[1]] = httpx2.Response(500)
+    first = await collect(env, govuk)
+    assert not first.complete
+    assert library.files_asked == []
+    library.answers.clear()
+    again(library)
+
+    on = await collect(env, filing, reuse_run=first.run.run_id)
+    assert on.complete, on.copies["why"]
+    assert library.order == [SECTIONS[1], TOWING, OLD_CODE, RULE_1, RULE_2]
+
+
 async def test_the_attached_pages_are_judged_in_a_copy_of_everything_and_not_in_the_one_go_copy(
     env: RunEnvironment, filing: RegisteredSource, library: GovUk
 ) -> None:
