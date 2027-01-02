@@ -146,6 +146,7 @@ def watch_out(watch: WatchRow, public_key: str) -> Watch:
         description=watch.description,
         jurisdiction=watch.jurisdiction,
         source=watch.source_key,
+        class_=watch.work_class,
         type=watch.work_type,
         work_ids=list(watch.work_ids) if watch.work_ids is not None else None,
         status=watch.status,

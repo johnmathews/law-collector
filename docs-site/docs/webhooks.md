@@ -16,7 +16,7 @@ The answer is `201` with the watch:
 
 ```json
 {"id": 3, "url": "https://<your-receiver>/law", "description": "rent law",
- "jurisdiction": "NL", "source": null, "type": "wet", "work_ids": null,
+ "jurisdiction": "NL", "source": null, "class": null, "type": "wet", "work_ids": null,
  "status": "active", "disabled_at": null, "disabled_reason": null,
  "consecutive_failures": 0, "paused_until": null,
  "created_at": "2026-12-14T17:00:00Z", "last_delivered_at": null,
@@ -27,9 +27,12 @@ The answer is `201` with the watch:
 
 - **Store `endpoint_id` and `public_key`.** You need both to verify each delivery
   (section 3). `GET /v1/watches/<watch-id>` shows them again.
-- **The filters** are optional and combine with AND: `jurisdiction`, `source`, `type`
-  (a work type as the source names it) and `work_ids` (1 to 100 work ids, which
-  `GET /v1/resolve` finds). A watch without filters gets every event.
+- **The filters** are optional and combine with AND: `jurisdiction`, `source`, `class`
+  (`legislation`, `regulator_rules`, `guidance` or `publication`), `type` (a work type as
+  the source names it) and `work_ids` (1 to 100 work ids, which `GET /v1/resolve` finds).
+  A watch without filters gets every event.
+- **A document's [class](versions.md#9-what-a-text-is-class-and-kind) can change** without
+  an event, so a watch on a class can start or stop matching it.
 - **The URL** must be `https://` on a public host name or address. Addresses in private
   networks are refused.
 - **`starts_after`** is a change-feed cursor. The watch is sent every matching event
@@ -50,7 +53,8 @@ webhook-signature: v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5...
 ```
 
 - `type` is `change.` plus the event's kind: `added`, `modified`, `removed`,
-  `renumbered` or `withdrawn`.
+  `renumbered`, `withdrawn` or `state_changed`. New kinds can be added: answer `2xx` to
+  one you do not know, and ignore it.
 - `data` is the event exactly as `GET /v1/changes` serves it, with its
   [`change_class`](changes.md#what-kind-of-change-it-is). Its `cursor` resumes the
   feed right after it.

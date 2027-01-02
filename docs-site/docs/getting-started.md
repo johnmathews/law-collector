@@ -29,6 +29,7 @@ curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/sources"
   "data": [
     {"key": "nl_bwb", "name": "Basiswettenbestand (BWB)", "jurisdiction": "NL",
      "description": "Dutch consolidated legislation: acts, decrees, regulations and treaties, every version.",
+     "extents": [],
      "licence": {"name": "CC0 1.0 Universal (legislation carries no copyright: Auteurswet article 11)",
                  "url": "https://creativecommons.org/publicdomain/zero/1.0/"},
      "attribution": "Bron: Basiswettenbestand, wetten.overheid.nl",
@@ -51,8 +52,8 @@ curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/resolve?id=BWBR003979
 ```json
 {
   "data": [
-    {"work": {"id": 1, "source": "nl_bwb", "jurisdiction": "NL", "type": "ministeriele-regeling",
-              "native_id": "BWBR0039792", "url": "/v1/works/1"},
+    {"work": {"id": 1, "source": "nl_bwb", "jurisdiction": "NL", "class": "legislation",
+              "type": "ministeriele-regeling", "native_id": "BWBR0039792", "url": "/v1/works/1"},
      "version": {"id": 3, "title": "Regeling vergoedingen militairen DSI", "valid_from": "2026-12-05"},
      "unapplied_effects": [], "missing_versions": []}
   ]
@@ -60,7 +61,9 @@ curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/resolve?id=BWBR003979
 ```
 
 The match is exact and case-sensitive. To search by title words instead, use
-`GET /v1/works?q=`, and for the text of provisions, `GET /v1/search?q=`.
+`GET /v1/works?q=`, and for the text of provisions, `GET /v1/search?q=`. Both take
+`class=legislation` to leave everything else out
+([what a text is](versions.md#9-what-a-text-is-class-and-kind)).
 
 ## 4. Read the law as of a date
 

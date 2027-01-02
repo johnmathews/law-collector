@@ -1,0 +1,877 @@
+{
+ "/v1/sources": {
+  "data": [
+   {
+    "key": "nl_bwb",
+    "name": "Basiswettenbestand (BWB)",
+    "jurisdiction": "NL",
+    "description": "Dutch consolidated legislation: acts, decrees, regulations and treaties, every version.",
+    "enabled": true,
+    "licence": {
+     "name": "CC0 1.0 Universal (legislation carries no copyright: Auteurswet article 11)",
+     "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "attribution": "Bron: Basiswettenbestand, wetten.overheid.nl",
+    "status_url": "/v1/sources/nl_bwb/status"
+   },
+   {
+    "key": "nl_op",
+    "name": "Officiële publicaties: national gazettes and parliamentary papers",
+    "jurisdiction": "NL",
+    "description": "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handelingen and Kamervragen of the Tweede Kamer.",
+    "enabled": true,
+    "licence": {
+     "name": "CC0 1.0 Universal (official publications carry no copyright: Auteurswet article 11)",
+     "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "attribution": "Bron: officielebekendmakingen.nl",
+    "status_url": "/v1/sources/nl_op/status"
+   },
+   {
+    "key": "toy_source",
+    "name": "Toy source",
+    "jurisdiction": "XX",
+    "description": "A tiny JSON API used by the framework's own tests.",
+    "enabled": false,
+    "licence": {
+     "name": "CC0 1.0",
+     "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "attribution": "Toy data, no attribution needed.",
+    "status_url": "/v1/sources/toy_source/status"
+   }
+  ]
+ },
+ "/v1/resolve?id=A": {
+  "data": [
+   {
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "identifiers": [],
+     "languages": [
+      "nl"
+     ],
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 3,
+     "native_id": "A@2",
+     "language": "nl",
+     "title": "Wet A",
+     "valid_from": "2026-07-01",
+     "valid_to": null,
+     "efficacy_from": null,
+     "efficacy_to": null,
+     "published_on": null,
+     "gazette_ref": null,
+     "observed_at": "2026-12-14T09:00:00Z",
+     "source_declared": true,
+     "provenance": {
+      "source": "toy_source",
+      "source_url": "https://toy.example.test/docs/A.json",
+      "retrieved_at": "2026-12-14T09:00:00Z",
+      "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+      "licence": {
+       "name": "CC0 1.0",
+       "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "attribution": "Toy data, no attribution needed.",
+      "authoritative": false,
+      "authentic_url": null,
+      "integrity": "none"
+     }
+    },
+    "unapplied_effects": [],
+    "missing_versions": []
+   }
+  ]
+ },
+ "/v1/works": {
+  "data": [
+   {
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "identifiers": [],
+     "languages": [
+      "nl"
+     ],
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 3,
+     "native_id": "A@2",
+     "language": "nl",
+     "title": "Wet A",
+     "valid_from": "2026-07-01",
+     "valid_to": null,
+     "efficacy_from": null,
+     "efficacy_to": null,
+     "published_on": null,
+     "gazette_ref": null,
+     "observed_at": "2026-12-14T09:00:00Z",
+     "source_declared": true,
+     "provenance": {
+      "source": "toy_source",
+      "source_url": "https://toy.example.test/docs/A.json",
+      "retrieved_at": "2026-12-14T09:00:00Z",
+      "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+      "licence": {
+       "name": "CC0 1.0",
+       "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "attribution": "Toy data, no attribution needed.",
+      "authoritative": false,
+      "authentic_url": null,
+      "integrity": "none"
+     }
+    },
+    "unapplied_effects": [],
+    "missing_versions": []
+   },
+   {
+    "work": {
+     "id": 3,
+     "source": "nl_op",
+     "jurisdiction": "NL",
+     "type": "kamerstuk",
+     "native_id": "kst-21501-02-3517",
+     "identifiers": [
+      {
+       "scheme": "kamerstuk",
+       "value": "21501-02-3517"
+      },
+      {
+       "scheme": "op",
+       "value": "kst-21501-02-3517"
+      }
+     ],
+     "languages": [
+      "nl"
+     ],
+     "url": "/v1/works/3"
+    },
+    "version": {
+     "id": 4,
+     "native_id": "kst-21501-02-3517",
+     "language": "nl",
+     "title": "Raad Algemene Zaken en Raad Buitenlandse Zaken; Motie; Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat",
+     "valid_from": "2026-12-11",
+     "valid_to": null,
+     "efficacy_from": null,
+     "efficacy_to": null,
+     "published_on": "2026-12-11",
+     "gazette_ref": "kst-21501-02-3517",
+     "observed_at": "2026-12-14T16:07:52.978452Z",
+     "source_declared": false,
+     "provenance": {
+      "source": "nl_op",
+      "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/21501-02/kst-21501-02-3517/1/xml/kst-21501-02-3517.xml",
+      "retrieved_at": "2026-12-14T16:07:52.978452Z",
+      "sha256": "586b6c11d6ab399ab51f8f6a810391c8c2e6b68a27eda0c85190abba80515499",
+      "licence": {
+       "name": "CC0 1.0 Universal (official publications carry no copyright: Auteurswet article 11)",
+       "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "attribution": "Bron: officielebekendmakingen.nl",
+      "authoritative": false,
+      "authentic_url": "https://zoek.officielebekendmakingen.nl/kst-21501-02-3517.html",
+      "integrity": "none"
+     }
+    },
+    "unapplied_effects": [],
+    "missing_versions": []
+   }
+  ],
+  "has_more": false,
+  "next_cursor": null
+ },
+ "/v1/works?in_force_on=2026-03-01&lang=nl&q=wet": {
+  "data": [
+   {
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "identifiers": [],
+     "languages": [
+      "nl"
+     ],
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 1,
+     "native_id": "A@1",
+     "language": "nl",
+     "title": "Wet A",
+     "valid_from": "2026-01-01",
+     "valid_to": null,
+     "efficacy_from": null,
+     "efficacy_to": null,
+     "published_on": null,
+     "gazette_ref": null,
+     "observed_at": "2026-12-14T09:00:00Z",
+     "source_declared": true,
+     "provenance": {
+      "source": "toy_source",
+      "source_url": "https://toy.example.test/docs/A.json",
+      "retrieved_at": "2026-12-14T09:00:00Z",
+      "sha256": "f0261856fc298cf1bf8f89c19e0f18d0cc72b431afe4b13ad99acdd060c0e0ee",
+      "licence": {
+       "name": "CC0 1.0",
+       "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "attribution": "Toy data, no attribution needed.",
+      "authoritative": false,
+      "authentic_url": null,
+      "integrity": "none"
+     }
+    },
+    "unapplied_effects": [],
+    "missing_versions": []
+   }
+  ],
+  "has_more": false,
+  "next_cursor": null
+ },
+ "/v1/works/{A}": {
+  "work": {
+   "id": 1,
+   "source": "toy_source",
+   "jurisdiction": "XX",
+   "type": "act",
+   "native_id": "A",
+   "identifiers": [],
+   "languages": [
+    "nl"
+   ],
+   "url": "/v1/works/1"
+  },
+  "as_of": "2026-12-14",
+  "language": "nl",
+  "version": {
+   "id": 3,
+   "native_id": "A@2",
+   "language": "nl",
+   "title": "Wet A",
+   "valid_from": "2026-07-01",
+   "valid_to": null,
+   "efficacy_from": null,
+   "efficacy_to": null,
+   "published_on": null,
+   "gazette_ref": null,
+   "observed_at": "2026-12-14T09:00:00Z",
+   "source_declared": true,
+   "provenance": {
+    "source": "toy_source",
+    "source_url": "https://toy.example.test/docs/A.json",
+    "retrieved_at": "2026-12-14T09:00:00Z",
+    "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+    "licence": {
+     "name": "CC0 1.0",
+     "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "attribution": "Toy data, no attribution needed.",
+    "authoritative": false,
+    "authentic_url": null,
+    "integrity": "none"
+   }
+  },
+  "provisions": [
+   {
+    "path": "art1",
+    "number": "1",
+    "heading": "Vorm",
+    "text": "De huurovereenkomst is mondeling.",
+    "sha256": "12e548b1cf19e9a68c90f18d09a798faa6718198a9d73eb5e9caff75eb545d5c",
+    "deleted_by": null
+   },
+   {
+    "path": "art3",
+    "number": "3",
+    "heading": null,
+    "text": "De boete is € 100.",
+    "sha256": "fd0db15f380ea8be70283fb446dc1be0ffb698c550113b123c4ed0fe8cd05b6f",
+    "deleted_by": null
+   }
+  ],
+  "unapplied_effects": [],
+  "missing_versions": []
+ },
+ "/v1/works/{A}/versions": {
+  "work": {
+   "id": 1,
+   "source": "toy_source",
+   "jurisdiction": "XX",
+   "type": "act",
+   "native_id": "A",
+   "identifiers": [],
+   "languages": [
+    "nl"
+   ],
+   "url": "/v1/works/1"
+  },
+  "data": [
+   {
+    "id": 1,
+    "native_id": "A@1",
+    "language": "nl",
+    "title": "Wet A",
+    "valid_from": "2026-01-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "observed_at": "2026-12-14T09:00:00Z",
+    "source_declared": true,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "f0261856fc298cf1bf8f89c19e0f18d0cc72b431afe4b13ad99acdd060c0e0ee",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   },
+   {
+    "id": 3,
+    "native_id": "A@2",
+    "language": "nl",
+    "title": "Wet A",
+    "valid_from": "2026-07-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "observed_at": "2026-12-14T09:00:00Z",
+    "source_declared": true,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   }
+  ],
+  "unapplied_effects": [],
+  "missing_versions": []
+ },
+ "/v1/works/{A}/provisions/art1": {
+  "work": {
+   "id": 1,
+   "source": "toy_source",
+   "jurisdiction": "XX",
+   "type": "act",
+   "native_id": "A",
+   "identifiers": [],
+   "languages": [
+    "nl"
+   ],
+   "url": "/v1/works/1"
+  },
+  "as_of": "2026-12-14",
+  "language": "nl",
+  "version": {
+   "id": 3,
+   "native_id": "A@2",
+   "language": "nl",
+   "title": "Wet A",
+   "valid_from": "2026-07-01",
+   "valid_to": null,
+   "efficacy_from": null,
+   "efficacy_to": null,
+   "published_on": null,
+   "gazette_ref": null,
+   "observed_at": "2026-12-14T09:00:00Z",
+   "source_declared": true,
+   "provenance": {
+    "source": "toy_source",
+    "source_url": "https://toy.example.test/docs/A.json",
+    "retrieved_at": "2026-12-14T09:00:00Z",
+    "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+    "licence": {
+     "name": "CC0 1.0",
+     "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "attribution": "Toy data, no attribution needed.",
+    "authoritative": false,
+    "authentic_url": null,
+    "integrity": "none"
+   }
+  },
+  "provision": {
+   "path": "art1",
+   "number": "1",
+   "heading": "Vorm",
+   "text": "De huurovereenkomst is mondeling.",
+   "sha256": "12e548b1cf19e9a68c90f18d09a798faa6718198a9d73eb5e9caff75eb545d5c",
+   "deleted_by": null
+  },
+  "unapplied_effects": [],
+  "missing_versions": []
+ },
+ "/v1/works/{A}/diff?from=2026-03-01&to=2026-08-01": {
+  "work": {
+   "id": 1,
+   "source": "toy_source",
+   "jurisdiction": "XX",
+   "type": "act",
+   "native_id": "A",
+   "identifiers": [],
+   "languages": [
+    "nl"
+   ],
+   "url": "/v1/works/1"
+  },
+  "language": "nl",
+  "from": {
+   "as_of": "2026-03-01",
+   "version": {
+    "id": 1,
+    "native_id": "A@1",
+    "language": "nl",
+    "title": "Wet A",
+    "valid_from": "2026-01-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "observed_at": "2026-12-14T09:00:00Z",
+    "source_declared": true,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "f0261856fc298cf1bf8f89c19e0f18d0cc72b431afe4b13ad99acdd060c0e0ee",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   }
+  },
+  "to": {
+   "as_of": "2026-08-01",
+   "version": {
+    "id": 3,
+    "native_id": "A@2",
+    "language": "nl",
+    "title": "Wet A",
+    "valid_from": "2026-07-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "observed_at": "2026-12-14T09:00:00Z",
+    "source_declared": true,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   }
+  },
+  "summary": {
+   "added": 0,
+   "removed": 0,
+   "modified": 1,
+   "renumbered": 1,
+   "unchanged": 0
+  },
+  "redline": "fine",
+  "changes": [
+   {
+    "kind": "modified",
+    "path": "art1",
+    "previous_path": "art1",
+    "number": "1",
+    "previous_number": "1",
+    "heading": "Vorm",
+    "previous_heading": "Vorm",
+    "text": "De huurovereenkomst is mondeling.",
+    "previous_text": "De huurovereenkomst is schriftelijk.",
+    "similarity": null,
+    "redline": "fine",
+    "redline_html": "1 Vorm\nDe huurovereenkomst is <del>schriftelijk</del><ins>mondeling</ins>."
+   },
+   {
+    "kind": "renumbered",
+    "path": "art3",
+    "previous_path": "art2",
+    "number": "3",
+    "previous_number": "2",
+    "heading": null,
+    "previous_heading": null,
+    "text": "De boete is € 100.",
+    "previous_text": "De boete is € 100.",
+    "similarity": 1.0,
+    "redline": "fine",
+    "redline_html": "<del>2</del><ins>3</ins>\nDe boete is € 100."
+   }
+  ],
+  "unapplied_effects": [],
+  "missing_versions": []
+ },
+ "/v1/changes": {
+  "data": [
+   {
+    "id": 1,
+    "cursor": "YzE6MQ",
+    "kind": "added",
+    "scope": "work",
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 1,
+     "native_id": "A@1",
+     "language": "nl",
+     "valid_from": "2026-01-01"
+    },
+    "previous_version_id": null,
+    "provision": null,
+    "change_class": null,
+    "correction": false,
+    "withdrawal": null,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "f0261856fc298cf1bf8f89c19e0f18d0cc72b431afe4b13ad99acdd060c0e0ee",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   },
+   {
+    "id": 3,
+    "cursor": "YzE6Mw",
+    "kind": "modified",
+    "scope": "provision",
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 3,
+     "native_id": "A@2",
+     "language": "nl",
+     "valid_from": "2026-07-01"
+    },
+    "previous_version_id": 1,
+    "provision": {
+     "path": "art1",
+     "number": "1",
+     "previous_path": "art1",
+     "previous_number": "1",
+     "text_changed": null,
+     "similarity": null,
+     "deleted_by": null,
+     "deleted_since": null
+    },
+    "change_class": "text",
+    "correction": false,
+    "withdrawal": null,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   },
+   {
+    "id": 4,
+    "cursor": "YzE6NA",
+    "kind": "renumbered",
+    "scope": "provision",
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 3,
+     "native_id": "A@2",
+     "language": "nl",
+     "valid_from": "2026-07-01"
+    },
+    "previous_version_id": 1,
+    "provision": {
+     "path": "art3",
+     "number": "3",
+     "previous_path": "art2",
+     "previous_number": "2",
+     "text_changed": false,
+     "similarity": 1.0,
+     "deleted_by": null,
+     "deleted_since": null
+    },
+    "change_class": "moved",
+    "correction": false,
+    "withdrawal": null,
+    "provenance": {
+     "source": "toy_source",
+     "source_url": "https://toy.example.test/docs/A.json",
+     "retrieved_at": "2026-12-14T09:00:00Z",
+     "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+     "licence": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Toy data, no attribution needed.",
+     "authoritative": false,
+     "authentic_url": null,
+     "integrity": "none"
+    }
+   },
+   {
+    "id": 5,
+    "cursor": "YzE6NQ",
+    "kind": "withdrawn",
+    "scope": "work",
+    "work": {
+     "id": 2,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "GONE",
+     "url": "/v1/works/2"
+    },
+    "version": null,
+    "previous_version_id": null,
+    "provision": null,
+    "change_class": null,
+    "correction": false,
+    "withdrawal": {
+     "reason": "source_withdrawn"
+    },
+    "provenance": null
+   },
+   {
+    "id": 6,
+    "cursor": "YzE6Ng",
+    "kind": "added",
+    "scope": "work",
+    "work": {
+     "id": 3,
+     "source": "nl_op",
+     "jurisdiction": "NL",
+     "type": "kamerstuk",
+     "native_id": "kst-21501-02-3517",
+     "url": "/v1/works/3"
+    },
+    "version": {
+     "id": 4,
+     "native_id": "kst-21501-02-3517",
+     "language": "nl",
+     "valid_from": "2026-12-11"
+    },
+    "previous_version_id": null,
+    "provision": null,
+    "change_class": null,
+    "correction": false,
+    "withdrawal": null,
+    "provenance": {
+     "source": "nl_op",
+     "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/21501-02/kst-21501-02-3517/1/xml/kst-21501-02-3517.xml",
+     "retrieved_at": "2026-12-14T16:07:52.978452Z",
+     "sha256": "586b6c11d6ab399ab51f8f6a810391c8c2e6b68a27eda0c85190abba80515499",
+     "licence": {
+      "name": "CC0 1.0 Universal (official publications carry no copyright: Auteurswet article 11)",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+     },
+     "attribution": "Bron: officielebekendmakingen.nl",
+     "authoritative": false,
+     "authentic_url": "https://zoek.officielebekendmakingen.nl/kst-21501-02-3517.html",
+     "integrity": "none"
+    }
+   }
+  ],
+  "has_more": false,
+  "next_cursor": "YzE6Ng"
+ },
+ "/v1/publications?date=2026-12-11": {
+  "data": [
+   {
+    "work": {
+     "id": 3,
+     "source": "nl_op",
+     "jurisdiction": "NL",
+     "type": "kamerstuk",
+     "native_id": "kst-21501-02-3517",
+     "identifiers": [
+      {
+       "scheme": "kamerstuk",
+       "value": "21501-02-3517"
+      },
+      {
+       "scheme": "op",
+       "value": "kst-21501-02-3517"
+      }
+     ],
+     "languages": [
+      "nl"
+     ],
+     "url": "/v1/works/3"
+    },
+    "version": {
+     "id": 4,
+     "native_id": "kst-21501-02-3517",
+     "language": "nl",
+     "title": "Raad Algemene Zaken en Raad Buitenlandse Zaken; Motie; Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat",
+     "valid_from": "2026-12-11",
+     "valid_to": null,
+     "efficacy_from": null,
+     "efficacy_to": null,
+     "published_on": "2026-12-11",
+     "gazette_ref": "kst-21501-02-3517",
+     "observed_at": "2026-12-14T16:07:52.978452Z",
+     "source_declared": false,
+     "provenance": {
+      "source": "nl_op",
+      "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/21501-02/kst-21501-02-3517/1/xml/kst-21501-02-3517.xml",
+      "retrieved_at": "2026-12-14T16:07:52.978452Z",
+      "sha256": "586b6c11d6ab399ab51f8f6a810391c8c2e6b68a27eda0c85190abba80515499",
+      "licence": {
+       "name": "CC0 1.0 Universal (official publications carry no copyright: Auteurswet article 11)",
+       "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "attribution": "Bron: officielebekendmakingen.nl",
+      "authoritative": false,
+      "authentic_url": "https://zoek.officielebekendmakingen.nl/kst-21501-02-3517.html",
+      "integrity": "none"
+     }
+    },
+    "unapplied_effects": [],
+    "missing_versions": []
+   }
+  ],
+  "has_more": false,
+  "next_cursor": null
+ },
+ "/v1/search?q=huurovereenkomst": {
+  "data": [
+   {
+    "work": {
+     "id": 1,
+     "source": "toy_source",
+     "jurisdiction": "XX",
+     "type": "act",
+     "native_id": "A",
+     "identifiers": [],
+     "languages": [
+      "nl"
+     ],
+     "url": "/v1/works/1"
+    },
+    "version": {
+     "id": 3,
+     "native_id": "A@2",
+     "language": "nl",
+     "title": "Wet A",
+     "valid_from": "2026-07-01",
+     "valid_to": null,
+     "efficacy_from": null,
+     "efficacy_to": null,
+     "published_on": null,
+     "gazette_ref": null,
+     "observed_at": "2026-12-14T09:00:00Z",
+     "source_declared": true,
+     "provenance": {
+      "source": "toy_source",
+      "source_url": "https://toy.example.test/docs/A.json",
+      "retrieved_at": "2026-12-14T09:00:00Z",
+      "sha256": "d19cdf1aa400523dbed2efa3f3bf131eca9093279a75d250ab48a80ac7e8b056",
+      "licence": {
+       "name": "CC0 1.0",
+       "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "attribution": "Toy data, no attribution needed.",
+      "authoritative": false,
+      "authentic_url": null,
+      "integrity": "none"
+     }
+    },
+    "provision": {
+     "path": "art1",
+     "number": "1",
+     "heading": "Vorm"
+    },
+    "as_of": "2026-12-14",
+    "snippet": "De huurovereenkomst is mondeling.",
+    "snippet_html": "De <mark>huurovereenkomst</mark> is mondeling.",
+    "rank": 0.28853902,
+    "url": "/v1/works/1/provisions/art1?as_of=2026-12-14&lang=nl",
+    "unapplied_effects": [],
+    "missing_versions": []
+   }
+  ],
+  "has_more": false,
+  "next_cursor": null
+ }
+}

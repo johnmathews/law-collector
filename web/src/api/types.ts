@@ -54,12 +54,16 @@ export interface KeyUsage {
 
 export type WatchStatus = 'active' | 'disabled'
 
+/** What a document is; `class` in the API. */
+export type DocumentClass = 'legislation' | 'regulator_rules' | 'guidance' | 'publication'
+
 export interface Watch {
   id: number
   url: string
   description: string | null
   jurisdiction: string | null
   source: string | null
+  class: DocumentClass | null
   type: string | null
   work_ids: number[] | null
   status: WatchStatus
@@ -85,6 +89,7 @@ export interface WatchCreate {
   description?: string
   jurisdiction?: string
   source?: string
+  class?: DocumentClass
   type?: string
 }
 

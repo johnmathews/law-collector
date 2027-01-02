@@ -17,11 +17,15 @@ Dutch rental-agreement text, a withdrawal). The pipeline harness comes from
 
 `client` is the app with a registry of `nl_bwb`, `nl_op` and the toy source, the test's
 engine and the frozen clock; `headers` carries a fresh key with a large quota.
+
+`rulebook` turns the toy source into a regulator's: it declares kinds of provisions and parts of
+the country, and has a type of each class. `Seeder.mark` writes what such a reader gives.
 """
 
 import importlib.util
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+import tomllib
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
@@ -30,15 +34,23 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.api.app import create_app
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import DocRef
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
+from lawc.collectors.source_config import SourceConfig
 from lawc.config import Settings
-from lawc.db.models import Expression, Work
+from lawc.db.models import (
+    ChangeEvent,
+    ChangeKind,
+    Expression,
+    ExpressionProvision,
+    Provision,
+    Work,
+)
 from lawc.pipeline import PublishOutcome
 from lawc.runs.replay import fixtures_of
 from lawc.runs.service import RunEnvironment
@@ -143,6 +155,72 @@ class Seeder:
             )
         assert found is not None, native_id
         return int(found)
+
+    async def mark(
+        self,
+        version: str,
+        *,
+        provisions: Mapping[str, Mapping[str, Any]] | None = None,
+        **columns: Any,
+    ) -> None:
+        """Set columns of the version with this native id, and of its provisions by path."""
+        expression_id = await self.expression_id(version)
+        async with self.env.session_factory.begin() as session:
+            if columns:
+                await session.execute(
+                    update(Expression).where(Expression.id == expression_id).values(**columns)
+                )
+            for path, values in (provisions or {}).items():
+                found = await session.execute(
+                    update(ExpressionProvision)
+                    .where(
+                        ExpressionProvision.expression_id == expression_id,
+                        ExpressionProvision.provision_id == Provision.id,
+                        Provision.path == path,
+                    )
+                    .values(**values)
+                    .returning(ExpressionProvision.provision_id)
+                )
+                assert found.all(), path
+
+    async def event(self, kind: ChangeKind, work: str, version: str, **details: Any) -> int:
+        """Publish an event about a version, as the pipeline writes it, and return its id."""
+        of_version = await self.expression_id(version)
+        values = {
+            "kind": kind,
+            "work_id": await self.work_id(work),
+            "expression_id": of_version,
+            "previous_expression_id": of_version if kind is ChangeKind.STATE_CHANGED else None,
+            "details": {"scope": "expression", "expression_native_id": version, **details},
+        }
+        async with self.env.session_factory.begin() as session:
+            made = await session.execute(
+                insert(ChangeEvent).values(**values).returning(ChangeEvent.id)
+            )
+            return int(made.scalar_one())
+
+
+NORTH, SOUTH = "XX-N", "XX-S"
+RULEBOOK: dict[str, Any] = {
+    "classes": {
+        "act": "legislation",
+        "chapter": "regulator_rules",
+        "manual": "guidance",
+        "gazette_publication": "publication",
+    },
+    "extents": {SOUTH: "The south", NORTH: "The north"},
+    "provision_kinds": ["rule", "guidance"],
+}
+
+
+@pytest.fixture
+def rulebook(sources: dict[str, RegisteredSource]) -> RegisteredSource:
+    """The toy source as a regulator's, in the registry of this test."""
+    toy = sources["toy_source"]
+    data = tomllib.loads((toy.path / "source.toml").read_text("utf-8"))
+    data["about"]["types"] = {name: name for name in RULEBOOK["classes"]}
+    sources["toy_source"] = replace(toy, config=SourceConfig.model_validate(data | RULEBOOK))
+    return sources["toy_source"]
 
 
 @pytest.fixture

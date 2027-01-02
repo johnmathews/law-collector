@@ -460,6 +460,25 @@ async def test_an_account_creates_lists_and_deletes_watches_on_its_keys(
     )
 
 
+async def test_a_watch_on_a_class_reads_the_same_in_the_app_and_on_v1(
+    signed_in: "SignIn",
+) -> None:
+    client, csrf = await signed_in()
+    key = await _key(client, csrf)
+    response = client.post(
+        "/app/api/watches",
+        json={"key_prefix": key["prefix"], "url": URL, "class": "guidance"},
+        headers=unsafe(csrf),
+    )
+    assert response.status_code == 201, response.text
+    watch = response.json()
+    assert watch["class"] == "guidance" and "class_" not in watch
+    assert client.get("/app/api/watches").json() == {"data": [watch]}
+    v1 = client.get("/v1/watches", headers={"Authorization": f"Bearer {key['key']}"})
+    [same] = v1.json()["data"]
+    assert (same["id"], same["class"]) == (watch["id"], "guidance")
+
+
 async def test_a_watch_is_checked_as_on_v1(signed_in: "SignIn") -> None:
     client, csrf = await signed_in()
     key = await _key(client, csrf)
@@ -467,6 +486,7 @@ async def test_a_watch_is_checked_as_on_v1(signed_in: "SignIn") -> None:
         ({"url": "http://hooks.example.com/law"}, "body.url"),
         ({"url": URL, "jurisdiction": "ZZ"}, "body.jurisdiction"),
         ({"url": URL, "source": "nope"}, "body.source"),
+        ({"url": URL, "class": "law"}, "body.class"),
         ({"url": URL, "work_ids": [999999]}, "body.work_ids"),
         ({"url": URL, "description": "a\x00b"}, "body.description"),
     ):

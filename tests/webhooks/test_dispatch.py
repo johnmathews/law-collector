@@ -17,7 +17,8 @@ from sqlalchemy import event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.api.auth import revoke_key
-from lawc.db.models import ChangeEvent, RunVerdict
+from lawc.collectors.registry import RegisteredSource, Registry
+from lawc.db.models import ChangeEvent, ChangeKind, RunVerdict
 from lawc.db.models.webhooks import (
     DeliveryStatus,
     Watch,
@@ -29,7 +30,7 @@ from lawc.pipeline import Verdict
 from lawc.pipeline.verdicts import RunReview
 from lawc.webhooks import dispatch as dispatch_module
 from lawc.webhooks.delivery import deliver
-from lawc.webhooks.dispatch import dispatch, fan_out
+from lawc.webhooks.dispatch import FanOut, dispatch, fan_out
 from lawc.webhooks.ids import new_endpoint_id
 from lawc.webhooks.runtime import WebhookRuntime
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from tests.webhooks.conftest import (
         CreateWatch,
         Deferred,
+        MakeRuntime,
         MovingClock,
         PipelineHarness,
         Receiver,
@@ -221,6 +223,99 @@ async def test_each_watch_gets_only_the_events_its_filters_match(
     assert netherlands["id"] not in got
     assert set(got[work_a["id"]]) == {a_id}
     assert other_type["id"] not in got
+
+
+@pytest.mark.usefixtures("rulebook")
+async def test_a_watch_on_a_class_gets_only_the_events_of_that_class(
+    seed: "Seeder", create_watch: "CreateWatch", runtime: WebhookRuntime
+) -> None:
+    every = await create_watch()
+    legislation = await create_watch(**{"class": "legislation"})
+    guidance = await create_watch(**{"class": "guidance"})
+    await seed.toy(
+        {"native_id": "LAW", "type": "act"},
+        {"native_id": "MANUAL", "type": "manual"},
+        {"native_id": "NO-CLASS", "type": "besluit"},
+    )
+    # A withdrawn document still has its class: its event has to reach the same watches.
+    await seed.toy(seed.withdrawal("MANUAL"))
+    await fan_out(runtime)
+    law, manual, other = [await seed.work_id(name) for name in ("LAW", "MANUAL", "NO-CLASS")]
+    async with runtime.session_factory() as session:
+        rows = await session.execute(
+            select(WebhookDelivery.watch_id, ChangeEvent.work_id)
+            .join(ChangeEvent, ChangeEvent.id == WebhookDelivery.change_event_id)
+            .order_by(WebhookDelivery.id)
+        )
+        got = [(row.watch_id, row.work_id) for row in rows]
+    assert [work for watch, work in got if watch == legislation["id"]] == [law]
+    assert [work for watch, work in got if watch == guidance["id"]] == [manual]
+    assert [work for watch, work in got if watch == every["id"]] == [law, other, manual]
+
+
+@pytest.mark.usefixtures("rulebook")
+async def test_the_cursor_goes_on_when_the_package_of_a_source_is_gone(
+    seed: "Seeder",
+    create_watch: "CreateWatch",
+    make_runtime: "MakeRuntime",
+    sources: dict[str, RegisteredSource],
+    db_rows: "Rows",
+) -> None:
+    """One document of such a source would hold up every watch, whatever it follows."""
+    others = Registry(source for source in sources.values() if source.key != "toy_source")
+    runtime = make_runtime(registry=others)
+    await create_watch(source="nl_bwb")
+    await create_watch(**{"class": "guidance"})
+    await seed.toy({"native_id": "M", "type": "manual"})
+    assert await fan_out(runtime) == FanOut(created=[], cursor=1, events_read=1)
+    every = await create_watch()
+    await seed.toy(seed.withdrawal("M"))
+    await fan_out(runtime)
+    assert await _cursor(runtime.session_factory) == 2
+    [delivery] = await db_rows(WebhookDelivery)
+    assert delivery.watch_id == every["id"]
+    assert json.loads(delivery.payload)["data"]["work"]["class"] is None
+
+
+@pytest.mark.usefixtures("rulebook")
+async def test_a_change_of_state_is_sent_as_the_feed_serves_it(
+    client: TestClient,
+    headers: dict[str, str],
+    seed: "Seeder",
+    create_watch: "CreateWatch",
+    runtime: WebhookRuntime,
+    db_rows: "Rows",
+) -> None:
+    await seed.toy({"native_id": "P", "type": "manual"})
+    await fan_out(runtime)
+    watch = await create_watch(**{"class": "guidance"})
+    await seed.event(
+        ChangeKind.STATE_CHANGED,
+        "P",
+        "P@1",
+        state="no_longer_current",
+        state_since="2027-01-11",
+        page_url="https://rules.example.test/p",
+        state_before=None,
+        state_after="no_longer_current",
+    )
+    await fan_out(runtime)
+    # What the version gets later changes neither: a reader of both sees one event.
+    await seed.mark("P@1", page_url="https://rules.example.test/moved", state=None)
+
+    [delivery] = await db_rows(WebhookDelivery)
+    sent = json.loads(delivery.payload)
+    served = client.get("/v1/changes", headers=headers).json()["data"][-1]
+    assert sent == {
+        "type": "change.state_changed",
+        "timestamp": served["recorded_at"],
+        "watch_id": watch["id"],
+        "data": served,
+    }
+    assert sent["data"]["work"]["class"] == "guidance"
+    assert sent["data"]["version"]["state"] == "no_longer_current"
+    assert sent["data"]["version"]["page_url"] == "https://rules.example.test/p"
+    assert sent["data"]["state_change"] == {"before": None, "after": "no_longer_current"}
 
 
 async def test_a_new_watch_starts_after_the_dispatchers_cursor(

@@ -34,6 +34,8 @@ from lawc.api.app import GUIDES_CSP, GUIDES_DIR, create_app
 from lawc.api.landing.coverage import FIGURES, number, portals_chart
 from lawc.collectors.registry import Registry, load_source_package
 from lawc.config import Settings
+from lawc.db.models import ChangeKind
+from lawc.vocabulary import DocumentClass, ProvisionKind, ProvisionState, VersionState
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE_SOURCE = ROOT / "docs-site"
@@ -617,6 +619,42 @@ def _client(guides_dir: Path) -> TestClient:
     return TestClient(create_app(Settings(_env_file=None), guides_dir=guides_dir))
 
 
+@pytest.mark.parametrize(
+    ("page", "words"),
+    [
+        ("docs-site/docs/changes.md", [*ChangeKind]),
+        ("docs-site/docs/webhooks.md", [*ChangeKind, *DocumentClass]),
+        ("docs-site/docs/versions.md", [*DocumentClass, *ProvisionKind, *VersionState]),
+        ("docs-site/docs/versions.md", [*ProvisionState]),
+        ("docs/api.md", [*ChangeKind, *DocumentClass, *ProvisionKind, *VersionState]),
+        ("docs/webhooks.md", [*ChangeKind, *DocumentClass]),
+    ],
+)
+def test_the_guides_name_every_value_a_client_can_meet(page: str, words: list[str]) -> None:
+    text = (ROOT / page).read_text("utf-8")
+    assert [word for word in words if f"`{word}`" not in text] == []
+
+
+def test_the_guides_say_what_to_do_with_a_new_kind_and_that_a_class_can_change() -> None:
+    changes, webhooks = (
+        " ".join((ROOT / "docs-site" / "docs" / page).read_text("utf-8").split())
+        for page in ("changes.md", "webhooks.md")
+    )
+    for text in (changes, webhooks):
+        assert "New kinds can be added" in text
+        assert "can start or stop matching it" in text
+
+
+def test_the_guide_has_the_three_sentences_about_a_source_with_only_its_current_text() -> None:
+    """As the accepted note has them (docs/specs/270101-law-rules-and-guidance.md, answer 4)."""
+    said = (
+        "This source publishes its current text. `valid_from` is the day Constanto first read "
+        "this version. `source_changed_on` is the day the source last changed it."
+    )
+    for page in ("docs-site/docs/versions.md", "docs/api.md"):
+        assert said in " ".join((ROOT / page).read_text("utf-8").split()), page
+
+
 def test_the_api_serves_the_guides(site: Path) -> None:
     client = _client(site)
     response = client.get("/guides", follow_redirects=False)
@@ -774,3 +812,33 @@ def test_a_guide_page_answers_only_get_and_head(site: Path) -> None:
         assert client.post(path).status_code == 405, path
     response = client.post("/guides/provenance.html")
     assert response.json()["type"] == "/problems/method-not-allowed"
+
+
+GUIDES_SOURCE = ROOT / "docs-site" / "docs"
+
+
+def _guide(name: str) -> str:
+    """A guide as one line of text, so that a line break is no difference."""
+    return " ".join((GUIDES_SOURCE / name).read_text(encoding="utf-8").split())
+
+
+def test_the_guides_say_some_sources_only_of_what_a_live_source_does() -> None:
+    """Of anything else they say what a source can do: a reader would look for it in vain."""
+    said = [
+        found
+        for path in sorted(GUIDES_SOURCE.glob("*.md"))
+        for found in re.findall(r"[Ss]ome sources (?:\w+ ?){4}", _guide(path.name))
+    ]
+    assert said == ["Some sources publish a hash of ", "Some sources publish the last day "]
+
+
+def test_the_guide_says_what_the_dates_of_a_source_without_versions_mean() -> None:
+    assert (
+        "For such a source: This source publishes its current text. `valid_from` is the day "
+        "Constanto first read this version. `source_changed_on` is the day the source last "
+        "changed it."
+    ) in _guide("versions.md")
+
+
+def test_the_guide_on_extent_holds_for_a_source_that_gives_none() -> None:
+    assert "Each source has its own list" not in _guide("versions.md")

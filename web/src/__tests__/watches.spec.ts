@@ -25,6 +25,7 @@ const WATCH = {
   description: 'Rent law',
   jurisdiction: 'NL',
   source: null,
+  class: null,
   type: null,
   work_ids: null,
   status: 'active',

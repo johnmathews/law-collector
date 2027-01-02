@@ -73,6 +73,7 @@ sessions = _api.sessions
 issue_key = _api.issue_key
 production_settings = _api.production_settings
 sources = _routes.sources
+rulebook = _routes.rulebook
 run_env = _routes.run_env
 seed = _routes.seed
 client = _routes.client

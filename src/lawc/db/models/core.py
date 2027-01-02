@@ -287,6 +287,9 @@ class Expression(Base):
         Index(None, "published_on", "id"),
         # A document by its id alone, whatever law it is under (`lawc.db.missing`, 0012).
         Index(None, "native_id"),
+        # /v1/works?state=, and the two of `expression_provision` for ?kind= and ?extent= (0019).
+        # Partial: most versions have no mark and take no room in it.
+        Index("ix_expression_state", "work_id", postgresql_where=sql_text("state IS NOT NULL")),
         CheckConstraint(f"language {_LANGUAGE_CODE}", name="language_code"),
         CheckConstraint(
             "valid_to IS NULL OR valid_to > valid_from", name="validity_ends_after_start"
@@ -405,6 +408,17 @@ class ExpressionProvision(Base):
         ),
         # Deferred, so a reorder inside one transaction may pass through duplicates.
         UniqueConstraint("expression_id", "ordinal", deferrable=True, initially="DEFERRED"),
+        Index(
+            "ix_expression_provision_kind",
+            "kind",
+            "expression_id",
+            postgresql_where=sql_text("kind IS NOT NULL"),
+        ),
+        Index(
+            "ix_expression_provision_extent",
+            "expression_id",
+            postgresql_where=sql_text("extent IS NOT NULL"),
+        ),
         CheckConstraint("ordinal >= 0", name="ordinal_not_negative"),
     )
 

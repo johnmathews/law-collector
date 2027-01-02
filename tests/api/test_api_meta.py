@@ -44,6 +44,9 @@ def test_sources_carry_their_licence_and_attribution(
                 "jurisdiction": "XX",
                 "description": "A tiny JSON API used by the framework's own tests.",
                 "enabled": False,
+                "extents": [
+                    {"code": code, "name": name} for code, name in toy.config.extents.items()
+                ],
                 "licence": {
                     "name": "CC0 1.0",
                     "url": "https://creativecommons.org/publicdomain/zero/1.0/",

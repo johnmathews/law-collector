@@ -15,7 +15,9 @@ from lawc.api.auth import ApiContext, api_context
 from lawc.api.metering import metered_router
 from lawc.api.routes.works import (
     LANG_PATTERN,
+    OF_CLASS,
     READ_PROBLEMS,
+    class_filter,
     items_out,
     jurisdiction_filter,
     language_of,
@@ -31,6 +33,7 @@ from lawc.api.schemas.common import (
 from lawc.api.schemas.publications import PublicationPage
 from lawc.db import models as db
 from lawc.db.repository import expression_is_visible
+from lawc.vocabulary import DocumentClass
 
 router = metered_router(tags=["Publications"])
 # After the key check: a NUL in any parameter is a 422 before a query runs.
@@ -48,6 +51,10 @@ async def list_publications(
     jurisdiction: Annotated[
         str | None, Query(description="Only publications of this jurisdiction (`NL`).")
     ] = None,
+    class_: Annotated[
+        DocumentClass | None,
+        Query(alias="class", description=f"Only publications of this class {OF_CLASS}"),
+    ] = None,
     type: Annotated[
         str | None,
         Query(description="Only publications of this type (`staatsblad`, `kamerstuk`)."),
@@ -64,6 +71,7 @@ async def list_publications(
     """The versions published on `date`, each with its work, by version id."""
     code = jurisdiction_filter(context, jurisdiction)
     source_key = source_filter(context, source)
+    of_class = class_filter(context, class_)
     language = language_of(lang)
     after = decode_cursor(cursor, PUBLICATIONS_CURSOR) if cursor is not None else 0
     query = (
@@ -80,6 +88,8 @@ async def list_publications(
         query = query.where(db.Work.jurisdiction == code)
     if source_key is not None:
         query = query.where(db.Source.key == source_key)
+    if of_class is not None:
+        query = query.where(of_class)
     if type is not None:
         query = query.where(db.Work.type == type)
     if language is not None:

@@ -9,9 +9,11 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from lawc.api.schemas.common import WithClass
 from lawc.db.models import ChangeKind
 from lawc.db.models.webhooks import DeliveryStatus, WatchStatus
 from lawc.product import PRODUCT
+from lawc.vocabulary import DocumentClass
 
 WorkId = Annotated[int, Field(ge=1, le=2**63 - 1)]
 
@@ -53,6 +55,13 @@ class WatchCreate(BaseModel):
         description="Only changes of works from this source (`nl_bwb`); GET /v1/sources "
         "lists them.",
     )
+    # By its alias only: a request with `class_` is refused like any other unknown field.
+    class_: DocumentClass | None = Field(
+        default=None,
+        alias="class",
+        description="Only changes of works of this class: `legislation`, `regulator_rules`, "
+        "`guidance` or `publication`. The class that the work has when it changes counts.",
+    )
     type: str | None = Field(
         default=None,
         min_length=1,
@@ -67,7 +76,7 @@ class WatchCreate(BaseModel):
     )
 
 
-class Watch(BaseModel):
+class Watch(WithClass):
     """A watch: what it matches, where it sends, and how to verify what it sends."""
 
     id: int = Field(description="The watch's id.")
@@ -75,6 +84,9 @@ class Watch(BaseModel):
     description: str | None = Field(description="Your note about the watch.")
     jurisdiction: str | None = Field(description="The jurisdiction filter, or null for any.")
     source: str | None = Field(description="The source filter, or null for any.")
+    class_: DocumentClass | None = Field(
+        alias="class", description="The class filter, or null for any."
+    )
     type: str | None = Field(description="The work type filter, or null for any.")
     work_ids: list[int] | None = Field(description="The works filter, or null for any work.")
     status: WatchStatus = Field(

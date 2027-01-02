@@ -1,4 +1,4 @@
-"""The change feed: `GET /v1/changes?cursor=&start=&jurisdiction=&source=&type=&work=`.
+"""The change feed: `GET /v1/changes?cursor=&start=&jurisdiction=&source=&class=&type=&work=`.
 
 Every published change event in id order (docs/api.md §7.6). The cursor never repeats
 or skips an event, even while runs publish:
@@ -28,7 +28,9 @@ from lawc.api.auth import ApiContext, api_context
 from lawc.api.deletions import deleted_since
 from lawc.api.metering import metered_router
 from lawc.api.routes.works import (
+    OF_CLASS,
     READ_PROBLEMS,
+    class_filter,
     jurisdiction_filter,
     read_session,
     source_filter,
@@ -39,6 +41,7 @@ from lawc.api.schemas.changes import (
     ChangePage,
     EventScope,
     ProvisionChange,
+    StateChange,
     Withdrawal,
 )
 from lawc.api.schemas.common import (
@@ -52,9 +55,11 @@ from lawc.api.schemas.common import (
     refuse_nul,
     utc,
 )
-from lawc.collectors.registry import Registry
+from lawc.collectors.classes import class_of
+from lawc.collectors.registry import Registry, UnknownSourceError
 from lawc.db import models as db
 from lawc.db.repository import expression_not_tombstoned, work_is_visible
+from lawc.vocabulary import DocumentClass
 
 router = metered_router(tags=["Changes"])
 # After the key check: a NUL in any parameter is a 422 before a query runs.
@@ -68,6 +73,7 @@ class ChangeFilters:
 
     jurisdiction: str | None = None
     source: str | None = None
+    of_class: ColumnElement[bool] | None = None
     work_type: str | None = None
     work_id: int | None = None
     corrections: bool = True
@@ -79,6 +85,8 @@ class ChangeFilters:
             found.append(db.Work.jurisdiction == self.jurisdiction)
         if self.source is not None:
             found.append(db.Source.key == self.source)
+        if self.of_class is not None:
+            found.append(self.of_class)
         if self.work_type is not None:
             found.append(db.Work.type == self.work_type)
         if self.work_id is not None:
@@ -144,6 +152,7 @@ def _provision(event: db.ChangeEvent, since: date | None) -> ProvisionChange | N
             number=None,
             previous_path=details.get("path"),
             previous_number=details.get("number"),
+            kind=details.get("provision_kind"),
             text_changed=None,
             similarity=None,
             deleted_by=None,
@@ -154,11 +163,28 @@ def _provision(event: db.ChangeEvent, since: date | None) -> ProvisionChange | N
         number=details.get("number"),
         previous_path=details.get("previous_path"),
         previous_number=details.get("previous_number"),
+        kind=details.get("provision_kind"),
         text_changed=details.get("text_changed"),
         similarity=details.get("similarity"),
         deleted_by=details.get("deleted_by"),
         deleted_since=since,
     )
+
+
+def work_class(registry: Registry, source_key: str, work: db.Work) -> DocumentClass | None:
+    """The work's class. None as well for a source whose package is gone: its events stay in the
+    feed, and nothing knows its classes any more."""
+    try:
+        config = registry.get(source_key).config
+    except UnknownSourceError:
+        return None
+    return class_of(config, work.type, work.source_metadata)
+
+
+def _state_change(event: db.ChangeEvent) -> StateChange | None:
+    if event.kind is not db.ChangeKind.STATE_CHANGED:
+        return None
+    return StateChange(before=event.details["state_before"], after=event.details["state_after"])
 
 
 async def events_out(
@@ -196,12 +222,13 @@ async def events_out(
                 kind=event.kind,
                 scope=_scope(event),
                 recorded_at=utc(event.recorded_at),
-                work=WorkRef.of(work, key),
-                version=VersionRef.of(expression) if expression is not None else None,
+                work=WorkRef.of(work, key, work_class(registry, key, work)),
+                version=VersionRef.of(expression, event) if expression is not None else None,
                 previous_version_id=event.previous_expression_id,
                 provision=_provision(event, since.get(event.id)),
                 change_class=event.details.get("change_class"),
                 correction=bool(event.details.get("correction", False)),
+                state_change=_state_change(event),
                 withdrawal=(Withdrawal(reason=event.details["reason"]) if withdrawn else None),
                 provenance=(
                     provenance_of(expression, registry.get(key).config)
@@ -236,6 +263,13 @@ async def list_changes(
     source: Annotated[
         str | None, Query(description="Only events of works from this source (`nl_bwb`).")
     ] = None,
+    class_: Annotated[
+        DocumentClass | None,
+        Query(
+            alias="class",
+            description=f"Only events of works that are of this class now {OF_CLASS}",
+        ),
+    ] = None,
     type: Annotated[
         str | None, Query(description="Only events of works of this type (`wet`).")
     ] = None,
@@ -261,6 +295,7 @@ async def list_changes(
     filters = ChangeFilters(
         jurisdiction=jurisdiction_filter(context, jurisdiction),
         source=source_filter(context, source),
+        of_class=class_filter(context, class_),
         work_type=type,
         work_id=work,
         corrections=corrections,

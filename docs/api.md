@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py); §7.6: [classes](../tests/api/routes/test_changes.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); §7: [class, kind, extent](../tests/api/routes/test_class_kind_extent.py), [state](../tests/api/routes/test_state.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -365,8 +365,10 @@ until its copies are read and published (`read_copies = true`).
 Lists are wrapped as `{"data": [...]}`.
 
 - **`GET /v1/jurisdictions`:** each jurisdiction code, its name, and its sources' keys.
-- **`GET /v1/sources`:** key, name, jurisdiction, description, `enabled`, licence,
-  attribution and the URL of its status.
+- **`GET /v1/sources`:** key, name, jurisdiction, description, `enabled`, `extents`,
+  licence, attribution and the URL of its status. `extents` are the codes and names of the
+  parts of the country that the source gives as `extent` (`[extents]` in `source.toml`), in
+  that file's order. It is empty for a source that gives none.
 - **`GET /v1/sources/{key}/status`:** read from the `run` table:
 
 | Member | The run it describes |
@@ -403,6 +405,21 @@ their response models in `lawc.api.schemas`.
 - **Languages.** `lang` is an ISO 639-1 code (`nl`, `en`) in any case. Without it, a
   work's document is in English when the work has an English version valid on the
   date, else in the first language, by code, that has one.
+- **What a text is, and where it applies.** The accepted note is
+  [law, rules and guidance](specs/270101-law-rules-and-guidance.md).
+
+  | Field | On | Holds |
+  | --- | --- | --- |
+  | `class` | a work, also in events and hits | `legislation`, `regulator_rules`, `guidance` or `publication`, the same for every source. It is worked out for each answer from `[classes]` in `source.toml` (`lawc.collectors.classes.class_of`) and is stored nowhere, so it can change without an event. Null for a type without a class, and in an event of a source whose package is gone |
+  | `kind` | a provision, also in hits and events | `rule`, `guidance`, `evidential_provision` or `other`, where one document mixes them. Null when the class says it. In an event it is `provision.kind`, as it was then |
+  | `extent` | a version and a provision, also in hits | a list of the source's own codes (`GET /v1/sources`). Null on a version: the source does not say. Null on a provision: the version's extent applies |
+  | `source_changed_on` | a version and a provision | the source's own date of last change, or null |
+  | `state` | a version and a provision | `no_longer_current` on a version, `not_in_force` on a provision, else null. The text stays |
+  | `state_since`, `page_url` | a version, also in events | the day the source gives for the state; the official page, for people |
+
+  For a source that gives only its text of today: This source publishes its
+  current text. `valid_from` is the day Constanto first read this version.
+  `source_changed_on` is the day the source last changed it.
 - **The four kinds of date** (F3) are on every `version` object: validity
   (`valid_from`, `valid_to`), efficacy (`efficacy_from`, `efficacy_to`; null means the
   same as validity), publication (`published_on`, `gazette_ref`) and `observed_at`
@@ -439,7 +456,8 @@ their response models in `lawc.api.schemas`.
 - **Every read has a time limit.** Each response is read in one read-only transaction
   (`lawc.api.routes.works.read_session`), whose database queries may run for 5 seconds
   each (`READ_STATEMENT_TIMEOUT_MS`: Postgres's `statement_timeout`, set for that
-  transaction only, as `SET LOCAL` does). A query stopped at the limit answers
+  transaction only, as `SET LOCAL` does). `jit` is off there too: compiling a query takes up
+  to 200 ms, more than a page needs. A query stopped at the limit answers
   `503 query-timeout` with `Retry-After: 30`, never a 500: the detail says to retry,
   and for search how to narrow the query. Like any error after the key check, it counts
   toward the quota (section 4.2).
@@ -459,8 +477,9 @@ their response models in `lawc.api.schemas`.
   without a `/v2`. Under the hood a cursor names a position: the last id seen, or for
   search an offset.
 - **Invalid parameters** get `422 invalid-request`, with `errors` naming each one
-  (section 5): a malformed date, a damaged cursor, an unknown `source` or
-  `jurisdiction` (the detail lists the known ones), `from` after `to`, and a NUL
+  (section 5): a malformed date, a damaged cursor, an unknown `source`,
+  `jurisdiction`, `class`, `kind`, `extent` or `state` (the detail lists the known ones; an
+  extent is known when a public source declares it), `from` after `to`, and a NUL
   character (`%00`) in any query or path value, which no law text or identifier holds
   and Postgres text can't store.
 
@@ -482,6 +501,8 @@ A `version` object:
   "efficacy_from": null, "efficacy_to": null,
   "published_on": null, "gazette_ref": null,
   "observed_at": "2026-12-14T15:24:43Z", "source_declared": true,
+  "extent": null, "source_changed_on": null,
+  "state": null, "state_since": null, "page_url": null,
   "provenance": {"source": "nl_bwb", "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/...",
                  "retrieved_at": "2026-12-14T15:24:43Z", "sha256": "490e35a1...",
                  "licence": {"name": "...", "url": "..."}, "attribution": "...",
@@ -489,7 +510,7 @@ A `version` object:
 }
 ```
 
-A `work` object: `id`, `source`, `jurisdiction`, `type` (as the source names it:
+A `work` object: `id`, `source`, `jurisdiction`, `class`, `type` (as the source names it:
 `wet`, `ministeriele-regeling`, `staatsblad`), `native_id`, `identifiers` (each
 `scheme` and `value`), `languages` and `url`.
 
@@ -508,19 +529,27 @@ default 100). Filters, all optional and combined with AND:
 | --- | --- |
 | `jurisdiction` | of this jurisdiction (`NL`, `EU`) |
 | `source` | from this source (`nl_bwb`) |
+| `class` | of this class (`legislation`) |
 | `type` | of this type, exactly as the source names it |
 | `q` | with a version whose title contains every word of `q`, in any case (a substring match; up to 10 words) |
 | `in_force_on` | with a version valid on this date |
 | `lang` | with a version in this language |
+| `kind` | whose version in force has a provision of this kind (`rule`) |
+| `extent` | whose version in force applies here, or a provision of it. With `kind`, one provision has both, and its own extent goes before its version's |
+| `state` | whose version in force has this state (`no_longer_current`) on that day. A mark without a day (`state_since` null) counts for every day |
 
-`q`, `in_force_on` and `lang` test one version: a work is kept when one of its
-versions passes all three.
+The filters on a version test one version: a work is kept when one of its versions passes
+them all. For `kind`, `extent` and `state` that is the version in force on `in_force_on`, or
+today in the work's jurisdiction. Null never matches. `kind` and `extent` look only at
+sources that declare the value (`provision_kinds` and `[extents]` in `source.toml`), so they
+never read the provisions of the others.
 
 Each item of both is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
 "missing_versions": [...]}`.
 `version` is the one the work is listed by, so its title names the work: in `lang`
 when given; preferably valid on `in_force_on` (else today); then English, then by
-language code; and when none is valid on that date, the latest. It is null only for a
+language code; and when none is valid on that date, the latest. With `kind`, `extent` or
+`state` it is a version that passed. It is null only for a
 work with no version left to serve.
 
 ### 7.4 A work as of a date, its versions and a provision
@@ -529,8 +558,8 @@ work with no version left to serve.
 
 ```json
 {
-  "work": {"id": 1, "source": "nl_bwb", "jurisdiction": "NL", "type": "ministeriele-regeling",
-           "native_id": "BWBR0039792", "identifiers": [{"scheme": "bwb", "value": "BWBR0039792"}],
+  "work": {"id": 1, "source": "nl_bwb", "jurisdiction": "NL", "class": "legislation",
+           "type": "ministeriele-regeling", "native_id": "BWBR0039792", "identifiers": [{"scheme": "bwb", "value": "BWBR0039792"}],
            "languages": ["nl"], "url": "/v1/works/1"},
   "as_of": "2026-12-05",
   "language": "nl",
@@ -538,7 +567,7 @@ work with no version left to serve.
   "provisions": [
     {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
      "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e...",
-     "deleted_by": null}
+     "deleted_by": null, "kind": null, "extent": null, "source_changed_on": null, "state": null}
   ],
   "unapplied_effects": [],
   "missing_versions": []
@@ -639,7 +668,8 @@ requests are not held up while it runs, however large the law:
 
 Every change law-collector published, in the order it was published, as change events
 ([pipeline §6](pipeline.md#6-change-events)): `added`, `modified`, `removed`,
-`renumbered` and `withdrawn`. It is append-only: an event never changes and nothing is
+`renumbered`, `withdrawn` and `state_changed`. New kinds can be added, and a client ignores
+one it does not know. It is append-only: an event never changes and nothing is
 inserted behind it. Only runs that passed their health checks publish events
 (ADR-0007), so a broken run never reaches the feed.
 
@@ -647,7 +677,7 @@ inserted behind it. Only runs that passed their health checks publish events
 | --- | --- |
 | `cursor` | where to continue: a `next_cursor`, or an event's `cursor` |
 | `start` | without `cursor`: `earliest` (default), the first event; or `latest`, the end of the feed (an empty page whose `next_cursor` follows only new events) |
-| `jurisdiction`, `source`, `type`, `work` | only events of works that match; `work` is a work's `id` |
+| `jurisdiction`, `source`, `class`, `type`, `work` | only events of works that match; `work` is a work's `id`, and `class` is the class the work has now, which can change without an event |
 | `corrections` | `false` leaves out the events with `correction: true`; default `true` |
 | `limit` | events per page, 1 to 1,000, default 100 |
 
@@ -688,16 +718,17 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 {
   "id": 42, "cursor": "YzE6NDI", "kind": "renumbered", "scope": "provision",
   "recorded_at": "2026-12-14T05:02:11Z",
-  "work": {"id": 7, "source": "nl_bwb", "jurisdiction": "NL", "type": "wet",
-           "native_id": "BWBR0001886", "url": "/v1/works/7"},
+  "work": {"id": 7, "source": "nl_bwb", "jurisdiction": "NL", "class": "legislation",
+           "type": "wet", "native_id": "BWBR0001886", "url": "/v1/works/7"},
   "version": {"id": 19, "native_id": "BWBR0001886_2027-01-01_0", "language": "nl",
-              "valid_from": "2027-01-01"},
+              "valid_from": "2027-01-01", "state": null, "state_since": null, "page_url": null},
   "previous_version_id": 12,
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
-                "previous_number": "3", "text_changed": false, "similarity": 1.0,
-                "deleted_by": null, "deleted_since": null},
+                "previous_number": "3", "kind": null, "text_changed": false,
+                "similarity": 1.0, "deleted_by": null, "deleted_since": null},
   "change_class": "moved",
   "correction": false,
+  "state_change": null,
   "withdrawal": null,
   "provenance": {...}
 }
@@ -705,14 +736,31 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 
 | Member | Holds |
 | --- | --- |
-| `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version), `provision` |
-| `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
-| `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
-| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
+| `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version, or one whose state changed), `provision` |
+| `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served). `state`, `state_since` and `page_url` are from the event, as they were then, and null in an event without them |
+| `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction and for `state_changed` |
+| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `kind`, what the provision was then (null in an event from before the kinds); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
 | `change_class` | what kind of change it is: `text`, `added`, `removed`, `repealed`, `figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction` ([the rules](pipeline.md#61-the-class-of-a-change)). Null for an event about a whole work or version, for a kind without rules, when no class could be given, and for events from before the classes. It filters nothing |
 | `correction` | the text was corrected and the law did not change: the source changed a version in place, or we read the same file better. The second can also come with a new version, for what was in the version before already |
+| `state_change` | for `state_changed`: the version's state `before` and `after`, null on a side without a mark |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |
+
+**A text that is no longer current** stays served, and its event is `state_changed`, once per
+change of the mark:
+
+```json
+{"kind": "state_changed", "scope": "expression",
+ "work": {"class": "guidance", "...": "..."},
+ "version": {"native_id": "2026-03-02.5c1f77ab", "state": "no_longer_current",
+             "state_since": "2027-01-11", "page_url": "https://www.example.org/guidance/page",
+             "...": "..."},
+ "state_change": {"before": null, "after": "no_longer_current"}}
+```
+
+A mark taken back gives one with `after: null`. A document that has the mark when it is first
+read has only its `added` event, which carries the state. A change of only the class, a kind,
+an extent, a source date or a provision's `not_in_force` gives no event.
 
 **A deleted article** (`eu_cellar`, [§5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document))
 keeps its path and number, and its text says which act deleted it. So its event is `modified`, with:
@@ -729,8 +777,8 @@ keeps its path and number, and its text says which act deleted it. So its event 
 
 The versions an official gazette published on `date` (`published_on`), such as one
 day's Staatsblad, Staatscourant and parliamentary papers (`nl_op`), by version id,
-paged (up to 1,000, default 100). Filters: `source`, `jurisdiction`, `type`, `lang`.
-Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
+paged (up to 1,000, default 100). Filters: `source`, `jurisdiction`, `class`, `type`,
+`lang`. Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
 "missing_versions": [...]}`, where
 `version` is the published one. Consolidations (`nl_bwb`) have no publication date, so
 they never appear here.
@@ -739,7 +787,8 @@ they never appear here.
 
 Full-text search of the provisions valid on `as_of` (default: today in each work's
 jurisdiction), one hit per provision, best first. Filters: `lang`, `jurisdiction`,
-`source`, `type`, `work`; `limit` 1 to 100, default 20.
+`source`, `class`, `type`, `work`, and of the provision itself `kind` and `extent`, where a
+provision's own extent goes before its version's; `limit` 1 to 100, default 20.
 
 - **The query** is web-search syntax (Postgres `websearch_to_tsquery`): words are
   ANDed, `"quoted words"` are a phrase, `or` between words, `-word` excludes.
@@ -786,7 +835,8 @@ jurisdiction), one hit per provision, best first. Filters: `lang`, `jurisdiction
   (section 7.2). A query that matches a large share of the law can reach the limit
   every time, so its detail adds how to narrow it.
 
-Each hit: `work`, `version`, `provision` (`path`, `number`, `heading`), `as_of`,
+Each hit: `work`, `version`, `provision` (`path`, `number`, `heading`, `kind`, `extent`,
+`state`: a hit in a provision that is not in force says so), `as_of`,
 `snippet`, `snippet_html`, `rank`, `url` (the provision's endpoint, as of the same
 date), `unapplied_effects` and `missing_versions`.
 

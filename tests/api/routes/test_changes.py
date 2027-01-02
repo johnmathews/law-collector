@@ -80,6 +80,7 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
             "id": work_id,
             "source": "nl_bwb",
             "jurisdiction": "NL",
+            "class": "legislation",
             "type": "ministeriele-regeling",
             "native_id": "BWBR0039792",
             "url": f"/v1/works/{work_id}",
@@ -89,6 +90,9 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
             "native_id": LATEST,
             "language": "nl",
             "valid_from": "2026-12-05",
+            "state": None,
+            "state_since": None,
+            "page_url": None,
         },
         "previous_version_id": v1_id,
         "provision": {
@@ -96,6 +100,7 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
             "number": "1",
             "previous_path": "/Artikel1",
             "previous_number": "1",
+            "kind": None,
             "text_changed": None,
             "similarity": None,
             "deleted_by": None,
@@ -103,6 +108,7 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
         },
         "change_class": "text",  # "operaties 2" became "opsporing"
         "correction": False,
+        "state_change": None,
         "withdrawal": None,
         "provenance": modified["provenance"],
     }
@@ -132,6 +138,7 @@ async def test_a_removed_provision_has_only_its_previous_path(
         "number": None,
         "previous_path": "art2",
         "previous_number": "2",
+        "kind": None,
         "text_changed": None,
         "similarity": None,
         "deleted_by": None,
@@ -214,6 +221,9 @@ async def test_a_withdrawn_version_names_the_version_but_serves_no_text(
         "native_id": "V@2",
         "language": "nl",
         "valid_from": "2026-07-01",
+        "state": None,
+        "state_since": None,
+        "page_url": None,
     }
     assert withdrawn["provenance"] is None
 

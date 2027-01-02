@@ -1,7 +1,10 @@
 """The read endpoints in the OpenAPI description: response models and problem responses."""
 
+import json
+
 from lawc.api.app import create_app
 from lawc.config import Settings
+from lawc.vocabulary import DocumentClass, ProvisionKind, VersionState
 
 WORK_PATHS = {
     "/v1/works/{id}",
@@ -65,11 +68,34 @@ def test_the_shared_schemas_document_every_field() -> None:
         "provision",
         "change_class",
         "correction",
+        "state_change",
         "withdrawal",
         "provenance",
     }
     diff = schemas["WorkDiff"]["properties"]
     assert {"from", "to"} <= set(diff)
+
+
+def test_the_reference_says_class_and_lists_the_values_of_each_filter() -> None:
+    """`class` is a reserved word in Python: the reference shows the word that clients send and
+    read."""
+    spec = create_app(Settings(_env_file=None)).openapi()
+    assert "class_" not in json.dumps(spec)
+    for name in ("Work", "WorkRef", "Watch", "WatchCreate"):
+        assert spec["components"]["schemas"][name]["properties"]["class"]["description"], name
+    classes, kinds = [*DocumentClass], [*ProvisionKind]
+    for path, filters in (
+        ("/v1/works", {"class": classes, "kind": kinds, "state": [*VersionState]}),
+        ("/v1/search", {"class": classes, "kind": kinds}),
+        ("/v1/changes", {"class": classes}),
+        ("/v1/publications", {"class": classes}),
+    ):
+        parameters = {item["name"]: item for item in spec["paths"][path]["get"]["parameters"]}
+        for name, values in filters.items():
+            [reference, _null] = parameters[name]["schema"]["anyOf"]
+            schema = spec["components"]["schemas"][reference["$ref"].rsplit("/", 1)[-1]]
+            # One value is a constant.
+            assert schema.get("enum", [schema.get("const")]) == values, (path, name)
 
 
 def test_the_diff_schema_states_the_limits_the_code_applies() -> None:

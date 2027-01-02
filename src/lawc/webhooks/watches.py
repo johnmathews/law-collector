@@ -31,6 +31,7 @@ from lawc.db.models.webhooks import (
     WebhookDelivery,
 )
 from lawc.product import PRODUCT
+from lawc.vocabulary import DocumentClass
 from lawc.webhooks.dispatch import cursor_for_share
 from lawc.webhooks.ids import new_endpoint_id
 from lawc.webhooks.metrics import DELIVERIES_FINISHED
@@ -53,6 +54,7 @@ class WatchSpec:
     description: str | None = None
     jurisdiction: str | None = None
     source_key: str | None = None
+    work_class: DocumentClass | None = None
     work_type: str | None = None
     work_ids: tuple[int, ...] | None = None
 
@@ -143,6 +145,7 @@ def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -
         description=body.description,
         jurisdiction=jurisdiction,
         source_key=body.source,
+        work_class=body.class_,
         work_type=body.type,
         work_ids=tuple(dict.fromkeys(body.work_ids)) if body.work_ids is not None else None,
     )
@@ -196,6 +199,7 @@ async def create_watch(session: AsyncSession, *, api_key_id: int, spec: WatchSpe
         description=spec.description,
         jurisdiction=spec.jurisdiction,
         source_key=spec.source_key,
+        work_class=spec.work_class,
         work_type=spec.work_type,
         work_ids=list(spec.work_ids) if spec.work_ids is not None else None,
         starts_after_event_id=starts_after,
