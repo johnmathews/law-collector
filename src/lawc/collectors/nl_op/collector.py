@@ -16,10 +16,14 @@ run between the two events must not tombstone a live work.
 
 The routes: `events` (both signals, the primary), `sru` (SRU only, no withdrawals; also
 the backfill route) and `event-files` (event files only, 31 days back at most).
+
+Publications can also be named by their identifiers (`named_works`, `lawc backfill --works`):
+one SRU query each.
 """
 
 import dataclasses
 import logging
+import re
 from collections import Counter
 from collections.abc import AsyncIterator, Iterable, Sequence
 from datetime import date, datetime, timedelta
@@ -56,6 +60,7 @@ from lawc.collectors.nl_op.signals import (
     SruPage,
     SruRecord,
     day_query,
+    identifier_query,
     latest_states,
     parse_event_file,
     parse_sru_page,
@@ -72,6 +77,11 @@ MAX_EVENT_DAYS = 31  # event files read back from today at most; SRU covers olde
 SRU_PAGE_SIZE = 1000
 MAX_SLICE = 5000  # a day slice above this is split into one query per collection
 MAX_SRU_PAGES = 100  # per query: a guard against a paging loop, not a limit
+MAX_NAMED_WORKS = 100  # of one run: one SRU query and two downloads each
+IDENTIFIER = re.compile(r"[a-z]+(-[0-9A-Za-z]+)+")
+"""A publication's identifier: `stcrt-2026-46054`, `kst-36625-1`, `kst-CLXXV-A`. No
+character of it means something in a query."""
+UNKNOWN_REASON = "unknown"  # of a named publication: SRU has no record of it
 ALL_NAMES = tuple(collection.publication_name for collection in IN_SCOPE.values())
 # Why a `Verwijderd` was not withdrawn: the XML is still served (a replacement caught
 # half-way), or the check itself failed (5xx, 429, ...). A later run that reads the same
@@ -139,6 +149,55 @@ class NlOpCollector(BaseCollector):
             raise ValueError(msg)
         records = [record async for record in self._sru_days(start, end)]
         for ref in self._merge({}, records, chosen.name, use_sru=True):
+            yield ref
+
+    def check_works(self, works: Sequence[str], route: str) -> None:
+        """At most `MAX_NAMED_WORKS` identifiers of publications, through `sru`."""
+        if route != SRU:
+            msg = f"route {route} cannot collect named works; use {SRU}"
+            raise ValueError(msg)
+        if not works:
+            msg = "the list names no work"
+            raise ValueError(msg)
+        bad = [work for work in works if IDENTIFIER.fullmatch(work) is None]
+        if bad:
+            msg = (
+                f"not a publication's identifier: {', '.join(map(repr, bad))} (an identifier "
+                "looks like stcrt-2026-46054)"
+            )
+            raise ValueError(msg)
+        if len(works) > MAX_NAMED_WORKS:
+            msg = (
+                f"the list names {len(works)} works, more than the {MAX_NAMED_WORKS} one run "
+                "takes; use a window for more"
+            )
+            raise ValueError(msg)
+
+    async def named_works(self, works: Sequence[str], *, route: str) -> AsyncIterator[DocRef]:
+        """Exactly these publications, each asked of SRU by its identifier."""
+        self.check_works(works, route)
+        refs: list[DocRef] = []
+        left_out: dict[str, str] = {}
+        for work in works:
+            page = await self._sru_page(identifier_query(work), 1)
+            record = {found.identifier: found for found in page.records}.get(work)  # the last wins
+            if record is None:
+                left_out[work] = UNKNOWN_REASON
+            elif (reason := skip_reason(record.collection)) is not None:
+                left_out[work] = reason
+            elif not record.has_xml:
+                left_out[work] = NO_XML_REASON
+            else:
+                refs.append(self._record_ref(record, route))
+        if left_out:
+            named = ", ".join(f"{work} ({reason})" for work, reason in left_out.items())
+            msg = (
+                f"{len(left_out)} of the {len(works)} named works cannot be collected: {named}. "
+                f"{UNKNOWN_REASON} means that SRU has no record of the publication. Nothing was "
+                "downloaded; take them off the list and run again"
+            )
+            raise CollectorError(msg)
+        for ref in refs:
             yield ref
 
     def _merge(

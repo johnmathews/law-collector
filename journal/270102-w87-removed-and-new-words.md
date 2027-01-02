@@ -23,3 +23,8 @@ stcrt-2025-21885 shows how, so the official print is one of the things to compar
 
 **Left for later:** search that knows the signs (a number right behind one is not found, nor a phrase over a mark), and
 the mark for publications that come in late.
+
+**Collecting one publication by name.** `lawc backfill nl_op --route sru --works stcrt-2026-46054` asks SRU for one
+publication by its identifier. Until now only whole days could be collected, and a weekday has about 700 publications. Tried
+on the development machine with the recorded search answer and the stored file: three requests, published at once with
+one `added` event, and a second run adds nothing.

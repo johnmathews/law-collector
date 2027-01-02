@@ -275,6 +275,26 @@ sources only, from the finish of the latest publishable run of any kind: run 32'
 2026-12-24 11:11 CET. `law-collector: source stale` fires 36 hours later, at 23:11 CET on
 2026-12-25, after the first scheduled run at 06:45 CET.
 
+### 4.2 Collecting named publications
+
+For a few publications that are missing, name them in place of a window:
+
+```bash
+lawc backfill nl_op --route sru --works stcrt-2026-46054 [<identifier> ...]
+```
+
+- **The list:** 1 to 100 identifiers. A malformed one or a longer list is refused before anything is written. The run's
+  `run started` log line and its `stats.works` hold the list.
+- **What it asks:** SRU once per publication, by `dt.identifier` (recorded on 2027-01-02), then its XML and its metadata.
+  Nothing else is discovered, and nothing is withdrawn.
+- **A publication that cannot be collected** fails the run before the first download. The error names each one with its
+  reason: `unknown` (SRU has no record of it), `no_xml`, or a collection that is out of scope.
+- **The verdict** follows the ordinary rules ([health §3](../health.md#3-checks-and-the-order-of-the-rules)). New
+  publications count as no change, so such a run is published at once when the health checks pass. In a run of a few
+  publications one that cannot be read quarantines the run.
+- **The daily run** starts where it would have without this run, and `lawc reparse` refuses a run of named publications, as
+  for [eu_cellar](eu-cellar.md#43-collecting-named-works-w51).
+
 ## 5. From a publication to a document
 
 The parser (`publication.py`) reads the XML with the standard library's parser (no

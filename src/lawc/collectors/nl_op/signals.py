@@ -228,6 +228,11 @@ def parse_sru_page(body: bytes) -> SruPage:
     return SruPage(int(total_text), int(next_text) if next_text else None, records)
 
 
+def identifier_query(identifier: str) -> str:
+    """The CQL query for one publication, by its identifier (`stcrt-2026-46054`)."""
+    return f'c.product-area==officielepublicaties AND dt.identifier=="{identifier}"'
+
+
 def day_query(day: date, names: Sequence[str]) -> str:
     """The CQL query for one day slice over the given publication names."""
     either = " OR ".join(f'w.publicatienaam=="{name}"' for name in names)
