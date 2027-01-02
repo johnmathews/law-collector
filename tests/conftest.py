@@ -13,7 +13,10 @@ the clean-up. A test of the default itself removes it (``monkeypatch.delenv``).
 import logging
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
+import procrastinate.periodic
 import pytest
 
 TEST_ENV = "test"
@@ -21,6 +24,10 @@ KEYED_IN_TESTS = frozenset(
     {"api.example.test", "toy.example.test", "127.0.0.1", "publications.europa.eu"}
 )
 """The portals that a test may give a made-up key (`lawc.config.PORTAL_KEYS`)."""
+
+SCHEDULES_READ = datetime(2027, 1, 2, 8, 3, tzinfo=UTC)
+"""The time at which a worker in a test reads its schedules: 09:03 in Amsterdam, when no source,
+no daily email and no hourly clean-up is due."""
 
 os.environ["LAWC_ENV"] = TEST_ENV
 
@@ -52,3 +59,12 @@ def _restore_root_logger() -> Iterator[None]:
     yield
     root.handlers[:] = handlers
     root.setLevel(level)
+
+
+@pytest.fixture(autouse=True)
+def _schedules_by_a_fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker queues what its schedules name for the ten minutes before it starts. By the real
+    clock, each test with a worker got one more run of the toy source between 04:30 and 04:40 in
+    Amsterdam, and failed or waited for ever."""
+    clock = SimpleNamespace(time=SCHEDULES_READ.timestamp)
+    monkeypatch.setattr(procrastinate.periodic, "time", clock)

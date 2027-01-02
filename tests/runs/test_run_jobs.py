@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
-from procrastinate import exceptions
+from procrastinate import exceptions, periodic
 from procrastinate.jobs import Job, Status
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select
@@ -121,6 +121,12 @@ async def app(
         yield app
 
 
+@pytest.fixture
+def app_without_database(enabled_toy: RegisteredSource) -> RunApp:
+    registry = Registry([enabled_toy])
+    return create_app(conninfo="postgresql://unused/x", registry=registry, environment=None)
+
+
 def test_conninfo_drops_the_sqlalchemy_driver() -> None:
     url = "postgresql+psycopg://lawc:secret@localhost:15432/lawc"
     assert conninfo_from_url(url) == "postgresql://lawc:secret@localhost:15432/lawc"
@@ -149,6 +155,22 @@ def test_one_periodic_job_per_enabled_source(
     assert task.configure_kwargs["task_kwargs"] == {"source": "toy_source"}
     assert {RUN_TASK, SCHEDULED_TASK} <= set(app.tasks)
     assert app.tasks[RUN_TASK].queue == QUEUE
+
+
+@pytest.mark.parametrize(
+    ("minute", "due"), [(None, False), (29, False), (31, True), (39, True), (41, False)]
+)
+def test_the_hour_of_the_day_queues_no_run_in_a_test(
+    app_without_database: RunApp, minute: int | None, due: bool
+) -> None:
+    """`None` is the clock that every test has (`tests/conftest.py`). The others show what the
+    real clock did: a worker that starts up to ten minutes after 04:30 queues the day's run."""
+    now = vars(periodic)["time"].time()
+    if minute is not None:
+        now = datetime(2027, 1, 2, 3, minute, tzinfo=UTC).timestamp()
+    deferrer = periodic.PeriodicDeferrer(app_without_database.periodic_registry)
+    queued = [task.task.name for task, _ in deferrer.get_previous_tasks(at=now)]
+    assert queued == ([SCHEDULED_TASK] if due else [])
 
 
 def test_without_a_schedule_the_other_jobs_stay(enabled_toy: RegisteredSource) -> None:
@@ -1718,13 +1740,7 @@ async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
         await app.run_worker_async(
             queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
         )
-        # Between :17 and :27 past each hour the periodic deferrer also queues that hour's
-        # job (procrastinate defers ticks up to 10 minutes late): look at ours alone.
-        [job] = [
-            job
-            for job in await jobs_of(app, RETENTION_TASK)
-            if job.task_kwargs.get("timestamp") == 1_800_000_000
-        ]
+        [job] = await jobs_of(app, RETENTION_TASK)
         assert job.status == "succeeded"
     assert set(await _staged_runs(run_env)) == {latest}
     async with run_env.session_factory() as session:
