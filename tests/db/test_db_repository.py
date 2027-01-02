@@ -1,10 +1,11 @@
 """lawc.db.repository: what each read path returns for live data."""
 
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.db.models import (
@@ -226,18 +227,38 @@ async def test_changes_after_pages_by_cursor_and_filters(
 
 
 async def test_unapplied_effects_of_a_work(
-    session: AsyncSession, repo: Repository, make_work: MakeWork
+    session: AsyncSession, repo: Repository, make_work: MakeWork, source: Source
 ) -> None:
+    """Those of one language, the newest first."""
     work = await make_work(native_id="w")
-    assert await repo.unapplied_effects_of(work.id) == []
-    effect = UnappliedEffect(
-        work_id=work.id,
-        affecting_ref="ukpga/2026/7",
-        affected_provisions="s. 5(1)",
-        effect_type="words substituted",
-        in_force_on=date(2027, 1, 1),
-        requires_applied=True,
-    )
-    session.add(effect)
+    run = Run(source_id=source.id)
+    session.add(run)
     await session.flush()
-    assert await repo.unapplied_effects_of(work.id) == [effect]
+    assert await repo.unapplied_effects_of(work.id, "en") == []
+    day = datetime(2027, 1, 1, tzinfo=UTC)
+
+    async def effect(ref: str, language: str = "en", **fields: Any) -> UnappliedEffect:
+        row = UnappliedEffect(
+            work_id=work.id,
+            language=language,
+            source_ref=ref,
+            affecting_ref="ukpga/2026/7",
+            run_id=run.id,
+            **{"observed_at": day, **fields},
+        )
+        session.add(row)
+        await session.flush()
+        return row
+
+    old = await effect("old", observed_at=day - timedelta(days=1), in_force_on=date(2029, 1, 1))
+    undated = await effect("undated")
+    early = await effect("early", in_force_on=date(2027, 4, 1))
+    late = await effect("late", in_force_on=date(2027, 7, 1))
+    also_late = await effect("also late", in_force_on=date(2027, 7, 1))
+    dutch = await effect("old", language="nl")
+    newest_first = [also_late, late, early, undated, old]
+    assert await repo.unapplied_effects_of(work.id, "en") == newest_first
+    # Also when Postgres does not read them from the index, which has this order.
+    await session.execute(text("SET LOCAL enable_indexscan = off"))
+    assert await repo.unapplied_effects_of(work.id, "en") == newest_first
+    assert await repo.unapplied_effects_of(work.id, "nl") == [dutch]

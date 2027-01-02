@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field
 from lawc.api.schemas.common import (
     ALL_MISSING_VERSIONS,
     MISSING_VERSIONS,
+    NEWEST_UNAPPLIED_EFFECTS,
     UNAPPLIED_EFFECTS,
+    UNAPPLIED_EFFECTS_TOTAL,
     MissingVersion,
     UnappliedEffect,
     Version,
@@ -65,6 +67,7 @@ class WorkDocument(BaseModel):
     version: Version = Field(description="The version valid on `as_of`.")
     provisions: list[Provision] = Field(description="Its provisions, in document order.")
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    unapplied_effects_total: int = Field(description=UNAPPLIED_EFFECTS_TOTAL)
     missing_versions: list[MissingVersion] = Field(description=MISSING_VERSIONS)
 
 
@@ -75,7 +78,14 @@ class VersionList(BaseModel):
     data: list[Version] = Field(
         description="Its versions, by language, then validity start, then observation."
     )
-    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    unapplied_effects: list[UnappliedEffect] = Field(
+        description="The newest three amendments in each language shown that the source knows of "
+        "and has not put in the text yet. `GET /v1/works/{id}` gives all of a language."
+    )
+    unapplied_effects_total: int = Field(
+        description="How many amendments the source knows of and has not put in the text yet, in "
+        "all languages shown together."
+    )
     missing_versions: list[MissingVersion] = Field(description=ALL_MISSING_VERSIONS)
 
 
@@ -87,5 +97,6 @@ class ProvisionDocument(BaseModel):
     language: str = Field(description="The language of the text, ISO 639-1.")
     version: Version = Field(description="The version valid on `as_of`.")
     provision: Provision = Field(description="The provision.")
-    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    unapplied_effects: list[UnappliedEffect] = Field(description=NEWEST_UNAPPLIED_EFFECTS)
+    unapplied_effects_total: int = Field(description=UNAPPLIED_EFFECTS_TOTAL)
     missing_versions: list[MissingVersion] = Field(description=MISSING_VERSIONS)

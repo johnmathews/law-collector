@@ -91,6 +91,24 @@ def expression_is_visible(
     return and_(work_is_visible(work_id), expression_not_tombstoned(expression_id))
 
 
+def effect_is_visible() -> ColumnElement[bool]:
+    """True for an unapplied amendment of a work that is served, and not tied to a version that
+    has a tombstone."""
+    return and_(
+        work_is_visible(UnappliedEffect.work_id),
+        or_(
+            UnappliedEffect.expression_id.is_(None),
+            expression_not_tombstoned(UnappliedEffect.expression_id),
+        ),
+    )
+
+
+def newest_effects(effect: type[UnappliedEffect] = UnappliedEffect) -> list[ColumnElement[Any]]:
+    """The order of unapplied amendments in an answer: seen last, then starting last, and those
+    without a day after those. `ix_unapplied_effect_newest` has the same order."""
+    return [effect.observed_at.desc(), effect.in_force_on.desc().nulls_last(), effect.id.desc()]
+
+
 # --- helpers ----------------------------------------------------------------------- #
 
 
@@ -344,19 +362,17 @@ class Repository:
 
     # --- unapplied effects ---
 
-    async def unapplied_effects_of(self, work_id: int) -> list[UnappliedEffect]:
-        """Amendments known but not yet applied to the work's text (F9; empty in M1)."""
+    async def unapplied_effects_of(self, work_id: int, language: str) -> list[UnappliedEffect]:
+        """Every amendment that the source has not put in the work's text in this language yet
+        (F9), the newest first."""
         result = await self._session.scalars(
             select(UnappliedEffect)
             .where(
                 UnappliedEffect.work_id == work_id,
-                work_is_visible(UnappliedEffect.work_id),
-                or_(
-                    UnappliedEffect.expression_id.is_(None),
-                    expression_not_tombstoned(UnappliedEffect.expression_id),
-                ),
+                UnappliedEffect.language == language,
+                effect_is_visible(),
             )
-            .order_by(UnappliedEffect.id)
+            .order_by(*newest_effects())
         )
         return list(result.all())
 

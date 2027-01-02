@@ -21,10 +21,11 @@ from sqlalchemy import (
     Integer,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy import text as sql_text
-from sqlalchemy.dialects.postgresql import ARRAY, REGCONFIG, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REGCONFIG, TSVECTOR
 from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,6 +36,7 @@ from lawc.vocabulary import ProvisionKind, ProvisionState, VersionState
 _SHA256_HEX = "~ '^[0-9a-f]{64}$'"
 _LANGUAGE_CODE = "~ '^[a-z]{2,3}$'"
 _EMPTY_JSON = sql_text("'{}'::jsonb")
+_EMPTY_JSON_LIST = sql_text("'[]'::jsonb")
 # Headings rank above body text in search results.
 TEXT_SEARCH_SQL = (
     "setweight(to_tsvector(search_config, coalesce(heading, '')), 'A') || "
@@ -424,20 +426,66 @@ class ExpressionProvision(Base):
 
 
 class UnappliedEffect(Base):
-    """An amendment the source knows about but has not applied to its text (F9). M2 fills it."""
+    """An amendment that the source knows of and has not put in the law's text yet (F9).
+
+    Publishing keeps these rows equal to the list in the newest file of the law in that language
+    (`lawc.pipeline.effects`). `source_ref` is the source's id of the amendment, `dates` has each
+    day on which it starts to hold, with the part if only a part does, and `in_force_on` is the
+    first of them. `date_to_come`: the source has fixed no day yet, for all of it or for a part.
+    `observed_at` is when it was first seen, and `run_id` the last run that changed the row.
+    """
 
     __tablename__ = "unapplied_effect"
 
     id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
-    work_id: Mapped[int] = mapped_column(ForeignKey("work.id"), index=True)
+    work_id: Mapped[int] = mapped_column(ForeignKey("work.id"))
+    language: Mapped[str]
+    source_ref: Mapped[str]
     expression_id: Mapped[int | None] = mapped_column(ForeignKey("expression.id"))
     affecting_ref: Mapped[str]
+    affecting_url: Mapped[str | None]
+    affecting_provisions: Mapped[str | None]
     affected_provisions: Mapped[str | None]
     effect_type: Mapped[str | None]
     in_force_on: Mapped[date | None]
+    dates: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default=_EMPTY_JSON_LIST)
+    date_to_come: Mapped[bool] = mapped_column(server_default=false())
     requires_applied: Mapped[bool | None]
     details: Mapped[dict[str, Any]] = mapped_column(server_default=_EMPTY_JSON)
     observed_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    run_id: Mapped[int] = mapped_column(ForeignKey("run.id"))
+
+    __table_args__ = (
+        UniqueConstraint("work_id", "language", "source_ref"),
+        # The order of the API's lists, and all that their number depends on (0020).
+        Index(
+            "ix_unapplied_effect_newest",
+            "work_id",
+            "language",
+            sql_text("observed_at DESC"),
+            sql_text("in_force_on DESC NULLS LAST"),
+            sql_text("id DESC"),
+            postgresql_include=["expression_id"],
+        ),
+    )
+
+
+class EffectList(Base):
+    """Of which file the stored list of unapplied amendments is, for a law in one language.
+
+    There is a row for an empty list too: an older file may not bring back what a newer one no
+    longer lists.
+    """
+
+    __tablename__ = "effect_list"
+
+    work_id: Mapped[int] = mapped_column(
+        ForeignKey("work.id"), primary_key=True, autoincrement=False
+    )
+    language: Mapped[str] = mapped_column(primary_key=True)
+    raw_sha256: Mapped[str] = mapped_column(ForeignKey("raw_snapshot.sha256"))
+    retrieved_at: Mapped[datetime]
+    run_id: Mapped[int] = mapped_column(ForeignKey("run.id"))
 
 
 class Tombstone(Base):

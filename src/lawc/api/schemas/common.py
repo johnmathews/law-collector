@@ -299,20 +299,47 @@ class VersionRef(BaseModel):
         )
 
 
+class InForceDate(BaseModel):
+    """A day on which an amendment, or a part of it, comes into force."""
+
+    on: date = Field(description="The day.")
+    part: str | None = Field(
+        description="What comes into force that day, in the source's words (`for specified "
+        "purposes`). Null when the source names no part."
+    )
+
+
 class UnappliedEffect(BaseModel):
-    """An amendment the source knows of but has not yet applied to the text (F9)."""
+    """An amendment that the source knows of and has not put in the text yet (F9)."""
 
     affecting: str = Field(description="The amending act, as the source cites it.")
+    affecting_url: str | None = Field(description="The official page of the amending act.")
+    affecting_provisions: str | None = Field(
+        description="The provisions of the amending act that make the change, as the source "
+        "cites them."
+    )
     affected_provisions: str | None = Field(
         description="The provisions it affects, as the source lists them."
     )
     effect_type: str | None = Field(
         description="What it does, in the source's words (`words substituted`)."
     )
-    in_force_on: date | None = Field(description="When the amendment takes effect, if known.")
+    in_force_on: date | None = Field(
+        description="The first day on which the amendment is in force; null when no day is known. "
+        "An amendment can come into force in parts: `dates` has them all."
+    )
+    dates: list[InForceDate] = Field(
+        description="Each day on which the amendment or a part of it comes into force, earliest "
+        "first. An amendment can be in force for some purposes only."
+    )
+    date_to_come: bool = Field(
+        description="Whether the source says that a day is still to be fixed, for the amendment or "
+        "for a part of it. With `false` and no `dates`, the source says nothing about the day."
+    )
     requires_applied: bool | None = Field(
         description="Whether the source says the text is incomplete until it is applied."
     )
+    language: str = Field(description="The language of the text it concerns, ISO 639-1.")
     version_id: int | None = Field(
         description="The version it concerns, when it concerns one version only."
     )
@@ -322,18 +349,31 @@ class UnappliedEffect(BaseModel):
     def of(cls, effect: db.UnappliedEffect) -> Self:
         return cls(
             affecting=effect.affecting_ref,
+            affecting_url=effect.affecting_url,
+            affecting_provisions=effect.affecting_provisions,
             affected_provisions=effect.affected_provisions,
             effect_type=effect.effect_type,
             in_force_on=effect.in_force_on,
+            dates=[InForceDate.model_validate(date) for date in effect.dates],
+            date_to_come=effect.date_to_come,
             requires_applied=effect.requires_applied,
+            language=effect.language,
             version_id=effect.expression_id,
             observed_at=utc(effect.observed_at),
         )
 
 
 UNAPPLIED_EFFECTS = (
-    "Amendments the source knows of but has not applied to the text yet (F9). Empty "
-    "for M1's sources; a text with unapplied effects is not the law as it stands."
+    "Every amendment that the source knows of and has not put in the text yet, in the language "
+    "shown, the newest first."
+)
+NEWEST_UNAPPLIED_EFFECTS = (
+    "The newest three amendments that the source knows of and has not put in the text yet, in "
+    "the language shown. `GET /v1/works/{id}` gives them all."
+)
+UNAPPLIED_EFFECTS_TOTAL = (
+    "How many amendments the source knows of and has not put in the text yet, in the language "
+    "shown."
 )
 
 
@@ -378,7 +418,8 @@ class WorkItem(BaseModel):
         description="The version the work is listed by (docs/api.md §7.3), whose title "
         "names it; null only when no version is left to serve."
     )
-    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    unapplied_effects: list[UnappliedEffect] = Field(description=NEWEST_UNAPPLIED_EFFECTS)
+    unapplied_effects_total: int = Field(description=UNAPPLIED_EFFECTS_TOTAL)
     missing_versions: list[MissingVersion] = Field(description=NEWEST_MISSING_VERSION)
 
 

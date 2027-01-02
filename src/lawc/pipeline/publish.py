@@ -107,6 +107,11 @@ CHANGE_EVENTS = PromCounter(
     "lawc_pipeline_change_events", "Change events published by runs.", ["source", "kind"]
 )
 VERDICTS = PromCounter("lawc_pipeline_verdicts", "Verdicts given to runs.", ["source", "verdict"])
+EFFECTS = PromCounter(
+    "lawc_pipeline_effects",
+    "Amendments not yet in a law's text, whose stored rows a published run changed.",
+    ["source", "change"],
+)
 
 FailedClosed = Literal["apply", "provider_error"]
 """Why `publish_run` quarantined a run without the provider's verdict: a staged item could
@@ -358,6 +363,10 @@ def _count(outcome: PublishOutcome) -> None:
     if outcome.published:
         for kind, count in outcome.changes.events.items():
             CHANGE_EVENTS.labels(outcome.source_key, kind).inc(count)
+        for change in ("added", "changed", "removed"):
+            EFFECTS.labels(outcome.source_key, change).inc(
+                getattr(outcome.changes, f"effects_{change}")
+            )
     if texts := outcome.changes.kept_texts:
         log.info(
             "%d documents keep their text, because the new file is a second choice: %s",

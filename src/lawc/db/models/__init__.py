@@ -12,6 +12,7 @@ from lawc.db.models.base import NAMING_CONVENTION, Base, text_enum
 from lawc.db.models.core import (
     ChangeEvent,
     ChangeKind,
+    EffectList,
     Expression,
     ExpressionProvision,
     FetchOutcome,
@@ -44,6 +45,7 @@ __all__ = [
     "Base",
     "ChangeEvent",
     "ChangeKind",
+    "EffectList",
     "Expression",
     "ExpressionProvision",
     "FetchOutcome",

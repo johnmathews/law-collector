@@ -266,6 +266,7 @@ def _check_ids(document: NormalizedDocument) -> None:
         ("the version id", document.expression.native_id),
         *((f"the {alias.scheme} alias", alias.value) for alias in document.work.aliases),
         *(("the path of a provision", provision.path) for provision in document.provisions),
+        *(("the id of an amendment", a.source_id) for a in document.unapplied_effects or ()),
     ]
     for name, value in ids:
         size = len((value or "").encode(errors="replace"))

@@ -449,6 +449,39 @@ class NormalizedProvision(BaseModel):
     state: ProvisionState | None = Field(default=None, exclude_if=_not_given)
 
 
+class InForce(BaseModel):
+    """A day on which an amendment starts to hold, and for what, in the source's words
+    (`for specified purposes`). `part` None: the source names no part."""
+
+    model_config = _FROZEN
+
+    on: date
+    part: str | None = Field(default=None, min_length=1)
+
+
+class UnappliedAmendment(BaseModel):
+    """An amendment that the source knows of and has not put in the law's text yet.
+
+    `source_id` is the source's own id of the amendment, the same in every file that lists it: it
+    tells publishing which amendments are new, changed or gone. `affecting` is the amending act as
+    the source cites it, and `affecting_url` its official page: an http address is refused, so a
+    reader whose source writes one turns it into https. `dates` has each day that the source
+    gives, and `date_to_come` says that it has fixed no day yet, for all of it or for a part.
+    `requires_applied` is whether the source will put it in the text; None: it does not say."""
+
+    model_config = _FROZEN
+
+    source_id: str = Field(min_length=1)
+    affecting: str = Field(min_length=1)
+    affecting_url: str | None = Field(default=None, pattern=r"^https://")
+    affecting_provisions: str | None = Field(default=None, min_length=1)
+    affected_provisions: str | None = Field(default=None, min_length=1)
+    effect_type: str | None = Field(default=None, min_length=1)
+    requires_applied: bool | None = None
+    dates: tuple[InForce, ...] = ()
+    date_to_come: bool = False
+
+
 TEXT = "text"
 """In `NormalizedDocument.unstated`: the file is a second choice, for want of a better format."""
 KEEPABLE = frozenset(
@@ -507,6 +540,9 @@ class NormalizedDocument(BaseModel):
     `expression.valid_from` (with `source_declared`) follows it. `expression.text` keeps a
     published text that was read from a file of another format.
 
+    `unapplied_effects` lists the amendments that are not in the law's text yet. None: the source
+    does not say, and what is stored stays. Empty: the source says that there is none.
+
     `remarks` say what the reader decided and a person should look at, each a kind, a colon and
     the place: the run's stats count each kind and the log names the document. They are not
     published.
@@ -521,6 +557,9 @@ class NormalizedDocument(BaseModel):
     provisions: tuple[NormalizedProvision, ...]
     unstated: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
     remarks: tuple[str, ...] = Field(default=(), exclude_if=lambda remarks: not remarks)
+    unapplied_effects: tuple[UnappliedAmendment, ...] | None = Field(
+        default=None, exclude_if=_not_given
+    )
     before: ReadAgain | None = Field(default=None, exclude_if=lambda before: before is None)
 
     @field_validator("unstated")
@@ -534,6 +573,18 @@ class NormalizedDocument(BaseModel):
                 msg = f"unstated names {name!r}, which is no field that can be kept"
                 raise ValueError(msg)
         return names
+
+    @field_validator("unapplied_effects")
+    @classmethod
+    def _amendments_unique(
+        cls, amendments: tuple[UnappliedAmendment, ...] | None
+    ) -> tuple[UnappliedAmendment, ...] | None:
+        seen = Counter(amendment.source_id for amendment in amendments or ())
+        twice = sorted(source_id for source_id, n in seen.items() if n > 1)
+        if twice:
+            msg = f"unapplied amendments listed twice: {', '.join(twice)}"
+            raise ValueError(msg)
+        return amendments
 
     @field_validator("provisions")
     @classmethod

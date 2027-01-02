@@ -179,5 +179,7 @@ class ToyCollector(BaseCollector):
                     }
                     for article in articles
                 ],
+                # Absent, and not null, when the toy does not say: the document tells the two apart.
+                **{name: data[name] for name in ("unapplied_effects",) if name in data},
             }
         )

@@ -55,7 +55,7 @@ curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/resolve?id=BWBR003979
     {"work": {"id": 1, "source": "nl_bwb", "jurisdiction": "NL", "class": "legislation",
               "type": "ministeriele-regeling", "native_id": "BWBR0039792", "url": "/v1/works/1"},
      "version": {"id": 3, "title": "Regeling vergoedingen militairen DSI", "valid_from": "2026-12-05"},
-     "unapplied_effects": [], "missing_versions": []}
+     "unapplied_effects": [], "unapplied_effects_total": 0, "missing_versions": []}
   ]
 }
 ```
@@ -82,6 +82,7 @@ curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/works/<work-id>?as_of
      "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e..."}
   ],
   "unapplied_effects": [],
+  "unapplied_effects_total": 0,
   "missing_versions": []
 }
 ```
