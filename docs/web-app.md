@@ -1,6 +1,6 @@
 # Subscriber web app
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the account tests](../tests/accounts/) against Postgres 17, the web app's checks and [all its browser tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the account tests](../tests/accounts/) against Postgres 17 and the web app's checks); 2027-01-01 ([all its browser tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -235,7 +235,7 @@ All need a session except `POST /session`. Unsafe ones need the checks of sectio
 | `DELETE /app/api/keys/{prefix}` | 204; the key is revoked at once |
 | `GET /app/api/keys/{prefix}/usage?days=30` | the key's `requests` and `throttled` per UTC day (1 to 90 days) and its `daily_quota` |
 | `GET /app/api/watches` | the watches of all the account's keys, each with its `key_prefix` and `key_revoked`, without `/v1`'s `deliveries_url` |
-| `POST /app/api/watches` `{key_prefix, url, ...}` | 201 with the watch; the body is `POST /v1/watches`'s plus `key_prefix` |
+| `POST /app/api/watches` `{key_prefix, url, ...}` | 201 with the watch; the body is `POST /v1/watches`'s plus `key_prefix`. The form does not ask for a `class`, and the list does not show one |
 | `DELETE /app/api/watches/{id}` | 204; its pending deliveries are cancelled |
 
 - **Another account's key or watch answers `404 unknown-key` or `404 unknown-watch`,**

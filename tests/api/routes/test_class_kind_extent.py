@@ -401,6 +401,26 @@ async def test_works_read_provisions_only_of_sources_that_declare_the_value(
     assert _named(get("/v1/works", extent=NORTH)) == []
 
 
+async def test_the_feed_goes_on_when_the_package_of_a_source_is_gone(
+    headers: dict[str, str],
+    seed: "Seeder",
+    sources: dict[str, RegisteredSource],
+    make_app: Callable[..., FastAPI],
+) -> None:
+    """Nothing knows the class of its documents any more, and its events stay."""
+    await seed.toy({"native_id": "M", "type": "manual"})
+    await seed.toy(seed.withdrawal("M"))
+    del sources["toy_source"]
+    client = TestClient(make_app())
+    response = client.get("/v1/changes", headers=headers)
+    assert response.status_code == 200, response.text
+    [event] = response.json()["data"]
+    assert (event["kind"], event["work"]["source"]) == ("withdrawn", "toy_source")
+    assert event["work"]["class"] is None
+    response = client.get("/v1/changes", params={"class": "guidance"}, headers=headers)
+    assert (response.status_code, response.json()["data"]) == (200, [])
+
+
 @pytest.mark.usefixtures("of_each_class")
 @pytest.mark.parametrize(
     ("path", "params"),
@@ -441,6 +461,28 @@ async def test_an_unknown_kind_or_extent_is_a_422_that_names_the_known_ones(
     body = expect_problem(client.get(url, headers=headers), 422, "invalid-request")
     assert body["errors"][0]["location"] == f"query.{name}"
     assert all(value in body["detail"] for value in known)
+
+
+@pytest.mark.usefixtures("of_each_class")
+async def test_a_class_finds_nothing_of_a_source_that_clients_cannot_see(
+    headers: dict[str, str],
+    sources: dict[str, RegisteredSource],
+    make_app: Callable[..., FastAPI],
+) -> None:
+    hidden = sources["toy_source"].config.model_copy(update={"collect_only": True})
+    for shown in (True, False):
+        if not shown:
+            sources["toy_source"] = replace(sources["toy_source"], config=hidden)
+        client = TestClient(make_app())
+        for path, params in (
+            ("/v1/works", {}),
+            ("/v1/search", {"q": "huur"}),
+            ("/v1/changes", {}),
+            ("/v1/publications", {"date": "2026-07-01"}),
+        ):
+            response = client.get(path, params={**params, "class": "guidance"}, headers=headers)
+            assert response.status_code == 200, response.text
+            assert bool(response.json()["data"]) is shown, path
 
 
 async def test_an_extent_of_a_source_that_clients_cannot_see_is_unknown(

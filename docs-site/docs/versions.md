@@ -33,10 +33,10 @@ where it gives one. A provision has one too, where its source dates provisions.
 because the source gave none. When Constanto last fetched the text is
 `provenance.retrieved_at`, a date that belongs to the copy and not to the law.
 
-Some sources give every version with its dates, and some give the text of today. Of the
-second kind you read: "This source publishes its current text. `valid_from` is the day
-Constanto first read this version. `source_changed_on` is the day the source last changed
-it." Every version since then is kept, like any other.
+A source can give only its text of today, without the versions before it. For such a
+source: This source publishes its current text. `valid_from` is the day Constanto first
+read this version. `source_changed_on` is the day the source last changed it. Every
+version since then is kept, like any other.
 
 ## 3. Every end date is exclusive
 
@@ -140,9 +140,9 @@ document says it already. `kind=rule` in search returns only such provisions. In
 
 ## 10. Where a text applies: `extent`
 
-`extent` is a list of codes for the parts of a country where a text applies. Each source
-has its own list, and `GET /v1/sources` gives its codes and their names in `extents`. An
-empty `extents` means that the source gives none.
+A source can say in which parts of a country a text applies. `extent` is then a list of
+codes. They are the source's own, and `GET /v1/sources` gives them with their names in
+`extents`, which is empty for a source that gives none.
 
 - On a version, null means that the source does not say where it applies.
 - On a provision, null means that the version's `extent` applies. A provision with its own
@@ -155,7 +155,8 @@ empty `extents` means that the source gives none.
 A source can keep a text and mark it as no longer current. Its version then has `state`
 `no_longer_current`, and `state_since` where the source gives the day. The text stays, and
 so does its history. `GET /v1/works?state=no_longer_current` lists the works whose version
-in force has that mark, and each change of it is an
+in force has that mark today, or on the day in `in_force_on`. A mark without a day counts
+for every day. Each change of a mark is an
 [event](changes.md#5-a-text-that-is-no-longer-current).
 
 A provision can have a `state` too: `not_in_force` when it is part of the text and not in

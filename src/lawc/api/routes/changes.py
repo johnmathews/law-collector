@@ -55,7 +55,8 @@ from lawc.api.schemas.common import (
     refuse_nul,
     utc,
 )
-from lawc.collectors.registry import Registry
+from lawc.collectors.classes import class_of
+from lawc.collectors.registry import Registry, UnknownSourceError
 from lawc.db import models as db
 from lawc.db.repository import expression_not_tombstoned, work_is_visible
 from lawc.vocabulary import DocumentClass
@@ -170,6 +171,16 @@ def _provision(event: db.ChangeEvent, since: date | None) -> ProvisionChange | N
     )
 
 
+def work_class(registry: Registry, source_key: str, work: db.Work) -> DocumentClass | None:
+    """The work's class. None as well for a source whose package is gone: its events stay in the
+    feed, and nothing knows its classes any more."""
+    try:
+        config = registry.get(source_key).config
+    except UnknownSourceError:
+        return None
+    return class_of(config, work.type, work.source_metadata)
+
+
 def _state_change(event: db.ChangeEvent) -> StateChange | None:
     if event.kind is not db.ChangeKind.STATE_CHANGED:
         return None
@@ -201,7 +212,7 @@ async def events_out(
     out = []
     for event in events:
         work = works[event.work_id]
-        config = registry.get(keys[work.source_id]).config
+        key = keys[work.source_id]
         expression = expressions.get(event.expression_id) if event.expression_id else None
         withdrawn = event.kind is db.ChangeKind.WITHDRAWN
         out.append(
@@ -211,7 +222,7 @@ async def events_out(
                 kind=event.kind,
                 scope=_scope(event),
                 recorded_at=utc(event.recorded_at),
-                work=WorkRef.of(work, config),
+                work=WorkRef.of(work, key, work_class(registry, key, work)),
                 version=VersionRef.of(expression, event) if expression is not None else None,
                 previous_version_id=event.previous_expression_id,
                 provision=_provision(event, since.get(event.id)),
@@ -220,7 +231,7 @@ async def events_out(
                 state_change=_state_change(event),
                 withdrawal=(Withdrawal(reason=event.details["reason"]) if withdrawn else None),
                 provenance=(
-                    provenance_of(expression, config)
+                    provenance_of(expression, registry.get(key).config)
                     if expression is not None and not withdrawn
                     else None
                 ),

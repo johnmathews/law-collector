@@ -78,6 +78,21 @@ async def test_works_by_the_state_of_the_version_in_force(
     assert body["errors"][0]["location"] == "query.state" and ENDED in body["detail"]
 
 
+async def test_a_mark_counts_from_its_day_and_one_without_a_day_for_every_day(
+    client: TestClient, headers: dict[str, str], seed: "Seeder"
+) -> None:
+    await seed.toy({"native_id": "P", "type": "manual"}, {"native_id": "Q", "type": "manual"})
+    await seed.mark("P@1", state=ENDED, state_since=date(2026, 11, 2))
+    await seed.mark("Q@1", state=ENDED)
+    for day, named in (("2026-11-01", ["Q"]), ("2026-11-02", ["P", "Q"]), (None, ["P", "Q"])):
+        on = {} if day is None else {"in_force_on": day}
+        assert _named(client, headers, state=ENDED, **on) == named, day
+    # A mark for a day to come: the text is still current today.
+    await seed.mark("P@1", state_since=date(2099, 1, 1))
+    assert _named(client, headers, state=ENDED) == ["Q"]
+    assert _named(client, headers, state=ENDED, in_force_on="2099-01-01") == ["P", "Q"]
+
+
 # --- the event ------------------------------------------------------------------------- #
 
 
@@ -92,6 +107,7 @@ async def test_a_mark_and_its_end_are_events_with_the_state_before_and_after(
         "P@1",
         state=ENDED,
         state_since="2027-01-11",
+        page_url=PAGE,
         state_before=None,
         state_after=ENDED,
     )
@@ -102,21 +118,22 @@ async def test_a_mark_and_its_end_are_events_with_the_state_before_and_after(
         "native_id": "P@1",
         "language": "nl",
         "valid_from": "2026-01-01",
-        "page_url": PAGE,
     }
+    of_the_day = {"state": ENDED, "state_since": "2027-01-11", "page_url": PAGE}
+    nothing = dict.fromkeys(of_the_day)
     assert (marked["kind"], marked["scope"]) == ("state_changed", "expression")
     assert marked["work"]["class"] == "guidance"
-    assert marked["version"] == version | {"state": ENDED, "state_since": "2027-01-11"}
+    assert marked["version"] == version | of_the_day
     assert marked["state_change"] == {"before": None, "after": ENDED}
     assert marked["provision"] is None and marked["withdrawal"] is None
     assert marked["previous_version_id"] == marked["version"]["id"]
     assert marked["change_class"] is None and marked["correction"] is False
     assert marked["provenance"]["source"] == "toy_source"
     # The mark is gone, and the event of the day says so, whatever the version has now.
-    assert back["version"] == version | {"state": None, "state_since": None}
+    assert back["version"] == version | nothing
     assert back["state_change"] == {"before": ENDED, "after": None}
-    # An event from before there were states has no word about one.
-    assert added["version"] == version | {"state": None, "state_since": None}
+    # An event from before there were states and pages has no word about them.
+    assert added["version"] == version | nothing
     assert added["state_change"] is None
 
 
@@ -137,27 +154,17 @@ async def test_an_event_says_what_its_provision_was_when_it_was_written(
     assert [event["provision"]["kind"] for event in events] == ["rule", "guidance", None]
 
 
-async def test_a_withdrawn_version_names_no_page(
+async def test_a_withdrawn_event_names_the_page_it_was_written_with(
     client: TestClient, headers: dict[str, str], seed: "Seeder"
 ) -> None:
-    """As it names no source and no licence: the text is no longer ours to point at."""
+    """Like every event. What the version has does not count, and the licence stays out."""
     await seed.toy({"native_id": "V", "type": "manual"})
-    new_text = (("1", None, "Een andere tekst."),)
-    await seed.toy(
-        {
-            "native_id": "V",
-            "type": "manual",
-            "version": "V@2",
-            "valid_from": "2026-07-01",
-            "articles": new_text,
-        }
-    )
-    await seed.mark("V@2", page_url=PAGE)
-    assert _events(client, headers)[-1]["version"]["page_url"] == PAGE
-    await seed.toy(seed.withdrawal("V", expression_native_id="V@2"))
-    withdrawn = _events(client, headers)[-1]
-    assert (withdrawn["kind"], withdrawn["version"]["native_id"]) == ("withdrawn", "V@2")
-    assert withdrawn["version"]["page_url"] is None and withdrawn["provenance"] is None
+    await seed.mark("V@1", page_url=f"{PAGE}/later")
+    for details in ({"page_url": PAGE}, {}):
+        await seed.event(ChangeKind.WITHDRAWN, "V", "V@1", reason="source_withdrawn", **details)
+    _, *withdrawn = _events(client, headers)
+    assert [event["version"]["page_url"] for event in withdrawn] == [PAGE, None]
+    assert [event["provenance"] for event in withdrawn] == [None, None]
 
 
 def test_the_reference_names_every_kind_and_that_new_ones_can_come() -> None:

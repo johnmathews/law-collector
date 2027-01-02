@@ -812,3 +812,33 @@ def test_a_guide_page_answers_only_get_and_head(site: Path) -> None:
         assert client.post(path).status_code == 405, path
     response = client.post("/guides/provenance.html")
     assert response.json()["type"] == "/problems/method-not-allowed"
+
+
+GUIDES_SOURCE = ROOT / "docs-site" / "docs"
+
+
+def _guide(name: str) -> str:
+    """A guide as one line of text, so that a line break is no difference."""
+    return " ".join((GUIDES_SOURCE / name).read_text(encoding="utf-8").split())
+
+
+def test_the_guides_say_some_sources_only_of_what_a_live_source_does() -> None:
+    """Of anything else they say what a source can do: a reader would look for it in vain."""
+    said = [
+        found
+        for path in sorted(GUIDES_SOURCE.glob("*.md"))
+        for found in re.findall(r"[Ss]ome sources (?:\w+ ?){4}", _guide(path.name))
+    ]
+    assert said == ["Some sources publish a hash of ", "Some sources publish the last day "]
+
+
+def test_the_guide_says_what_the_dates_of_a_source_without_versions_mean() -> None:
+    assert (
+        "For such a source: This source publishes its current text. `valid_from` is the day "
+        "Constanto first read this version. `source_changed_on` is the day the source last "
+        "changed it."
+    ) in _guide("versions.md")
+
+
+def test_the_guide_on_extent_holds_for_a_source_that_gives_none() -> None:
+    assert "Each source has its own list" not in _guide("versions.md")

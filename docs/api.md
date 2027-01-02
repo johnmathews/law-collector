@@ -410,16 +410,16 @@ their response models in `lawc.api.schemas`.
 
   | Field | On | Holds |
   | --- | --- | --- |
-  | `class` | a work, also in events and hits | `legislation`, `regulator_rules`, `guidance` or `publication`, the same for every source. It is worked out for each answer from `[classes]` in `source.toml` (`lawc.collectors.classes.class_of`) and is stored nowhere, so it can change without an event. Null for a type without a class |
+  | `class` | a work, also in events and hits | `legislation`, `regulator_rules`, `guidance` or `publication`, the same for every source. It is worked out for each answer from `[classes]` in `source.toml` (`lawc.collectors.classes.class_of`) and is stored nowhere, so it can change without an event. Null for a type without a class, and in an event of a source whose package is gone |
   | `kind` | a provision, also in hits and events | `rule`, `guidance`, `evidential_provision` or `other`, where one document mixes them. Null when the class says it. In an event it is `provision.kind`, as it was then |
   | `extent` | a version and a provision, also in hits | a list of the source's own codes (`GET /v1/sources`). Null on a version: the source does not say. Null on a provision: the version's extent applies |
   | `source_changed_on` | a version and a provision | the source's own date of last change, or null |
   | `state` | a version and a provision | `no_longer_current` on a version, `not_in_force` on a provision, else null. The text stays |
   | `state_since`, `page_url` | a version, also in events | the day the source gives for the state; the official page, for people |
 
-  A source that publishes only its current text reads as follows: "This source publishes its
+  For a source that gives only its text of today: This source publishes its
   current text. `valid_from` is the day Constanto first read this version.
-  `source_changed_on` is the day the source last changed it."
+  `source_changed_on` is the day the source last changed it.
 - **The four kinds of date** (F3) are on every `version` object: validity
   (`valid_from`, `valid_to`), efficacy (`efficacy_from`, `efficacy_to`; null means the
   same as validity), publication (`published_on`, `gazette_ref`) and `observed_at`
@@ -536,7 +536,7 @@ default 100). Filters, all optional and combined with AND:
 | `lang` | with a version in this language |
 | `kind` | whose version in force has a provision of this kind (`rule`) |
 | `extent` | whose version in force applies here, or a provision of it. With `kind`, one provision has both, and its own extent goes before its version's |
-| `state` | whose version in force has this state (`no_longer_current`) |
+| `state` | whose version in force has this state (`no_longer_current`) on that day. A mark without a day (`state_since` null) counts for every day |
 
 The filters on a version test one version: a work is kept when one of its versions passes
 them all. For `kind`, `extent` and `state` that is the version in force on `in_force_on`, or
@@ -737,7 +737,7 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | Member | Holds |
 | --- | --- |
 | `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version, or one whose state changed), `provision` |
-| `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served). `state` and `state_since` are from the event, as they were then; `page_url` is null for `withdrawn` |
+| `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served). `state`, `state_since` and `page_url` are from the event, as they were then, and null in an event without them |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction and for `state_changed` |
 | `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `kind`, what the provision was then (null in an event from before the kinds); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
 | `change_class` | what kind of change it is: `text`, `added`, `removed`, `repealed`, `figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction` ([the rules](pipeline.md#61-the-class-of-a-change)). Null for an event about a whole work or version, for a kind without rules, when no class could be given, and for events from before the classes. It filters nothing |

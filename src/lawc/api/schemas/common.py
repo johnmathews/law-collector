@@ -17,7 +17,6 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from lawc.api.errors import INVALID_REQUEST, ProblemError
 from lawc.api.provenance import Provenance
-from lawc.collectors.classes import class_of
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
 from lawc.db.models.missing import MissingReason
@@ -182,12 +181,12 @@ class WorkRef(WithClass):
     url: str = Field(description="Its document: `/v1/works/{id}`.")
 
     @classmethod
-    def of(cls, work: db.Work, config: SourceConfig) -> Self:
+    def of(cls, work: db.Work, source_key: str, class_: DocumentClass | None) -> Self:
         return cls(
             id=work.id,
-            source=config.key,
+            source=source_key,
             jurisdiction=work.jurisdiction,
-            class_=class_of(config, work.type, work.source_metadata),
+            class_=class_,
             type=work.type,
             native_id=work.native_id,
             url=work_url(work.id),
@@ -282,13 +281,13 @@ class VersionRef(BaseModel):
     valid_from: date = Field(description="First day the version is valid.")
     state: VersionState | None = Field(description=f"{STATE} As it was at the event.")
     state_since: date | None = Field(description=STATE_SINCE)
-    page_url: str | None = Field(description=f"{PAGE_URL} Null for `withdrawn`.")
+    page_url: str | None = Field(description=f"{PAGE_URL} As it was at the event.")
 
     @classmethod
     def of(cls, expression: db.Expression, event: db.ChangeEvent) -> Self:
-        """The state is from the event, not from the version: an event never changes."""
+        """The state and the page are from the event, not from the version: an event never
+        changes."""
         details: Mapping[str, Any] = event.details
-        withdrawn = event.kind is db.ChangeKind.WITHDRAWN
         return cls(
             id=expression.id,
             native_id=expression.native_id,
@@ -296,7 +295,7 @@ class VersionRef(BaseModel):
             valid_from=expression.valid_from,
             state=details.get("state"),
             state_since=details.get("state_since"),
-            page_url=None if withdrawn else expression.page_url,
+            page_url=details.get("page_url"),
         )
 
 

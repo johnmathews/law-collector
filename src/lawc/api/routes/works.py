@@ -222,6 +222,9 @@ def holds_on(
     The rule of `Repository.expression_as_of`, for many works at once: visible, valid on
     `on`, and no other visible version valid on `on` starts later, or starts the same day
     and was observed later, or ties on both with a higher id.
+
+    A date in `on` may read `work` itself and not an alias of it, or the rule looks at every
+    work again.
     """
     other = aliased(db.Expression)
     beats = or_(
@@ -863,7 +866,11 @@ async def list_works(
     ] = None,
     state: Annotated[
         VersionState | None,
-        Query(description="Only works whose version in force has this state."),
+        Query(
+            description="Only works whose version in force has this state on that day: on "
+            "`in_force_on`, or today. A mark without a day (`state_since` null) counts for every "
+            "day."
+        ),
     ] = None,
     cursor: Annotated[
         str | None, Query(description="A `next_cursor` from this endpoint, for the next page.")
@@ -902,10 +909,11 @@ async def list_works(
     if of_the_version_in_force:
         day = in_force_on or today_by_jurisdiction(db.Work.jurisdiction, context.clock())
         conditions.append(holds_on(db.Expression, day))
+        if state is not None:
+            since = db.Expression.state_since
+            conditions += [db.Expression.state == state, or_(since.is_(None), since <= day)]
     elif in_force_on is not None:
         conditions.append(valid_on(db.Expression, in_force_on))
-    if state is not None:
-        conditions.append(db.Expression.state == state)
     if by_provision:
         conditions.append(_has_provision(kind, place))
         query = query.where(_from_sources_with(context, kind, place))

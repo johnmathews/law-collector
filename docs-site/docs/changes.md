@@ -125,7 +125,7 @@ so a client that reads past them later sees only the withdrawal.
 
 ## 5. A text that is no longer current
 
-Some sources keep a text online and mark it as no longer current. Constanto keeps
+A source can keep a text online and mark it as no longer current. Constanto keeps
 serving it, with its history, and the feed has one `state_changed` event:
 
 ```json
@@ -142,8 +142,8 @@ serving it, with its history, and the feed has one `state_changed` event:
 - When the source takes its mark back, another event has `after: null`.
 - A document that has the mark when Constanto first reads it has only its `added` event,
   which carries the `state`.
-- An event keeps the `state` and `state_since` of its own moment. The version itself has
-  them [as they are now](versions.md#11-a-text-that-is-no-longer-current-state).
+- An event keeps the `state`, `state_since` and `page_url` of its own moment. The version
+  itself has them [as they are now](versions.md#11-a-text-that-is-no-longer-current-state).
 
 ## 6. Other ways to see changes
 

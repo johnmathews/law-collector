@@ -38,8 +38,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lawc.api.routes.changes import events_out
-from lawc.collectors.classes import class_of
+from lawc.api.routes.changes import events_out, work_class
 from lawc.db import models as db
 from lawc.db.models.api import ApiKey
 from lawc.db.models.webhooks import (
@@ -248,9 +247,7 @@ async def _one_batch(runtime: WebhookRuntime, batch_size: int) -> _Batch:
             )
         }
         classes = {
-            work.id: class_of(
-                runtime.registry.get(keys[work.source_id]).config, work.type, work.source_metadata
-            )
+            work.id: work_class(runtime.registry, keys[work.source_id], work)
             for work in works.values()
         }
         pairs: list[tuple[_Target, db.ChangeEvent]] = []
