@@ -839,7 +839,9 @@ async def test_a_reading_that_cannot_be_ended_holds_up_neither_the_next_nor_the_
         async with asyncio.timeout(20):
             async with worker_module.portals_shown(sessions, policies, every=0.05):
                 try:
-                    await asyncio.sleep(0.5)
+                    while started < worker_module.PORTALS_STUCK:  # however slow the machine is
+                        await asyncio.sleep(0.05)
+                    await asyncio.sleep(0.5)  # the time for some more, if nothing held them back
                     assert started == worker_module.PORTALS_STUCK, "hanging readings pile up"
                     assert REGISTRY.get_sample_value(READ_AT, read) == before
                     closed = {"closed_by": "run 9", "closed_reason": "a bot check"}
