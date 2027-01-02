@@ -322,7 +322,7 @@ def _entries(body: bytes, name: str) -> list[Any]:
 
 def _is_empty(had: Fetched) -> bool:
     """Whether an answer is whole and names no provision, which is how the API says of a standard
-    that it has no text (docs/sources/uk-fca-handbook.md §4.1)."""
+    that it has no text (docs/sources/uk-fca-handbook.md §4.2)."""
     if had.result.status in NOT_THERE:
         return False
     try:

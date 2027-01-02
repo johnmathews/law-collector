@@ -75,9 +75,10 @@ From fourteen requests, made between 19:05 and 19:14 CET:
   policy statements behind it. The rest of the answer is the same. It made PRIN 1 54% larger and SUP 16 21%. The one
   standard that was asked had none.
 - **The same question twice** gave the same bytes, some seconds apart. Only the Handbook's tree has `generated_at`.
-- **An unknown id is a 400** ("Invalid chapter_id"). **A chapter of the Handbook without provisions is a 404** ("No provisions available"), and a standard without them is a 200 with an empty list:
-  `glossaryter` and `glossarydef`, the glossary's own two in the tree. Such an answer is `without_file`, and the copy can
-  be complete.
+- **An unknown id is a 400** ("Invalid chapter_id").
+- **A chapter of the Handbook without provisions is a 404** ("No provisions available"), such as `glossaryter` and `glossarydef`, the
+  glossary's own two in the tree. Such an answer is `without_file`, and the copy can be complete.
+- **A standard without provisions is a 200** with an empty list ([§4.2](#42-when-a-copy-is-not-complete) says how it is counted).
 - **A chapter can be a link only:** `iprufsoc-link` has one provision, which points to a PDF on the website.
 - **Small answers can be slow.** The first ten took 0.2 to 0.5 seconds, SUP 16 included. Five minutes later three small ones took about
   11 seconds each, and a fourth was a 502 with `Retry-After: 60`. The fetch layer waits as long as asked.
