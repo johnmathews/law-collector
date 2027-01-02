@@ -75,7 +75,7 @@ def test_what_needs_the_owner_is_counted_and_comes_first() -> None:
     assert [item.red for item in email.others] == [True, True, False]
     assert [item.you == "Nothing." for item in email.others] == [False, False, True]
     assert email.others_title == "Also open" and email.solved == ()
-    assert text(email).count("What you do: Look at its changes, then release it:") == 5
+    assert text(email).count("Needed from you: Look at its changes, then release it:") == 5
     assert build(facts(held[0])).title == "1 problem needs you"
     assert build(facts(held[0], run(2, V.HELD, 4, source="eu"))).title == (
         "2 problems open, 2 need you"
@@ -91,7 +91,7 @@ def test_an_open_problem_is_in_the_subject_also_when_nobody_has_to_act() -> None
     assert email.subject == ("[Constanto] Tue 29 Dec: 2 problems open, nothing for you to do")
     assert email.others_title == "Open problems" and email.needs == ()
     assert all(item.you == "Nothing." for item in email.others)
-    assert text(email).count("\n  What you do: Nothing.\n") == 2
+    assert text(email).count("\n  Needed from you: Nothing.\n") == 2
     lines = {line.name: (line.state, line.text) for line in email.board}
     assert lines["Dutch laws"] == (State.OK, "Published 07:00. 1 problem open")
     assert lines["EU law"] == (State.NONE, "No daily run yet. 1 problem open")
@@ -297,7 +297,7 @@ def test_the_html_loads_nothing_and_has_no_style_sheet() -> None:
     page.feed(html(build(_busy())))
     assert {tag for tag, _ in page.tags} <= {
         *("html", "head", "meta", "title", "body", "h1"),
-        *("div", "span", "table", "tr", "td", "code", "a", "b", "ul", "li"),
+        *("div", "span", "table", "tr", "td", "code", "a", "b", "ol", "li"),
     }
     assert not any({"src", "background"} & attrs.keys() for _, attrs in page.tags)
     assert {tag for tag, attrs in page.tags if "href" in attrs} <= {"a"}
@@ -324,6 +324,36 @@ def test_both_copies_say_the_same() -> None:
     for part in said:
         assert part in words and part in plain, part
     assert unescape("&lt;img src=x&gt;") in plain
+
+
+def test_what_is_needed_is_red_and_nothing_is_green() -> None:
+    """The owner's choice of 2 January 2027."""
+    lost = MissingDocument("eu", "a", AT - HOUR, Why.NOT_DELIVERED)
+    page = html(build(facts(run(1, V.HELD, 4), missing=(lost,))))
+    answers = re.findall(r"Needed from you</td><td style=\"[^\"]*color:(#\w+);\">(\w+)", page)
+    assert answers == [("#b3261e", "Look"), ("#1f7a43", "Nothing")]
+
+
+def test_the_text_is_900_pixels_wide_at_most() -> None:
+    page = html(build(_busy()))
+    assert '<div style="max-width:900px;margin:0 auto;">' in page
+    assert "{" not in page and "}" not in page  # nothing was left to fill in
+
+
+def test_more_than_one_line_is_a_numbered_list() -> None:
+    def shown(number: int) -> tuple[str, str]:
+        missing = tuple(
+            MissingDocument("eu", f"doc-{n}", AT - HOUR, Why.NOT_DELIVERED) for n in range(number)
+        )
+        email = build(facts(missing=missing))
+        return html(email), text(email)
+
+    page, plain = shown(1)
+    assert "<ol" not in page and "\n  What is wrong: doc-0.\n" in plain
+    page, plain = shown(12)
+    assert page.count("<li") == 10 and page.index("</ol>") < page.index("And 2 more.")
+    assert "\n  What is wrong:\n    1. doc-0.\n    2. doc-1.\n" in plain
+    assert "\n    10. doc-9.\n    And 2 more.\n" in plain
 
 
 ID = "b52403d1-f4aa-11f1-a9c0-01aa75ed71a1"
@@ -358,7 +388,7 @@ def test_each_document_is_a_link_and_no_id_for_machines_is_to_be_read() -> None:
     email = build(facts(closed, missing=missing, sources=sources))
     page = _Page()
     page.feed(html(email))
-    links = [attrs["href"] for tag, attrs in page.tags if tag == "a"]
+    links = [str(attrs["href"]) for tag, attrs in page.tags if tag == "a"]
     assert links == [
         f"https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELLAR:{ID}",
         "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32027R0012",
@@ -369,8 +399,8 @@ def test_each_document_is_a_link_and_no_id_for_machines_is_to_be_read() -> None:
     for read in (email.subject, " ".join(page.words), plain):
         assert not has_id(read)
     assert "a document without a number is not needed" in plain
-    assert [link for link in links if f"\n      {link}\n" in plain] == links[1:]
-    assert "\n    - An EU document without a number.\n" in plain
+    assert [link for link in links if re.search(rf"\n +{re.escape(link)}\n", plain)] == links[1:]
+    assert re.search(r"\n    \d\. An EU document without a number\.\n", plain)
 
 
 def test_an_id_in_the_name_of_an_alert_is_not_to_be_read() -> None:

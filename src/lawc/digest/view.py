@@ -66,7 +66,9 @@ class Item:
     commands: tuple[str, ...] = ()
     """What to type or to open, each to be copied on its own."""
     entries: tuple[Entry, ...] = ()
-    """The documents it is about, after the sentence of `wrong`."""
+    """The documents it is about, after the parts of `wrong`."""
+    more: str = ""
+    """How many there are beside those in the list."""
     other_text: str = ""
     others: tuple[str, ...] = ()
     """The same for when nobody needs the work."""
@@ -154,6 +156,7 @@ def item(problem: Problem, at: datetime) -> Item:
         now=without_ids(problem.now) if open_ else "",
         you=_you(problem) if open_ else "",
         red=problem.needs,
+        more=without_ids(problem.more),
         solved="" if open_ else without_ids(problem.solved),
         commands=tuple(problem.command.splitlines()) if problem.needs else (),
         other_text=problem.other_text if problem.needs and problem.other else "",

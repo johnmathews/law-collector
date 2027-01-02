@@ -141,8 +141,8 @@ def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said
             ),
             (
                 "3 documents are missing:",
-                "1: the portal gave an error or did not answer.",
-                "2: the portal's answer was not what we expected.",
+                "1 document: the portal gave an error or did not answer.",
+                "2 documents: the portal's answer was not what we expected.",
             ),
             Fault.UNCLEAR,
             "Somebody has to check whether the portal has a text for them.",
@@ -180,8 +180,8 @@ def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said
         (
             copied(2, 4, status=S.FAILED),
             ("It did not finish.",),
-            Fault.OURS,
-            "It was cut off, for example by a restart of our server.",
+            Fault.UNCLEAR,
+            "Our server restarted, or somebody stopped it. We do not know which.",
             False,
         ),
         (
@@ -222,13 +222,70 @@ def test_the_copy_of_2_january_2027_counts_each_chapter_once(chapters: str) -> N
     problem = only(copies(copied(1, 28), copied(2, 4, *why, listed=2337)))
     assert problem.wrong == (
         "102 of 2,337 documents are missing:",
-        "2: the portal gave an error or did not answer.",
-        "76: the portal's answer was not what we expected.",
-        "24: the portal says that they do not exist. Up to 20 of these is normal.",
+        "2 documents: the portal gave an error or did not answer.",
+        "76 documents: the portal's answer was not what we expected.",
+        "24 documents: the portal says that they do not exist. Up to 20 of these is normal.",
     )
     alone = only(copies(copied(1, 28), copied(2, 4, why[2], listed=2337)))
     assert alone.wrong == ("24 of 2,337 documents are missing.",)
     assert "up to 20 is normal" in alone.because
+
+
+ONE_PAGE = "an attachment of the unknown type None in /cma-cases/harry-tuffin-investments"
+
+
+def _govuk(*why: str, **more: Any) -> Problem:
+    source = SourceInfo("uk_govuk", "GOV.UK", copies=True)
+    incomplete = replace(copied(2, 4, *why, **more), source="uk_govuk")
+    return only(facts(incomplete, sources=(source,)))
+
+
+def test_what_could_not_be_asked_is_a_list_with_each_page_once() -> None:
+    """The email of 2 January 2027 had the address of one page three times in a sentence."""
+    listed = ", ".join([ONE_PAGE] * 3)
+    problem = _govuk(f"26 documents or attachments cannot be asked: {listed} and 23 more")
+    assert problem.wrong == ("We could not ask the portal for 26 documents or attachments:",)
+    (page,) = problem.about
+    assert page.named.url == "https://www.gov.uk/cma-cases/harry-tuffin-investments"
+    assert page.text == "3 attachments do not say what kind of file they are."
+    assert problem.more == "And 23 more."
+    assert problem.fault is Fault.UNCLEAR and "None" not in problem.text
+
+
+def test_each_thing_that_could_not_be_asked_has_words() -> None:
+    odd = ("the attachments of /a, which names none", "'htp://x, y' in /b", f"{ONE_PAGE}{'x' * 60}")
+    unknown = [f"an attachment of the unknown type 'zip' in /{page}" for page in ("c", "d", "d")]
+    problem = _govuk(f"26 documents or attachments cannot be asked: {', '.join([*odd, *unknown])}")
+    assert [line.text for line in problem.about] == [
+        "it does not say which attachments it has.",
+        "an attachment is of a kind that we do not know, 'zip'.",
+        "2 attachments are of a kind that we do not know, 'zip'.",
+    ]
+    # An address that can be cut off is no link.
+    assert problem.wrong[1:] == ("'htp://x, y' in /b.", f"A{odd[2][1:]}.")
+    assert problem.more == ""
+
+
+def test_a_reason_with_examples_beside_another_stays_a_sentence() -> None:
+    problem = _govuk("2 requests got no answer", "9 answers are older than it: /a, /b and 7 more")
+    assert problem.wrong[-1] == "9 answers are older than it: /a, /b and 7 more."
+    alone = _govuk("9 answers are older than it: /a, /b and 7 more")
+    assert alone.wrong == ("9 answers are older than it:", "/a.", "/b.")
+    assert alone.more == "And 7 more."
+
+
+def test_documents_without_a_name_of_their_own_have_one_line() -> None:
+    """The FCA's technical standards: on 2 January 2027 two lines read the same."""
+    why = ("2 requests got no answer", "5 documents failed (fetch 5)")
+    newest = replace(copied(2, 4, *why, listed=9), source="uk_fca_handbook")
+    assert newest.copy is not None
+    failed = ("MIPRUSCH4", "s1c2", "s1c3")
+    newest = replace(newest, copy=replace(newest.copy, failed=failed))
+    source = SourceInfo("uk_fca_handbook", "FCA Handbook", copies=True)
+    problem = only(facts(newest, sources=(source,)))
+    names = [line.named.name for line in problem.about]
+    assert len(names) == 2 and len(set(names)) == 2
+    assert {line.text for line in problem.about} == {"one of the missing documents."}
 
 
 def test_no_word_says_that_something_was_to_be_published() -> None:
@@ -537,7 +594,7 @@ async def test_a_copy_that_runs_and_one_whose_process_died(
     assert [going.started for going in found.going_on] == [AT - 4.5 * HOUR]
     assert problems(found) == []
     (problem,) = problems(await _read(sessions, source))
-    assert problem.because.startswith("It was cut off") and not problem.needs
+    assert problem.because.startswith("Our server restarted") and not problem.needs
 
 
 async def test_an_incomplete_copy_and_the_day_it_is_of(

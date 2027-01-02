@@ -187,7 +187,7 @@ def test_a_killed_backfill_that_was_started_again_is_for_the_owner_to_judge() ->
     )
     going = (GoingOn("daily", K.SCHEDULED, AT - HOUR),)
     busy = only(facts(killed, later, going_on=going))
-    assert busy.needs and busy.command == "" and "Wait until it ends" in busy.text
+    assert not busy.needs and "the next email says what to do about this one" in busy.now
     others = [run(n, None, 60 - n, kind=K.BACKFILL, status=RunStatus.FAILED) for n in (45, 46)]
     assert len(problems(facts(killed, later, *others))) == 2
     # Each is told, also while there is nothing to type.
@@ -203,7 +203,7 @@ def test_a_backfill_that_was_killed_is_closed_by_the_owner() -> None:
     assert one.needs and one.command == lawc("runs", "cancel", "45")
     assert "not recorded what run 45 had to collect" in one.text
     every = only(facts(*killed, good))
-    assert every.what == "one-time collection stopped halfway (3 times)"
+    assert every.what == "run started by hand stopped halfway (3 times)"
     assert "runs 45, 46 and 47" in every.text
     assert every.command.splitlines() == [
         lawc("runs", "cancel", str(number)) for number in (45, 46, 47)
@@ -236,13 +236,15 @@ def test_the_owner_sees_which_collections_came_after_one_that_was_killed() -> No
 
 
 @pytest.mark.parametrize("kind", [K.SCHEDULED, K.BACKFILL])
-def test_a_killed_run_cannot_be_closed_while_its_source_is_busy(kind: RunKind) -> None:
+def test_a_killed_run_needs_nobody_while_its_source_is_busy(kind: RunKind) -> None:
+    """It cannot be closed then. On 2 January 2027 the run that was going on did its work again,
+    and the email told the owner to wait, in red."""
     killed = [run(n, None, 40 - n, kind=K.BACKFILL, status=RunStatus.FAILED) for n in (5, 6)]
     going = (GoingOn("daily", kind, AT - HOUR),)
     for runs in (killed[:1], killed):
         problem = only(facts(*runs, going_on=going))
-        assert problem.needs and problem.command == ""
-        assert "Wait until it ends" in problem.text
+        assert not problem.needs and "Another run of this source is going on now" in problem.now
+        assert problem.now.endswith("about this one." if len(runs) == 1 else "about these.")
     elsewhere = (GoingOn("eu", kind, AT - HOUR),)
     assert only(facts(killed[0], going_on=elsewhere)).command
 
@@ -762,7 +764,7 @@ def test_of_many_laws_ten_have_a_line() -> None:
     documents = tuple(_document(f"doc-{n}", 4) for n in range(1200))
     problem = only(facts(missing=documents))
     assert problem.what == "1,200 documents missing" and len(problem.about) == 10
-    assert problem.wrong == ("", "And 1,190 more.")
+    assert problem.wrong == () and problem.more == "And 1,190 more."
 
 
 @pytest.mark.parametrize(
@@ -832,7 +834,7 @@ def test_the_size_of_a_file_is_told_beside_our_limit() -> None:
         ({"reason": BROKEN_OFF, "unreachable": True}, Fault.PORTAL, False),
         # On 2 January 2027 most of such failures were ours: an empty answer is a good one there.
         ({"reason": NOT_FETCHED}, Fault.UNCLEAR, True),
-        ({"verdict": None, "status": RunStatus.FAILED}, Fault.OURS, False),
+        ({"verdict": None, "status": RunStatus.FAILED}, Fault.UNCLEAR, False),
         ({"reason": BROKEN_OFF}, Fault.UNCLEAR, True),
         ({"reason": "could not compute the change set: x"}, Fault.OURS, True),
         ({"reason": "something new"}, Fault.UNCLEAR, True),

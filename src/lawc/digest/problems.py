@@ -26,7 +26,7 @@ document, so only its numbers are used (`lawc.health.causes`).
 
 import re
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -144,7 +144,9 @@ class Problem:
     command: str = ""
     """What to type or to open. Of some commands each is a line. Only with `you`."""
     about: tuple[About, ...] = ()
-    """The documents it is about, after the first sentence of `wrong`."""
+    """The documents it is about, after the parts of `wrong`."""
+    more: str = ""
+    """How many there are beside those that it names."""
     source: str | None = None
     runs: frozenset[int] = field(default_factory=frozenset)
     verdict: RunVerdict | None = None
@@ -180,7 +182,7 @@ class Problem:
     def text(self) -> str:
         """All its sentences in the order of the email."""
         open_ = (self.fault.value, self.because, self.now, self.you, self.repair)
-        said = (*self.wrong, *((self.solved,) if self.resolved else open_))
+        said = (*self.wrong, self.more, *((self.solved,) if self.resolved else open_))
         return " ".join(sentence for sentence in said if sentence)
 
     def advised(self, advice: Advice) -> "Problem":
@@ -359,8 +361,11 @@ def _story(run: RunFact) -> _Story:
     called = _called(run)
     held, rejected = f"{called} held for review", f"{called} rejected"
     if run.verdict is None:
-        because = "It was cut off, for example by a restart of our server."
-        return _Story(f"{called} stopped halfway", "It did not finish.", Fault.OURS, because)
+        because = "Our server restarted, or somebody stopped it. We do not know which."
+        # Nor is what it had to do: it can be a collection or a correction.
+        if called == "one-time collection" and not run.again and not run.reads_copy:
+            called = "run started by hand"
+        return _Story(f"{called} stopped halfway", "It did not finish.", Fault.UNCLEAR, because)
     why = cause(run.verdict, run.reason, corrects=run.corrects)
     some = "{some} of {whole} documents "
     match why:
@@ -471,13 +476,16 @@ def _met(run: RunFact, facts: Facts) -> Advice:
     text = f"It is not recorded what run {run.id} had to collect. Run {number} met {met:,} of its "
     text += f"{stored:,} files. "
     if any(going.source == run.source for going in facts.going_on):
-        return Advice(ALONE, f"{text}{_BUSY} this one cannot be closed.")
+        return Advice(_BUSY)
     text += "If that was all its work, close it:"
     return Advice(ALONE, text, lawc("runs", "cancel", str(run.id)))
 
 
-# `lawc runs cancel` takes the source's lock.
-_BUSY = "Another run of this source is going on now. Wait until it ends: before that,"
+# `lawc runs cancel` takes the source's lock. And the one that is going on often does its work.
+_BUSY = (
+    "Another run of this source is going on now. When it has ended, the next email says what to do "
+    "about this one."
+)
 
 
 def _unrecorded(runs: Sequence[RunFact], facts: Facts) -> Advice:
@@ -488,7 +496,7 @@ def _unrecorded(runs: Sequence[RunFact], facts: Facts) -> Advice:
     said = f"run {numbers[0]}" if one else f"runs {_and([str(number) for number in numbers])}"
     text = f"It is not recorded what {said} had to collect."
     if any(going.source == source for going in facts.going_on):
-        return Advice(ALONE, f"{text} {_BUSY} {'this one' if one else 'these'} cannot be closed.")
+        return Advice(_BUSY if one else _BUSY.replace("this one.", "these."))
     since = [
         (run.documents, run.id, run.published, run.work or "route not recorded")
         for run in facts.runs
@@ -957,6 +965,55 @@ class _Gap:
     wrong: tuple[str, ...]
     fault: Fault
     because: str = ""
+    about: tuple[About, ...] = ()
+    more: str = ""
+
+
+_EXAMPLES = re.compile(r"(\d+ [^:]+): (.+?)(?: and (\d+) more)?")
+"""A reason of a copy that ends in the first few of what it counts."""
+
+_NOT_ASKED = re.compile(r"(\d+ documents or attachments) cannot be asked")
+_NEXT_EXAMPLE = re.compile(
+    r", (?=an attachment of the unknown type |the attachments of |['/]|None )"
+)
+_UNKNOWN_TYPE = re.compile(r"an attachment of the unknown type (None|'[^']*') in (/\S+)")
+_NO_LIST = re.compile(r"the attachments of (/\S+), which names none")
+_CUT = 120
+"""GOV.UK's collector keeps so many characters of each, so the address in such a one can be cut."""
+
+
+def _example(source: str, text: str, times: int) -> About | str:
+    """One thing that could not be asked for, in words, with a link to its page where one is known.
+    `times`: so many of the page have the same."""
+    if len(text) < _CUT and (unknown := _UNKNOWN_TYPE.fullmatch(text)):
+        what = "" if unknown[1] == "None" else f", {unknown[1]}"
+        one = "an attachment does not say what kind of file it is."
+        many = f"{times:,} attachments do not say what kind of file they are."
+        if what:
+            one = f"an attachment is of a kind that we do not know{what}."
+            many = f"{times:,} attachments are of a kind that we do not know{what}."
+        return About(named(source, unknown[2]), one if times == 1 else many)
+    if len(text) < _CUT and (page := _NO_LIST.fullmatch(text)):
+        return About(named(source, page[1]), "it does not say which attachments it has.")
+    return f"{text[:1].upper()}{text[1:]}{f' ({times:,} times)' if times > 1 else ''}."
+
+
+def _examples(source: str, reason: str) -> _Gap | None:
+    """A reason that names the first few of what it counts, as a list with each of them once."""
+    if (found := _EXAMPLES.fullmatch(reason)) is None:
+        return None
+    what, named_, more = found.groups()
+    if not_asked := _NOT_ASKED.fullmatch(what):
+        what = f"We could not ask the portal for {not_asked[1]}"
+    counted = Counter(_NEXT_EXAMPLE.split(named_))
+    lines = [_example(source, text, times) for text, times in counted.items()]
+    return _Gap(
+        (f"{what}:", *(line for line in lines if isinstance(line, str))),
+        Fault.UNCLEAR,
+        "The portal left something out, or our software does not know it yet.",
+        tuple(line for line in lines if isinstance(line, About)),
+        f"And {int(more):,} more." if more else "",
+    )
 
 
 def _number(pattern: re.Pattern[str], reasons: Iterable[str]) -> int:
@@ -987,6 +1044,10 @@ def _gap(run: RunFact, made: CopyFact) -> _Gap:
     return _lacking(run, [why for why in made.why if why != NOT_ENDED])
 
 
+def _of(number: int) -> str:
+    return "1 document" if number == 1 else f"{number:,} documents"
+
+
 def _lacking(run: RunFact, reasons: Sequence[str]) -> _Gap:
     """What a copy that ran to its end lacks: one number, and then its parts. A document whose
     request got no answer is in two of the reasons, and counts once."""
@@ -1000,14 +1061,17 @@ def _lacking(run: RunFact, reasons: Sequence[str]) -> _Gap:
         for why in reasons
         if why not in counted and not _NO_REPLY.fullmatch(why) and not _NOT_GOT.fullmatch(why)
     ]
+    if len(reasons) == len(rest) == 1 and (gap := _examples(run.source, rest[0])) is not None:
+        return gap
     parts = []
     if errors:
-        parts.append(f"{errors:,}: the portal gave an error or did not answer.")
+        parts.append(f"{_of(errors)}: the portal gave an error or did not answer.")
     if strange:
-        parts.append(f"{strange:,}: the portal's answer was not what we expected.")
+        parts.append(f"{_of(strange)}: the portal's answer was not what we expected.")
     for match, _ in there:
         normal = f"Up to {int(match[2]):,} of these is normal."
-        parts.append(f"{int(match[1]):,}: the portal says that they do not exist. {normal}")
+        they = "it does" if int(match[1]) == 1 else "they do"
+        parts.append(f"{_of(int(match[1]))}: the portal says that {they} not exist. {normal}")
     missing = errors + strange + sum(int(match[1]) for match, _ in there)
     parts += [_LACKS.get(why) or f"{why[:1].upper()}{why[1:]}." for why in rest]
     if missing and not rest:
@@ -1106,16 +1170,24 @@ def _copies(facts: Facts, names: Mapping[str, str]) -> list[Problem]:
     return found
 
 
-def _failed_in(run: RunFact, made: CopyFact) -> tuple[About, ...]:
+def _failed_in(run: RunFact, made: CopyFact, *, among: bool) -> tuple[About, ...]:
     """The first documents that keep a copy from being complete. One that fails every day is left
     out by a person (docs/collectors.md §2.2), who has to know which. Of a run that stopped they
-    say nothing: the portal was down."""
+    say nothing: the portal was down. `among`: the list has other lines too, so that each has to
+    say what it is."""
     if run.status is not RunStatus.SUCCEEDED:
         return ()
-    return tuple(
-        About(named(run.source, document, title=made.called.get(document)), "")
+    text = "one of the missing documents." if among else ""
+    return _once(
+        About(named(run.source, document, title=made.called.get(document)), text)
         for document in made.failed[:FAILED_NAMED]
     )
+
+
+def _once(lines: Iterable[About]) -> tuple[About, ...]:
+    """Without a line that reads the same as an earlier one: some documents have no name of their
+    own."""
+    return tuple({(line.named.name, line.named.url, line.text): line for line in lines}.values())
 
 
 def _copy_line(runs: Sequence[tuple[RunFact, CopyFact]], names: Mapping[str, str]) -> Problem:
@@ -1130,7 +1202,8 @@ def _copy_line(runs: Sequence[tuple[RunFact, CopyFact]], names: Mapping[str, str
         wrong=gap.wrong,
         fault=gap.fault,
         because=gap.because,
-        about=_failed_in(newest, made),
+        about=(*gap.about, *_failed_in(newest, made, among=len(gap.wrong) > 1)),
+        more=gap.more,
         source=newest.source,
         runs=frozenset(run.id for run, _ in runs),
         says={"daily copy missed": _ALWAYS},
@@ -1389,7 +1462,7 @@ def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
     found: list[Problem] = []
     for (source, gone, lack, why, _, _), lines in groups.items():
         every = [document for documents in lines for document in documents]
-        rest = (f"And {len(lines) - LAWS:,} more.",) if len(lines) > LAWS else ()
+        rest = f"And {len(lines) - LAWS:,} more." if len(lines) > LAWS else ""
         arrivals = [document.arrived for document in every if document.arrived]
         failed = max(document.failed or document.since for document in every)
         problem = Problem(
@@ -1398,7 +1471,7 @@ def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
             began=min(document.since for document in every),
             ended=None if gone else max(arrivals),
             about=tuple(_law(documents) for documents in lines[:LAWS]),
-            wrong=("", *rest),
+            more=rest,
             fault=_FAULTS[why][0],
             because=_because(why, lines[0]) if len(lines) == 1 else _FAULTS[why][1],
             solved="It came in." if len(lines) == 1 else "They came in.",

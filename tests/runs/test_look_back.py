@@ -738,7 +738,7 @@ async def test_the_daily_email_reads_the_row_of_a_real_run(
     said = text(build(facts))
     assert "3 problems open, 1 needs you" in said
     told = {
-        name: next(part for part in said.split("\n\n") if f"- {name}." in part)
+        name: next(part for part in said.split("\n\n") if f" {name}." in part)
         for name in ("TODAY", "LOST", "REFUSED")
     }
     for name in ("TODAY", "LOST"):
