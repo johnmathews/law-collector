@@ -114,7 +114,7 @@ def test_a_budget_bill_has_its_articles_and_its_begrotingsstaat(nl_op: Registere
         "Gegeven",
         "De Minister van Klimaat en Groene Groei,",
     ]
-    assert "Beleidsartikelen | 772.177 | 772.177 | 0" in closing
+    assert "| Beleidsartikelen | 772.177 | 772.177 | 0" in closing  # its first cell is empty (W87)
     assert "2 | CO2-vrije gascentrales | 0 | 0 | 0" in closing  # inf inside a table cell
     assert closing[-1] == "7 | Onverdeeld | 0 | 0 | 0"
 
@@ -430,37 +430,3 @@ def test_without_dtd_removes_only_the_accepted_declaration() -> None:
     assert without_dtd(body) == (b'<?xml version="1.0"?>\n\n<officiele-publicatie/>', True)
     other = b"<!DOCTYPE officiele-publicatie>\n<officiele-publicatie/>"
     assert without_dtd(other) == (other, False)
-
-
-# --- what stays refused ------------------------------------------------------------------ #
-
-
-@pytest.mark.parametrize(
-    ("old", "new", "message"),
-    [
-        (
-            b"<Al>Dit besluit treedt in werking een dag na publicatie.</Al>",
-            b"<Al>Dit besluit treedt in werking <VerwijderdeTekst>morgen</VerwijderdeTekst>"
-            b"<NieuweTekst>een dag na publicatie</NieuweTekst>.</Al>",
-            "renvooi.*VerwijderdeTekst",
-        ),
-        (
-            b"<row>",
-            b'<row wijzigactie="verwijder">',
-            "wijzigactie=.?verwijder",
-        ),
-    ],
-)
-def test_besluit_compact_1_3_renvooi_is_still_refused(
-    nl_op: RegisteredSource, old: bytes, new: bytes, message: str
-) -> None:
-    """Four of run 20's thirteen `BesluitCompact-1.3.0` files carry renvooi or a removed
-    row. With the model declared they are refusals, not drift: a rerun of window 1 counts
-    fourteen refusals (with the ten `BesluitKlassiek` ones) and no drift from this list."""
-    raw = golden(nl_op, "stcrt_stop_compact_1_3")
-    body = raw.body.replace(old, new, 1)
-    assert body != raw.body
-    marked = with_body(raw, body)
-    assert sniff(nl_op, marked) == COMPACT_1_3
-    with pytest.raises(ParseError, match=message):
-        parse_raw(nl_op, marked)

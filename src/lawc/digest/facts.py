@@ -154,7 +154,7 @@ class Why(StrEnum):
     """Why a document was not collected."""
 
     TOO_LARGE = "too large"  # over a limit of ours
-    REMOVED = "removed passage"  # the file marks text as removed, which our reader cannot show
+    REMOVED = "removed passage"  # a change shown in place: refused before W87
     UNREADABLE = "unreadable"  # the file came, and our reader did not take it
     NOT_DELIVERED = "not delivered"  # the portal gave no file, or a page for people
     NOT_LISTED = "not listed"  # an unpublished run listed it, and no run after it did

@@ -1,0 +1,96 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2025-23558",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2025-23558"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {}
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2025-23558",
+    "language": "nl",
+    "title": "Regeling van de Minister van Volkshuisvesting en Ruimtelijke Ordening van 29 juni 2025, nr. 2025-0000378452 tot wijziging van de Omgevingsregeling in verband met de beschikbaarheid van STAM, versie 5.0.",
+    "valid_from": "2025-07-07",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2025-07-07",
+    "gazette_ref": "stcrt-2025-23558",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2025-23558.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2025/stcrt-2025-23558/1/xml/stcrt-2025-23558.xml",
+    "retrieved_at": "2026-12-31T00:00:00Z",
+    "raw_sha256": "cee297734d88e40010deadb3fa3b7bfd58d8eff2095a1d64ad62eaf7fe355440",
+    "source_format": "stop-xml",
+    "schema_version": "stop-uitlevering/1.2.0/BesluitKlassiek",
+    "metadata": {
+      "available": "2025-07-07",
+      "group": "2025",
+      "version": "1",
+      "marked_changes": true,
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Regeling van de Minister van Volkshuisvesting en Ruimtelijke Ordening van 29 juni 2025, nr. 2025-0000378452 tot wijziging van de Omgevingsregeling in verband met de beschikbaarheid van STAM, versie 5.0."
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2025-07-07"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2025-23558"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Regeling van de Minister van Volkshuisvesting en Ruimtelijke Ordening van 29 juni 2025, nr. 2025-0000378452 tot wijziging van de Omgevingsregeling in verband met de beschikbaarheid van STAM, versie 5.0.\nDe Minister van Volkshuisvesting en Ruimtelijke Ordening,\nGelet op artikel 20.29 van de Omgevingswet;\nBesluit:"
+    },
+    {
+      "path": "artikel-I",
+      "number": "I",
+      "heading": null,
+      "text": "De Omgevingsregeling wordt als volgt gewijzigd:\nA Artikel 16.5 wordt op de aangegeven wijze gewijzigd:\nArtikel\n16.5 (systeembeschrijving)\nDe systeembeschrijving, bedoeld in artikel 20.29 van de wet, bestaat uit:\na. hoofdstuk 8 van de in bijlage XXXVI opgenomen Standaard toepasbare regels, versie 2.0, en de hoofdstukken 5 tot en met 9 van het daarbij behorende en in die bijlage opgenomen Informatiemodel toepasbare regels; en\nb. de hoofdstukken 3 en 4 van de in bijlage XXXVII opgenomen Standaard aanvragen en meldingen, versie [-4.0-]{+5.0+}.\nB Bijlage XXXVI wordt op de aangegeven wijze gewijzigd:\nBIJLAGE\nXXXVI BIJ ARTIKEL 16.5 VAN DEZE REGELING (STANDAARD TOEPASBARE REGELS)\n[-Deze bijlage wordt beschikbaar gesteld via: https://aandeslagmetdeomgevingswet.nl/digitaal-stelsel/technisch-aansluiten/koppelvlakken/toepasbare-regels/standaard/-]\n{+Deze bijlage wordt beschikbaar gesteld via: https://iplo.nl/digitaal-stelsel/aansluiten/standaarden/sttr-imtr/+}\nC Bijlage XXXVII wordt op de aangegeven wijze gewijzigd:\nBIJLAGE\nXXXVII BIJ ARTIKEL 16.5 VAN DEZE REGELING (STANDAARD AANVRAGEN EN MELDINGEN)\n[-Deze bijlage wordt beschikbaar gesteld via: https://aandeslagmetdeomgevingswet.nl/digitaal-stelsel/technisch-aansluiten/koppelvlakken/vergunningen/standaard/-]\n{+Deze bijlage wordt beschikbaar gesteld via: https://iplo.nl/digitaal-stelsel/aansluiten/standaarden/sttr-imtr/+}"
+    },
+    {
+      "path": "artikel-II",
+      "number": "II",
+      "heading": null,
+      "text": "Deze regeling treedt in werking met ingang van de dag na de datum van uitgifte van de Staatscourant waarin zij wordt geplaatst."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Deze regeling zal met de toelichting in de Staatscourant worden geplaatst.\n's-Gravenhage,\nDe Minister van Volkshuisvesting en Ruimtelijke Ordening,\ndrs. X. Voorbeeld\nToelichting\n1. Inleiding\nMet deze wijzigingsregeling is artikel 16.5 van de Omgevingsregeling (hierna: Or) aangepast om te verwijzen naar de nieuwste versie van de standaard aanvragen en meldingen: STAM, versie 5.0. Ook zijn bijlagen XXXVI en XXXVII aangepast, omdat de online vindplaats van de STAM en de Standaard toepasbare regels (STTR) is gewijzigd.\nDe Minister van Volkshuisvesting en Ruimtelijke Ordening,\ndrs. X. Voorbeeld"
+    }
+  ]
+}

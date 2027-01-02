@@ -684,39 +684,3 @@ def test_a_stop_delivery_without_a_text_is_drift_and_refused(nl_op: RegisteredSo
         parse_publication(raw, schema_versions=nl_op.config.schema_versions)
     with pytest.raises(ParseError, match="no text"):  # were that name ever declared
         parse_publication(raw, schema_versions=(name,))
-
-
-def _with_action(action: str) -> bytes:
-    return _stop(
-        _REGULATION.replace("<Al>eerste;</Al>", f'<Al wijzigactie="{action}">eerste;</Al>')
-    )
-
-
-@pytest.mark.parametrize("action", ["verwijder", "vervang"])
-def test_an_element_marked_for_anything_but_insertion_is_refused(
-    nl_op: RegisteredSource, action: str
-) -> None:
-    """`wijzigactie="verwijder"` marks a removed element; read as text it would look
-    current. Only `voegtoe` (an inserted element, whose text is current) is read."""
-    raw = stop_snapshot(nl_op, _with_action(action))
-    with pytest.raises(ParseError, match=f"wijzigactie=.?{action}"):
-        parse_publication(raw, schema_versions=nl_op.config.schema_versions)
-
-
-def test_an_element_marked_as_inserted_is_read_as_text(nl_op: RegisteredSource) -> None:
-    raw = stop_snapshot(nl_op, _with_action("voegtoe"))
-    document = parse_publication(raw, schema_versions=nl_op.config.schema_versions)
-    assert "2. a. eerste;" in lines(document, "artikel-I")
-
-
-@pytest.mark.parametrize("element", ["VerwijderdeTekst", "NieuweTekst"])
-def test_renvooi_text_is_refused(nl_op: RegisteredSource, element: str) -> None:
-    """An amendment in renvooi shows deleted and inserted words in place. Read as plain
-    text, the deleted words would sit beside the new ones. Backfill run 20 brought ten
-    real samples (W40); they stay refused until a unit reads renvooi."""
-    marked = _REGULATION.replace(
-        "<Al>eerste;</Al>", f"<Al>eerste <{element}>woord</{element}>;</Al>"
-    )
-    raw = stop_snapshot(nl_op, _stop(marked))
-    with pytest.raises(ParseError, match=f"renvooi.*{element}"):
-        parse_publication(raw, schema_versions=nl_op.config.schema_versions)

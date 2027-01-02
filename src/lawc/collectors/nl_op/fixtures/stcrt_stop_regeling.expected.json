@@ -40,6 +40,7 @@
       "available": "2026-12-16",
       "group": "2026",
       "version": "1",
+      "marked_changes": true,
       "record": [
         [
           "DC.title",
@@ -140,7 +141,7 @@
       "path": "artikel-I",
       "number": "I",
       "heading": null,
-      "text": "De Omgevingsregeling wordt als volgt gewijzigd:\nA Artikel 4.23a wordt op de aangegeven wijze gewijzigd:\nArtikel\n4.23a (aanwijzing vergunningvrije gevallen soorten vogelrichtlijn: gedragscodes)\n1. Als gevallen waarin het verbod om zonder omgevingsvergunning een flora- en fauna-activiteit te verrichten niet geldt als bedoeld in artikel 11.45 van het Besluit activiteiten leefomgeving, worden aangewezen de flora- en fauna-activiteiten, bedoeld in de artikelen 11.37, eerste lid, of 11.39, eerste lid, van dat besluit, die:\na. worden beschreven in een in het tweede lid aangewezen gedragscode; en\nb. betrekking hebben op soorten die vallen onder de reikwijdte van de gedragscode.\n2. Als gedragscodes als bedoeld in artikel 11.45, eerste lid, van het Besluit activiteiten leefomgeving, worden de in tabel 4.23a bedoelde gedragscodes aangewezen voor de daarbij aangegeven periode.\nTabel 4.23a Gedragscodes vogelrichtlijn\nGedragscode | Periode | Uitgezonderde verbodsbepaling\nGedragscode soortenbescherming Aedes | 1 januari 2025 tot en met 31 december 2029 | Artikel 11.37, eerste lid, onder b en d\nGedragscode soortenbescherming Bosbeheer | 1 februari 2027 tot en met 31 januari 2032 | Artikel 11.37, eerste lid, onder b en d"
+      "text": "De Omgevingsregeling wordt als volgt gewijzigd:\nA Artikel 4.23a wordt op de aangegeven wijze gewijzigd:\nArtikel\n4.23a (aanwijzing vergunningvrije gevallen soorten vogelrichtlijn: gedragscodes)\n1. Als gevallen waarin het verbod om zonder omgevingsvergunning een flora- en fauna-activiteit te verrichten niet geldt als bedoeld in artikel 11.45 van het Besluit activiteiten leefomgeving, worden aangewezen de flora- en fauna-activiteiten, bedoeld in de artikelen 11.37, eerste lid, of 11.39, eerste lid, van dat besluit, die:\na. worden beschreven in een in het tweede lid aangewezen gedragscode; en\nb. betrekking hebben op soorten die vallen onder de reikwijdte van de gedragscode.\n2. Als gedragscodes als bedoeld in artikel 11.45, eerste lid, van het Besluit activiteiten leefomgeving, worden de in tabel 4.23a bedoelde gedragscodes aangewezen voor de daarbij aangegeven periode.\nTabel 4.23a Gedragscodes vogelrichtlijn\nGedragscode | Periode | Uitgezonderde verbodsbepaling\nGedragscode soortenbescherming Aedes | 1 januari 2025 tot en met 31 december 2029 | Artikel 11.37, eerste lid, onder b en d\n{+Gedragscode soortenbescherming Bosbeheer | 1 februari 2027 tot en met 31 januari 2032 | Artikel 11.37, eerste lid, onder b en d+}"
     },
     {
       "path": "artikel-II",

@@ -29,11 +29,12 @@ after the masthead) with its own `schemaversie` when it carries one, as
 missing layer is `<none>`. So a new delivery version, a new text-model version and a new
 text model are each drift.
 
-**Renvooi** (`VerwijderdeTekst`, `NieuweTekst`: deleted and inserted words shown in place)
-is refused. Read as plain text, the deleted words would sit beside the new ones and the
-provision would say something the regulation does not; no sample has been read yet. The
-same holds for whole elements: an element with `wijzigactie` other than `voegtoe`
-(inserted, so its text is current) is refused, `verwijder` (removed) above all.
+**Marked changes** (renvooi): a delivery can show a change in place. `VerwijderdeTekst` and
+`NieuweTekst` are removed and new words; `wijzigactie` says the same of a whole element
+(`verwijder`, `voegtoe`). Both stay in the text, between signs (`marks`, W87). The innermost
+mark counts: a new list can hold words that were removed. `nieuweContainer` and
+`verwijderContainer` are about a frame around text that stays, so they mark nothing. Any other
+value is refused, and so are new words inside a removed element, which would say two things.
 """
 
 import re
@@ -42,6 +43,7 @@ from xml.etree.ElementTree import Element
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.nl_bwb._xml import read_xml
+from lawc.collectors.nl_op import marks
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -55,9 +57,20 @@ SCHEMA = "stop-uitlevering"
 NONE = "<none>"
 """A layer that declares no version or is missing: never in `source.toml`, so drift."""
 _ROOT_TAG = re.compile(rb"<OfficielePublicatie\b[^>]*>")
-RENVOOI = frozenset({"VerwijderdeTekst", "NieuweTekst"})
-INSERTED = "voegtoe"
-"""The one `wijzigactie` read: an inserted element, whose text is current."""
+WORDS = {"VerwijderdeTekst": marks.REMOVED, "NieuweTekst": marks.NEW}
+"""Elements around words; they continue a line."""
+ACTIONS = {
+    "verwijder": marks.REMOVED,
+    "voegtoe": marks.NEW,
+    "nieuweContainer": None,
+    "verwijderContainer": None,
+}
+"""`wijzigactie` -> the kind of the element's text; None when its text stays as it is."""
+SECTIONS = {"Verwijder": marks.REMOVED, "VoegToe": marks.NEW}
+"""A whole section that the act removes or adds. Nothing inside it has a mark of its own, and the
+official print crosses it out or underlines it in full, but for `SECTION_INTRO`."""
+SECTION_INTRO = frozenset({"Nummer", "Wat"})
+"""The act's own words before the section: its letter, and what happens to the section."""
 
 # STOP name -> the `officiele-publicatie` name the provision builder knows.
 RENAMES: "Mapping[str, str]" = {
@@ -148,36 +161,74 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _renamed(element: Element, identifier: str) -> Element:
+def _kind(element: Element, outer: str, identifier: str) -> str:
+    """Whether the element's text is removed, new or plain, inside text of kind `outer`."""
     name = _local(element.tag)
-    if name in RENVOOI:
-        msg = (
-            f"{identifier}: renvooi text (<{name}>) is not read yet: as plain text the deleted "
-            "and the inserted words would run together"
-        )
-        raise ParseError(msg)
     action = element.get("wijzigactie")
-    if action is not None and action != INSERTED:
-        msg = (
-            f"{identifier}: <{name} wijzigactie={action!r}> is not read yet: only inserted "
-            f"elements ({INSERTED!r}) are; a removed one would read as current text"
-        )
+    if action is not None and action not in ACTIONS:
+        known = ", ".join(ACTIONS)
+        msg = f"{identifier}: <{name} wijzigactie={action!r}> is not known ({known})"
         raise ParseError(msg)
-    copy = Element(RENAMES.get(name, name))
-    copy.text, copy.tail = element.text, element.tail
+    return _inside(outer, WORDS.get(name) or ACTIONS.get(action or "") or outer, name, identifier)
+
+
+def _kind_inside(element: Element, child: Element, kind: str, identifier: str) -> str:
+    """The kind of the text around `child`, in an element whose own text is of `kind`."""
+    name = _local(element.tag)
+    section = SECTIONS.get(name)
+    if section is None or _local(child.tag) in SECTION_INTRO:
+        return kind
+    return _inside(kind, section, name, identifier)
+
+
+def _inside(outer: str, kind: str, name: str, identifier: str) -> str:
+    if kind == marks.NEW and outer == marks.REMOVED:
+        msg = f"{identifier}: <{name}> marks new text inside removed text"
+        raise ParseError(msg)
+    return kind
+
+
+def _has_marks(element: Element, outer: str, identifier: str) -> bool:
+    """Whether any text under the element is removed or new. Checks every mark on the way."""
+    kind = _kind(element, outer, identifier)
+    found = kind != marks.PLAIN and bool(element.text and element.text.strip())
+    for child in _children(element):
+        found = (
+            _has_marks(child, _kind_inside(element, child, kind, identifier), identifier) or found
+        )
+        found = found or (kind != marks.PLAIN and bool(child.tail and child.tail.strip()))
+    return found
+
+
+def _children(element: Element) -> list[Element]:
+    return [c for c in element if isinstance(c.tag, str) and _local(c.tag) != MASTHEAD]
+
+
+def _renamed(element: Element, outer: str | None, identifier: str) -> Element:
+    """A copy with the names the provision builder knows. `outer` is the kind of the text
+    around the element, or None in a publication without marks, whose text gets no tags."""
+    name = _local(element.tag)
+    copy = Element("nadruk" if name in WORDS else RENAMES.get(name, name))
+    copy.attrib.update(element.attrib)
+    kind = None if outer is None else _kind(element, outer, identifier)
+    copy.text = element.text if kind is None else marks.tagged(element.text, kind)
+    copy.tail = element.tail if outer is None else marks.tagged(element.tail, outer)
     copy.extend(
-        _renamed(child, identifier)
-        for child in element
-        if isinstance(child.tag, str) and _local(child.tag) != MASTHEAD
+        _renamed(child, kind and _kind_inside(element, child, kind, identifier), identifier)
+        for child in _children(element)
     )
     return copy
 
 
-def to_publication_body(root: Element, identifier: str) -> Element:
-    """The text of a STOP delivery as a body in the `officiele-publicatie` vocabulary.
-    ParseError when the delivery holds no text, or renvooi."""
+def to_publication_body(root: Element, identifier: str) -> tuple[Element, bool]:
+    """The text of a STOP delivery as a body in the `officiele-publicatie` vocabulary, and
+    whether it marks removed or new text, in which case its text has the tags of `marks`.
+    ParseError when the delivery holds no text, or marks that cannot be read for sure."""
     gazette = _gazette(root)
     if gazette is None:
         msg = f"{identifier}: the STOP delivery has no text (no <tekst:OfficielePublicatie> body)"
         raise ParseError(msg)
-    return _renamed(gazette, identifier)
+    marked = _has_marks(gazette, marks.PLAIN, identifier)
+    if marked:
+        marks.refuse_tags("".join(gazette.itertext()))
+    return _renamed(gazette, marks.PLAIN if marked else None, identifier), marked

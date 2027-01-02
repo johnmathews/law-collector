@@ -412,6 +412,12 @@ their response models in `lawc.api.schemas`.
   `valid_to` 2026-12-05. When law-collector last fetched the text is
   `provenance.retrieved_at`.
 - **Provenance** is on every version (section 6).
+- **A text that shows a change in place** (W87). Some official publications change a law by showing it with the old
+  words crossed out and the new ones underlined. Their version has `marked_changes: true`, and `number`, `heading` and
+  `text` keep both: removed words in `[-` and `-]`, new words in `{+` and `+}`, as in `Richtlijn [-79-]{+2009+}`. A pair
+  can run over lines, and pairs never nest. Each of its provisions also has `redline_html`: the same provision with
+  `<del>` and `<ins>` in place of the signs, escaped as in a diff ([§7.5](#75-diffs-get-v1worksiddifffromtolang)). With `marked_changes: false`
+  such characters are the source's own, and `redline_html` is null.
 - **Unapplied effects** (F9). Every document, list item and search hit carries
   `unapplied_effects`: amendments the source knows of but has not yet applied to the
   text, read from the `unapplied_effect` table, in one query for every work of a
@@ -482,6 +488,7 @@ A `version` object:
   "efficacy_from": null, "efficacy_to": null,
   "published_on": null, "gazette_ref": null,
   "observed_at": "2026-12-14T15:24:43Z", "source_declared": true,
+  "marked_changes": false,
   "provenance": {"source": "nl_bwb", "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/...",
                  "retrieved_at": "2026-12-14T15:24:43Z", "sha256": "490e35a1...",
                  "licence": {"name": "...", "url": "..."}, "attribution": "...",
@@ -538,7 +545,7 @@ work with no version left to serve.
   "provisions": [
     {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
      "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e...",
-     "deleted_by": null}
+     "deleted_by": null, "redline_html": null}
   ],
   "unapplied_effects": [],
   "missing_versions": []

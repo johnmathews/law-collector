@@ -33,6 +33,12 @@ class Provision(BaseModel):
         description="The act that deleted it, by its number in the source (`32025D1096`), when "
         "the source says so. `text` then says that it is deleted, and by which act."
     )
+    redline_html: str | None = Field(
+        description="For a version with `marked_changes`: an HTML fragment of the provision, "
+        "number and heading on the first line, with removed words in `<del>` and new words in "
+        "`<ins>` in place of the signs. All source text is escaped and those two tags are the "
+        "only markup; keep its `\\n` line breaks (`white-space: pre-wrap`). Null otherwise."
+    )
 
 
 class WorkDocument(BaseModel):

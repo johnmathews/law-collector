@@ -19,6 +19,7 @@ from lawc.api.provenance import Provenance
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
 from lawc.db.models.missing import MissingReason
+from lawc.marked_text import is_marked
 from lawc.product import PRODUCT
 
 # --- invalid parameters ------------------------------------------------------------ #
@@ -204,6 +205,11 @@ class Version(BaseModel):
         description=f"Whether the source declared the validity dates (false: {PRODUCT} "
         "inferred them)."
     )
+    marked_changes: bool = Field(
+        description="Whether its text shows a change in place, as some official publications "
+        "do: removed words stand in `[-` and `-]`, new words in `{+` and `+}`. When false, "
+        "such characters are the source's own."
+    )
     provenance: Provenance = Field(
         description="The official source the text came from, the original file, and the "
         "licence and attribution."
@@ -224,6 +230,7 @@ class Version(BaseModel):
             gazette_ref=expression.gazette_ref,
             observed_at=utc(expression.observed_at),
             source_declared=expression.source_declared,
+            marked_changes=is_marked(expression.source_metadata),
             provenance=provenance_of(expression, config),
         )
 

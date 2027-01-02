@@ -51,6 +51,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from lawc import marked_text
 from lawc.api.auth import ApiContext, api_context
 from lawc.api.errors import PROBLEM_MEDIA_TYPE, ProblemError, problem_type
 from lawc.api.metering import metered_router
@@ -659,6 +660,13 @@ def provision_out(provision: ProvisionText, expression: db.Expression) -> Provis
         sha256=provision.text_sha256,
         # An act without a number is None here, as in the events.
         deleted_by=(expression.source_metadata.get(DELETED_KEY) or {}).get(provision.path) or None,
+        redline_html=(
+            marked_text.redline_html(
+                _with_header(provision.number, provision.heading, provision.text)
+            )
+            if marked_text.is_marked(expression.source_metadata)
+            else None
+        ),
     )
 
 
@@ -985,10 +993,12 @@ DIFF_MAX_FUZZY_PAIRS = 2_500
 
 def _shown(item: ProvisionItem | None) -> str:
     """A provision as its redline shows it: number and heading, a line break, the text."""
-    if item is None:
-        return ""
-    header = " ".join(part for part in (item.number, item.heading) if part)
-    return f"{header}\n{item.text}" if header else item.text
+    return "" if item is None else _with_header(item.number, item.heading, item.text)
+
+
+def _with_header(number: str | None, heading: str | None, text: str) -> str:
+    header = " ".join(part for part in (number, heading) if part)
+    return f"{header}\n{text}" if header else text
 
 
 def _tokens(text: str) -> list[str]:
