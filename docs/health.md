@@ -572,6 +572,7 @@ seconds, for every registered source, scheduled or not:
 | `lawc_runs_total` | runs | `source`, `kind`, `status` |
 | `lawc_pipeline_verdicts_total` | the pipeline ([§6](pipeline.md#6-change-events)) | `source`, `verdict` |
 | `lawc_pipeline_change_events_total` | the pipeline | `source`, `kind` |
+| `lawc_pipeline_effects_total` | the pipeline | `source`, `change` |
 
 ### 7.3 The healer's metrics: a contract for W11 and W12
 

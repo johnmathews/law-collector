@@ -365,13 +365,16 @@ async def search(
             )
         }
         out, missing = await works_out(context, session, list(works.values()))
-        effects = await effects_out(session, (row.work_id for row in rows))
+        effects = await effects_out(
+            session, [(row.work_id, expressions[row.expression_id].language) for row in rows]
+        )
         snippets = await headlines(session, q, [row.provision_version_id for row in rows])
     hits = []
     for row in rows:
         expression = expressions[row.expression_id]
         on = as_of or today_in(works[row.work_id].jurisdiction, now)
         plain, html = snippet_of(snippets[row.provision_version_id])
+        known = effects[row.work_id, expression.language]
         hits.append(
             SearchHit(
                 work=out[row.work_id],
@@ -389,7 +392,8 @@ async def search(
                 snippet_html=html,
                 rank=float(row.rank),
                 url=provision_url(row.work_id, row.path, on, expression.language),
-                unapplied_effects=effects[row.work_id],
+                unapplied_effects=known.newest,
+                unapplied_effects_total=known.total,
                 missing_versions=newer_than(missing[row.work_id], expression, on)[-1:],
             )
         )

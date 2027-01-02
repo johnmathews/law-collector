@@ -185,6 +185,56 @@ def test_aliases_are_unique_and_schemes_lowercase() -> None:
         document(work=work | {"aliases": [{"scheme": "eli", "value": "x"}] * 2})
 
 
+AMENDMENT: dict[str, Any] = {"source_id": "eff-1", "affecting": "2027 c. 5"}
+
+
+def test_a_document_says_nothing_or_none_or_some_of_the_amendments_still_to_come() -> None:
+    """Absent and empty differ: the source does not say, and the source says that there is none."""
+    silent, none = document(), document(unapplied_effects=[])
+    assert silent.unapplied_effects is None
+    assert "unapplied_effects" not in silent.model_dump(mode="json")
+    assert none.model_dump(mode="json")["unapplied_effects"] == []
+    dates = [{"on": "2027-04-06", "part": "for specified purposes"}, {"on": "2027-07-01"}]
+    some = document(unapplied_effects=[AMENDMENT | {"dates": dates, "date_to_come": True}])
+    for given in (silent, none, some):
+        again = NormalizedDocument.model_validate(given.model_dump(mode="json"))
+        assert again == given
+    assert some.unapplied_effects is not None
+    (one,) = some.unapplied_effects
+    assert [(date.on.isoformat(), date.part) for date in one.dates] == [
+        ("2027-04-06", "for specified purposes"),
+        ("2027-07-01", None),
+    ]
+    assert (one.requires_applied, one.affecting_url, one.effect_type) == (None, None, None)
+
+
+def test_one_id_stands_once_among_the_amendments_of_a_document() -> None:
+    other = AMENDMENT | {"source_id": "eff-2"}
+    assert document(unapplied_effects=[AMENDMENT, other]).unapplied_effects
+    with pytest.raises(ValidationError, match="listed twice: eff-1"):
+        document(unapplied_effects=[AMENDMENT, other, AMENDMENT])
+
+
+@pytest.mark.parametrize(
+    ("wrong", "message"),
+    [
+        ({"source_id": ""}, "source_id"),
+        ({"affecting": ""}, "affecting"),
+        ({"affecting_url": "http://laws.example.test/2027/5"}, "affecting_url"),
+        ({"affecting_url": ""}, "affecting_url"),
+        ({"dates": [{"on": "soon"}]}, "dates"),
+        ({"dates": [{"on": "2027-04-06", "part": ""}]}, "part"),
+        ({"effect_type": ""}, "effect_type"),
+        ({"notes": "x"}, "notes"),
+    ],
+)
+def test_amendment_rules(wrong: dict[str, Any], message: str) -> None:
+    given = document(unapplied_effects=[AMENDMENT | {"affecting_url": "https://laws.example.test"}])
+    assert given.unapplied_effects
+    with pytest.raises(ValidationError, match=message):
+        document(unapplied_effects=[AMENDMENT | wrong])
+
+
 def test_identifiers_have_no_shape_check() -> None:
     # F23: real CELEX values vary in shape; only "not empty" is checked.
     for value in ("C/2026/06423", "52026AS122461", "32026D06441"):

@@ -58,6 +58,8 @@ TEXT_CHECK_TABLES = {"text_check"}
 FETCH_COPY_TABLES = {"fetch_copy"}
 # Migration 0016 (W8): who released the first batch of a new source.
 FIRST_BATCH_TABLES = {"first_batch_release"}
+# Migration 0021 (W11): of which file each list of unapplied amendments is.
+EFFECT_TABLES = {"effect_list"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -124,6 +126,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
     tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
     tables |= MISSING_TABLES | TEXT_CHECK_TABLES | FETCH_COPY_TABLES | FIRST_BATCH_TABLES
+    tables |= EFFECT_TABLES
     for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
@@ -156,6 +159,7 @@ def test_upgrade_downgrade_upgrade(
         | TEXT_CHECK_TABLES
         | FETCH_COPY_TABLES
         | FIRST_BATCH_TABLES
+        | EFFECT_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]

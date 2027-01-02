@@ -13,6 +13,8 @@ person releases it (`lawc release`), and only then does the text change, all in 
   other field of the document and its work comes from the published rows, and it adds no alias.
   Where the parser reads another field differently, the published value is kept, and the
   difference is counted and named (`kept`).
+- **The amendments that are not in the text yet** come from the parser too, if this is the newest
+  file of the law or the one that the stored list is from (`lawc.pipeline.effects`).
 - **The source's metadata** of the work is needed to parse at all. Its answers are stored, one
   for each question: a document is read with the newest answer about its work that was stored
   before the run that published it had finished. It need not be the one it was published with

@@ -6,7 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from lawc.api.schemas.common import (
-    UNAPPLIED_EFFECTS,
+    NEWEST_UNAPPLIED_EFFECTS,
+    UNAPPLIED_EFFECTS_TOTAL,
     MissingVersion,
     UnappliedEffect,
     Version,
@@ -86,7 +87,8 @@ class WorkDiff(BaseModel):
         description="The provisions that differ, in `to`'s order, then the removed ones in "
         "`from`'s order."
     )
-    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    unapplied_effects: list[UnappliedEffect] = Field(description=NEWEST_UNAPPLIED_EFFECTS)
+    unapplied_effects_total: int = Field(description=UNAPPLIED_EFFECTS_TOTAL)
     missing_versions: list[MissingVersion] = Field(
         description=f"Versions in the same language that {PRODUCT} knows of and does not "
         "have, and that were valid on `from` or on `to` instead of the text compared, or came "

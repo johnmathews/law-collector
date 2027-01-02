@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001`, `0003` to `0016`, `0018` and `0019`. Migration `0002` adds the job queue's own tables
+> migrations `0001`, `0003` to `0016` and `0018`, `0019` and `0021`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -23,7 +23,7 @@
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
 > what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`; `0018` adds where a text applies, the source's own dates and marks, the
-> kind of a provision, and `watch.work_class`. Why the model looks like this:
+> kind of a provision, and `watch.work_class`; `0021` fills out `unapplied_effect` and adds `effect_list`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -201,10 +201,13 @@ database.
   run that stopped at a portal that is still closed
   ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)); raw files and
   run rows stay.
-- **Unapplied effects** (`unapplied_effect`). Amendments a source knows about but has
-  not yet applied to its consolidated text (F9). The table exists from M1 and stays
-  empty until UK sources arrive in M2. Every API response carries an
-  `unapplied_effects` field, an empty list in M1.
+- **Unapplied effects** (`unapplied_effect`, W11). Amendments that a source knows of and has
+  not put in its text yet (F9). They belong to a law in one language, not to a version, and the rows are
+  the list in the law's newest file ([pipeline §3](pipeline.md#3-publishing-a-staged-document)).
+  `effect_list` says which file that is, also when its list is empty. An amendment can start in parts:
+  `dates` has each day with its part, and `in_force_on` the first day. `date_to_come` is true when
+  the source says that a day is still to be fixed. Without a day and with `date_to_come` false, the source says nothing of
+  the day. The API shows them in `unapplied_effects` ([API §7.2](api.md#72-conventions-of-the-law-endpoints)).
 - **Texts that differ from their file** (`text_check`, W88). A row counts when its run is published and
   the document is not withdrawn, and is open until a later comparison finds the live text right or a
   person says so ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). No API answer has it.
@@ -241,7 +244,8 @@ database.
 | `provision` | Stable path per work | (`work_id`, `path`) unique |
 | `provision_version` | Hash, number, heading, text, predecessor, search vector | (`provision_id`, `language`, `text_sha256`) unique; not its own predecessor |
 | `expression_provision` | Which version of each provision an expression contains, in order. Since `0018` also what the source says of the provision in that version beside its text, each NULL when it does not: `kind`, `extent` (NULL: the version's own holds), `source_changed_on`, `state` | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
-| `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
+| `unapplied_effect` | An amendment that is not in a law's text yet: `source_ref` (the source's id of it), `language`, the amending act (`affecting_ref`, `affecting_url`, `affecting_provisions`), `affected_provisions`, `effect_type`, `requires_applied` (whether the source will put it in the text; NULL: it does not say) (whether the source will put it in the text; NULL: it does not say), `dates` (a list of `{on, part}`, earliest first), `in_force_on`, `date_to_come`, `observed_at` (when first seen), `run_id` (the last run that changed the row). `expression_id` ties it to one version and `details` has more of the source: no source gives either | (`work_id`, `language`, `source_ref`) unique; `ix_unapplied_effect_newest` in the order of the API |
+| `effect_list` | Of which file the list in `unapplied_effect` is: `raw_sha256`, `retrieved_at`, `run_id`. A row with an empty list too | Key (`work_id`, `language`) |
 | `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it, and for a re-parse the run it read again; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
 | `text_check` | A text that a run compared with its file and that differs or could not be compared: `run_id`, `native_id` (the document), `raw_sha256` (the file), `shown_sha256` (our text as it was compared; NULL: not known), `state` (`differs`, `failed`, `not_checked`, `contradicts`; only the first two are ever open), `kinds` (such as `{"extra": 1240}`; of a `contradicts` row `number`, `other_number` or both), `detail` (a piece of the text, or the reason), `found_at`, `checked_at`, and `settled_at`, `settled_how` (`same`, `right`, `by_hand`), `settled_by`, `settled_why` | (`run_id`, `native_id`) unique; (`source_id`, `native_id`) indexed; `right` and `by_hand` need who and why |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
@@ -325,11 +329,14 @@ pgvector is installed by migration `0001` and unused until M1.1.
   sets that to 50 ms for itself. Only a superuser can: under another role it says so in its output, and waits until the
   autovacuum is done. It fills nothing, and its checks are `NOT VALID`, because validating one reads the whole
   table. After its last try it ends with an error, and the database is as it was.
+  `0021` takes its locks in the same way: a reader waits an eighth of a second at most. It stops when
+  `unapplied_effect` has a row, because nobody could say of which language and file that row is.
 - **The version before must still run.** Each migration is a transaction of its own, so a failure can leave the old API and
   worker on a newer database ([operations §2](operations.md#2-deploying-and-upgrading)). So a migration only adds: a column
   that may be empty or has a default, a table, an index, a wider check. What the old code still reads or writes goes in a later release.
   `0018` keeps to it: all its columns may be empty, and its check on `change_event` only allows one kind more.
   `0019` adds only indexes, which the old code does not notice.
+  `0021` adds columns that may not be empty, but to a table that no code before it writes to.
 - **An index on a large table.** `0019` is the example: `CREATE INDEX CONCURRENTLY`, outside a transaction, so nobody
   waits for it. An interrupted build is dropped and built again by the next run. Its three partial indexes serve the
   filters of `/v1/works`: `ix_expression_state`, `ix_expression_provision_kind` and `ix_expression_provision_extent`
@@ -340,8 +347,8 @@ pgvector is installed by migration `0001` and unused until M1.1.
   rows by foreign key. Flush a parent before adding rows that reference it, and flush a
   run's `publishable` verdict before adding its change events. Works, expressions,
   provisions, tombstones and change events are written only by `lawc.pipeline`.
-- **Reading for clients.** Use `Repository`, or the shared `work_is_visible` and
-  `expression_is_visible` filters in any new query.
+- **Reading for clients.** Use `Repository`, or the shared `work_is_visible`,
+  `expression_is_visible` and `effect_is_visible` filters in any new query.
 
 ## 10. Verification
 
@@ -349,7 +356,7 @@ Verified on 2027-01-02 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0019`), with nothing left after the
+  database (through `0021`), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
   `0007` down to `0006`, `0008` down to `0007` (keeping the keys), `0009` down to
   `0008` and `0010` down to `0009` (a `resumed` event becomes a note), and back, with the dispatcher's one row in place and the
@@ -362,6 +369,10 @@ Verified on 2027-01-02 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   events stay. `0012` and `0018` beside a publish that holds the tables: both finish. A reader waits half a second at most for
   `0018`. It sets `deadlock_timeout`, and goes on without that right. When it gives up, `alembic upgrade head` ends with
   an error and the schema is that of `0016` (`test_migration_beside_publish.py`)
+- `0021` down to `0019` and back with rows, which the downgrade deletes: the schema is that of before. It stops at a row of
+  before, and it and a publish that holds `work` both finish. While somebody reads the table for longer, it holds up
+  nobody else for more than a moment. It sets `deadlock_timeout` as `0018` does, and goes on without that right
+  (`test_migration_0021.py`)
 - `0016` down to `0015` and back: one empty table, and nothing else changed (`test_db_migrations.py`). Going down loses the
   releases, so a new source then has its limit again
 - `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better

@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 
 from lawc.api.schemas.common import (
     NEWEST_MISSING_VERSION,
-    UNAPPLIED_EFFECTS,
+    NEWEST_UNAPPLIED_EFFECTS,
+    UNAPPLIED_EFFECTS_TOTAL,
     MissingVersion,
     UnappliedEffect,
     Version,
@@ -41,7 +42,8 @@ class SearchHit(BaseModel):
     )
     rank: float = Field(description="How well it matches; higher is better.")
     url: str = Field(description="The provision's endpoint, as of the same date and language.")
-    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    unapplied_effects: list[UnappliedEffect] = Field(description=NEWEST_UNAPPLIED_EFFECTS)
+    unapplied_effects_total: int = Field(description=UNAPPLIED_EFFECTS_TOTAL)
     missing_versions: list[MissingVersion] = Field(description=NEWEST_MISSING_VERSION)
 
 

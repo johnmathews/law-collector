@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from difflib import SequenceMatcher
 from html import escape
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, NamedTuple, NoReturn
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Path, Query
@@ -39,14 +39,17 @@ from sqlalchemy import (
     ColumnElement,
     Date,
     SQLColumnExpression,
+    Text,
     and_,
     case,
     cast,
+    column,
     exists,
     false,
     func,
     or_,
     select,
+    true,
 )
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import OperationalError
@@ -91,8 +94,10 @@ from lawc.db.models import missing as db_missing
 from lawc.db.repository import (
     ProvisionText,
     Repository,
+    effect_is_visible,
     expression_is_visible,
     expression_not_tombstoned,
+    newest_effects,
     work_is_visible,
 )
 from lawc.pipeline.align import ChangeOp, ProvisionItem, align
@@ -104,6 +109,8 @@ log = logging.getLogger("lawc.api")
 # The longest one database query of a read may run, in milliseconds (Postgres's
 # `statement_timeout`, for the read's transaction only).
 READ_STATEMENT_TIMEOUT_MS = 5_000
+# How many of a law's unapplied amendments an answer shows, unless it is the law itself.
+NEWEST_EFFECTS = 3
 # What a timed-out read tells the client to wait before retrying, in seconds.
 RETRY_AFTER_SECONDS = 30
 # The SQLSTATE of a statement cancelled by `statement_timeout` (or by an operator).
@@ -440,32 +447,58 @@ async def _sources_and_missing(
     return keys, missing
 
 
-async def effects_out(
-    session: AsyncSession, work_ids: Iterable[int]
-) -> dict[int, list[UnappliedEffect]]:
-    """Each work's unapplied effects (F9), in one query for every work.
+class Effects(NamedTuple):
+    """The unapplied amendments (F9) that an answer shows of a work in one language."""
 
-    The filters of `Repository.unapplied_effects_of`, for many works at once: none of a
-    withdrawn work, none tied to a withdrawn version; each work's in id order.
+    newest: list[UnappliedEffect]
+    total: int
+
+
+NO_EFFECTS = Effects([], 0)
+
+
+async def effects_out(
+    session: AsyncSession, shown: Iterable[tuple[int, str]]
+) -> dict[tuple[int, str], Effects]:
+    """The newest amendments and their number, for each (work, language) that is shown.
+
+    One query for all of them, which takes the newest from an index and counts in the same one: a
+    law can have 1,500. `Repository.unapplied_effects_of` gives them all, for one law.
     """
-    ids = list(dict.fromkeys(work_ids))
-    effects: dict[int, list[UnappliedEffect]] = {work_id: [] for work_id in ids}
-    if not ids:
+    pairs = list(dict.fromkeys(shown))
+    effects = dict.fromkeys(pairs, NO_EFFECTS)
+    if not pairs:
         return effects
-    rows = await session.scalars(
-        select(db.UnappliedEffect)
-        .where(
-            db.UnappliedEffect.work_id.in_(ids),
-            work_is_visible(db.UnappliedEffect.work_id),
-            or_(
-                db.UnappliedEffect.expression_id.is_(None),
-                expression_not_tombstoned(db.UnappliedEffect.expression_id),
-            ),
+    asked = (
+        func.unnest(
+            cast([work_id for work_id, _ in pairs], ARRAY(BigInteger)),
+            cast([language for _, language in pairs], ARRAY(Text)),
         )
-        .order_by(db.UnappliedEffect.work_id, db.UnappliedEffect.id)
+        .table_valued(column("work_id", BigInteger), column("language", Text))
+        .render_derived("asked")
     )
-    for effect in rows:
-        effects[effect.work_id].append(UnappliedEffect.of(effect))
+    of_it = (
+        db.UnappliedEffect.work_id == asked.c.work_id,
+        db.UnappliedEffect.language == asked.c.language,
+        effect_is_visible(),
+    )
+    total = select(func.count().label("number")).where(*of_it).lateral("total")
+    newest = (
+        select(db.UnappliedEffect)
+        .where(*of_it)
+        .order_by(*newest_effects())
+        .limit(NEWEST_EFFECTS)
+        .lateral("newest")
+    )
+    effect = aliased(db.UnappliedEffect, newest)
+    rows = await session.execute(
+        select(effect, total.c.number)
+        .select_from(asked.join(total, true()).join(newest, true()))
+        .order_by(*newest_effects(effect))
+    )
+    for row, number in rows:
+        pair = (row.work_id, row.language)
+        effects[pair] = Effects([*effects[pair].newest, UnappliedEffect.of(row)], number)
     return effects
 
 
@@ -530,11 +563,13 @@ async def items_out(
     *,
     on: date | None = None,
 ) -> list[WorkItem]:
-    """List items: each work with the version given for it, its unapplied effects and the
+    """List items: each work with the version given for it, its newest unapplied effects and the
     newest version we miss on `on` (default: today in the work's jurisdiction)."""
     works = list({work.id: work for work, _ in entries}.values())
     out, missing = await works_out(context, session, works)
-    effects = await effects_out(session, (work.id for work in works))
+    effects = await effects_out(
+        session, [(work.id, version.language) for work, version in entries if version is not None]
+    )
     now = context.clock()
     items = []
     for work, expression in entries:
@@ -545,11 +580,13 @@ async def items_out(
         )
         day = on or today_in(work.jurisdiction, now)
         newer = newer_than(missing[work.id], expression, day) if expression is not None else []
+        known = effects[work.id, expression.language] if expression is not None else NO_EFFECTS
         items.append(
             WorkItem(
                 work=out[work.id],
                 version=version,
-                unapplied_effects=effects[work.id],
+                unapplied_effects=known.newest,
+                unapplied_effects_total=known.total,
                 missing_versions=newer[-1:],
             )
         )
@@ -976,14 +1013,15 @@ async def get_work(
         expression = await version_on(session, work.id, on, language_of(lang))
         out, missing = await work_out(context, session, work)
         provisions = await repository.provisions_of(expression.id)
-        effects = await effects_out(session, [work.id])
+        effects = await repository.unapplied_effects_of(work.id, expression.language)
         return WorkDocument(
             work=out,
             as_of=on,
             language=expression.language,
             version=Version.of(expression, config_of(context, out.source)),
             provisions=[provision_out(provision, expression) for provision in provisions],
-            unapplied_effects=effects[work.id],
+            unapplied_effects=[UnappliedEffect.of(effect) for effect in effects],
+            unapplied_effects_total=len(effects),
             missing_versions=newer_than(missing, expression, on),
         )
 
@@ -1008,13 +1046,15 @@ async def list_versions(
         config = config_of(context, out.source)
         language = language_of(lang)
         expressions = await repository.expressions_of(work.id, language)
-        effects = await effects_out(session, [work.id])
+        languages = sorted({expression.language for expression in expressions})
+        effects = await effects_out(session, [(work.id, code) for code in languages])
         # The source may list one version under two ids, and we have it under the other one.
         ours = {(expression.language, expression.valid_from) for expression in expressions}
         return VersionList(
             work=out,
             data=[Version.of(expression, config) for expression in expressions],
-            unapplied_effects=effects[work.id],
+            unapplied_effects=[effect for known in effects.values() for effect in known.newest],
+            unapplied_effects_total=sum(known.total for known in effects.values()),
             missing_versions=[
                 version
                 for version in missing
@@ -1072,14 +1112,16 @@ async def get_provision(
                 "paths.",
             )
         out, missing = await work_out(context, session, work)
-        effects = await effects_out(session, [work.id])
+        shown = (work.id, expression.language)
+        effects = (await effects_out(session, [shown]))[shown]
         return ProvisionDocument(
             work=out,
             as_of=on,
             language=expression.language,
             version=Version.of(expression, config_of(context, out.source)),
             provision=provision_out(found, expression),
-            unapplied_effects=effects[work.id],
+            unapplied_effects=effects.newest,
+            unapplied_effects_total=effects.total,
             missing_versions=newer_than(missing, expression, on),
         )
 
@@ -1316,7 +1358,8 @@ async def diff_work(
         old = await repository.provisions_of(earlier.id)
         new = old if later.id == earlier.id else await repository.provisions_of(later.id)
         out, missing = await work_out(context, session, work)
-        effects = await effects_out(session, [work.id])
+        shown = (work.id, earlier.language)
+        effects = (await effects_out(session, [shown]))[shown]
     # Outside the transaction, in a worker thread: the event loop serves other requests
     # while a large law is compared.
     result = await asyncio.to_thread(diff_changes, old, new)
@@ -1329,7 +1372,8 @@ async def diff_work(
         summary=result.summary,
         redline=result.redline,
         changes=result.changes,
-        unapplied_effects=effects[work.id],
+        unapplied_effects=effects.newest,
+        unapplied_effects_total=effects.total,
         missing_versions=[
             version
             for version in missing

@@ -93,6 +93,9 @@ class ChangeSummary:
     `lost` counts, per field, the published values that the new document no longer has: an
     entry of a metadata list or a whole metadata field, an end date that went away or moved
     to a later day, and a law's type. Other columns are not counted.
+    `effects_added`, `effects_changed` and `effects_removed` count the amendments that are not in
+    a law's text yet (`lawc.pipeline.effects`). They are no change of the law: no other count and
+    no rule reads them.
     `events` counts change events by kind. `computed` is whether the whole run was applied
     to get these counts: False for a run rejected without applying it, whose counts are 0,
     and for one whose apply failed part-way.
@@ -122,6 +125,9 @@ class ChangeSummary:
     unknown_withdrawals: int = 0
     superseded_withdrawals: int = 0
     alias_conflicts: int = 0
+    effects_added: int = 0
+    effects_changed: int = 0
+    effects_removed: int = 0
     published_works: int = 0
     computed: bool = False
     kept: Counter[str] = field(default_factory=Counter)

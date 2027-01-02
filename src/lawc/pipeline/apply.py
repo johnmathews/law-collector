@@ -64,6 +64,7 @@ from lawc.pipeline.align import (
     provision_items,
 )
 from lawc.pipeline.classify import ChangeClass, classify
+from lawc.pipeline.effects import store_effects
 from lawc.pipeline.first_seen import IN_ORDER, OURS, SEEN, has_content, next_id, version_of
 from lawc.pipeline.read_again import only_the_reader, text_of
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
@@ -577,6 +578,8 @@ class Applier:
             await self.session.flush()
             self.changes.new_works += 1
             self.changes.mark_created(work.id)
+        # Before the text, which can be skipped: the list of amendments has a date of its own.
+        await store_effects(self.session, self.run, work.id, entry, self.changes)
 
         items = provision_items(document)
         start = len(self.events)

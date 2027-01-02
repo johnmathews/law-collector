@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([state](../tests/pipeline/test_apply_state.py), [first seen](../tests/pipeline/test_apply_first_seen.py), [reader](../tests/pipeline/test_read_again.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([amendments](../tests/pipeline/test_effects.py), [state](../tests/pipeline/test_apply_state.py), [first seen](../tests/pipeline/test_apply_first_seen.py), [reader](../tests/pipeline/test_read_again.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [e2e](../tests/e2e/test_no_false_changes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -294,8 +294,8 @@ and never recreates them.
 | is new; no predecessor, and the work has no visible expression in its language | inserted; one `added` event (scope `work` for a new work, else `expression`) |
 | is new, and has a predecessor | inserted; one event per provision that differs from the predecessor's |
 
-A skipped document changes nothing at all, its work's fields and aliases included. A
-document stored as history adds its aliases but leaves the work's fields (type,
+A skipped document changes nothing of the law, its work's fields and aliases included. Only its
+list of amendments has a rule of its own (below). A document stored as history adds its aliases but leaves the work's fields (type,
 jurisdiction, metadata) alone: they follow the current text, not an old version's.
 
 - **What the source left out stays (W78).** A source whose answers are incomplete for a time (only
@@ -402,6 +402,21 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   (the staged raw snapshot), `authoritative`, `authentic_url`, `source_format`,
   `schema_version`, `run_id` and the source's extra fields in `source_metadata`. A new
   expression's `observed_at` is its `retrieved_at`.
+- **Amendments that are not in the text yet** (`unapplied_effects`, W11; `lawc.pipeline.effects`).
+  A source can list the amendments that it knows of and has not worked into the text. The list is that of
+  today, also in the file of an old version. So it belongs to the law in one language, and **the newest file
+  decides**: a document writes its list when its file is not older than the one the stored list is from
+  (`effect_list`), also when its text is history, `unchanged` or `stale`.
+  - No list (None) says nothing and changes nothing. An empty list says that there are none, and clears the stored one.
+  - Amendments are compared by the source's id. One that stays keeps its row and `observed_at`. New ones are
+    inserted, changed ones updated and gone ones deleted, 1,000 rows in a statement.
+  - The law did not change, so there is no event, no document counts as changed and the hold rule does not see it.
+    `stats.publish` has `effects_added`, `effects_changed` and `effects_removed`.
+  - A correction ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions))
+    writes the list of the law's newest file, whether the stored one is of that file, of an older file or missing.
+    The newest is that of the published versions in that language. Of an older file it writes the list only when the
+    stored one is of that same file. Either way it leaves a list of the same file alone that a later run wrote.
+  - A document of a withdrawn law is skipped. The rows stay, and no read shows them.
 - **Works and aliases.** A work's type, jurisdiction and metadata follow the latest
   observation: they are updated in place only from a document applied (not skipped)
   and retrieved no earlier than any stored version of the work, so an older held run
@@ -511,6 +526,8 @@ holds what the columns do not:
 Events are written in staged order: per document, the removed provisions in their old order,
 then the new text's in document order, and then `state_changed`. `lawc_pipeline_change_events_total{source,
 kind}` counts them and `lawc_pipeline_verdicts_total{source, verdict}` counts judged runs.
+`lawc_pipeline_effects_total{source, change}` counts the stored amendments (section 3) that published runs
+`added`, `changed` and `removed`.
 
 ### 6.1 The class of a change
 
@@ -765,6 +782,10 @@ publishes (W26) on 2026-12-16:
   event each, and a second reading none; none for a first version, history, a correction or the same file; three
   versions of one run in all six staged orders; a whole source that is marked at once is held; each other
   field is written without an event
+- amendments that are not in the text yet (section 3, 2027-01-02, `test_effects.py`): three files of one law
+  leave 2, 3 and 1 rows, with no event; silence and an empty list; older files, two files in one run, two
+  languages; held, quarantined and withdrawn; corrections, also through the command
+  (`tests/runs/test_correct_effects.py`); 1,493 amendments in four statements
 - a source with only its current text (section 3, 2027-01-02, `test_apply_first_seen.py`): starts and ends; A, B and A on one
   day, in one run, and seven times over; an id of the source that ends in `.2`; late and outdated copies; takedowns and
   restores; a held version and a correction that are released after a later version

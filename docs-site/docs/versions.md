@@ -96,12 +96,37 @@ first language, by code, that has one. The Dutch sources publish in Dutch. The E
 source keeps metadata in all 24 official languages and full text in Dutch, English,
 German and French.
 
-## 7. Laws not yet up to date
+## 7. Amendments and newer versions
 
-Every work, list item and search hit carries `unapplied_effects`: amendments the source
-knows of but has not yet applied to the text. A text with unapplied effects is not the
-law as it stands. The current sources declare none, so the list is empty today. Read it
-anyway, because sources added later fill it.
+A source can list the amendments that it knows of and has not worked into the text yet.
+Every work, list item and search hit has them in `unapplied_effects`, in the language you
+see:
+
+- `GET /v1/works/<work-id>` gives the whole list, newest first.
+- Every other answer gives the newest three. `/v1/works/<work-id>/versions` gives the newest
+  three of each language.
+- `unapplied_effects_total` is the number of all.
+
+It is the list of today, also when you read an older version.
+
+Each names the amending act (`affecting`, with its official page in `affecting_url`), the
+provisions that change (`affected_provisions`) and what happens to them (`effect_type`).
+`requires_applied` says whether the source will put the amendment in the text, and is null
+when the source does not say. Three fields say when:
+
+| The source says | `in_force_on` | `dates` | `date_to_come` |
+| --- | --- | --- | --- |
+| a day | that day | that day | `false` |
+| several days, each for a part | the first of them | each day, with its `part` | `false` |
+| that a day is still to be fixed | null, or the first day that is known | the days that are known | `true` |
+| nothing | null | empty | `false` |
+
+An amendment can be in force for some purposes only. Then `part` has the source's words,
+such as `for specified purposes`.
+
+A change of this list sends no event. When the source puts an amendment in the text, the
+change feed tells you as with any change. The current sources declare none, so the list is
+empty today.
 
 The same answers carry `missing_versions`: versions that Constanto knows of and does not
 have. Each gives the `language`, the first day it is valid, the version's `name` (for EU law its

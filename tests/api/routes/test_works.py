@@ -528,12 +528,15 @@ async def test_unapplied_effects_are_read_from_the_table_not_hard_coded(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     """M1's sources declare none; a row in `unapplied_effect` shows up everywhere."""
-    await seed.toy({"native_id": "AMENDED"}, {"native_id": "PLAIN"})
+    outcome = await seed.toy({"native_id": "AMENDED"}, {"native_id": "PLAIN"})
     work_id = await seed.work_id("AMENDED")
     async with sessions.begin() as session:
         session.add(
             UnappliedEffect(
                 work_id=work_id,
+                language="nl",
+                source_ref="e1",
+                run_id=outcome.run_id,
                 affecting_ref="2027 c. 5",
                 affected_provisions="art1",
                 effect_type="words substituted",
@@ -559,10 +562,16 @@ async def test_unapplied_effects_are_read_from_the_table_not_hard_coded(
         f"/v1/works/{work_id}/provisions/art1",
         f"/v1/works/{work_id}/diff?from=2026-06-01",
     ]
+
+    def of_before(effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Without the fields that came later (`test_unapplied_effects.py`)."""
+        return [{name: effect[name] for name in expected[0]} for effect in effects]
+
     for path in paths:
-        assert client.get(path, headers=headers).json()["unapplied_effects"] == expected, path
+        body = client.get(path, headers=headers).json()
+        assert of_before(body["unapplied_effects"]) == expected, path
     listed = client.get("/v1/works", headers=headers).json()["data"]
-    effects = {item["work"]["native_id"]: item["unapplied_effects"] for item in listed}
+    effects = {item["work"]["native_id"]: of_before(item["unapplied_effects"]) for item in listed}
     assert effects == {"AMENDED": expected, "PLAIN": []}
 
 
@@ -575,25 +584,29 @@ async def test_a_page_of_works_reads_its_unapplied_effects_in_one_query(
 ) -> None:
     """One query for every work of a page, not one per work: a page of 14 works makes as
     many queries as a page of 2. Its effects are those `Repository.unapplied_effects_of`
-    returns for each work: an effect on a withdrawn version is left out."""
+    returns for each work: an effect on a withdrawn version is left out, and is not counted."""
     await seed.toy(*({"native_id": f"E{n:02}"} for n in range(13)))
     await seed.toy(
         {"native_id": "TWO", "version": "TWO@1"},
         {"native_id": "TWO", "version": "TWO@2", "valid_from": "2026-07-01"},
     )
-    await seed.toy(seed.withdrawal("TWO", expression_native_id="TWO@2"))
+    run_id = (await seed.toy(seed.withdrawal("TWO", expression_native_id="TWO@2"))).run_id
     e00, e05, two = [await seed.work_id(native) for native in ("E00", "E05", "TWO")]
     kept, withdrawn = [await seed.expression_id(native) for native in ("TWO@1", "TWO@2")]
-    async with sessions.begin() as session:
-        session.add_all(
-            [
-                UnappliedEffect(work_id=e00, affecting_ref="A"),
-                UnappliedEffect(work_id=e05, affecting_ref="B"),
-                UnappliedEffect(work_id=e05, affecting_ref="C"),
-                UnappliedEffect(work_id=two, expression_id=kept, affecting_ref="D"),
-                UnappliedEffect(work_id=two, expression_id=withdrawn, affecting_ref="E"),
-            ]
+
+    def effect(work_id: int, name: str, expression_id: int | None = None) -> UnappliedEffect:
+        return UnappliedEffect(
+            work_id=work_id,
+            language="nl",
+            source_ref=name,
+            affecting_ref=name,
+            expression_id=expression_id,
+            run_id=run_id,
         )
+
+    async with sessions.begin() as session:
+        session.add_all([effect(e00, "A"), effect(e05, "B"), effect(e05, "C")])
+        session.add_all([effect(two, "D", kept), effect(two, "E", withdrawn)])
 
     statements: list[str] = []
 
@@ -617,12 +630,14 @@ async def test_a_page_of_works_reads_its_unapplied_effects_in_one_query(
     assert few == many, (few, many)
 
     effects = {item["work"]["native_id"]: item["unapplied_effects"] for item in full}
-    assert [effect["affecting"] for effect in effects["E05"]] == ["B", "C"]
+    assert [effect["affecting"] for effect in effects["E05"]] == ["C", "B"]
     assert [(e["affecting"], e["version_id"]) for e in effects["TWO"]] == [("D", kept)]
+    totals = {item["work"]["native_id"]: item["unapplied_effects_total"] for item in full}
+    assert (totals["E00"], totals["E01"], totals["E05"], totals["TWO"]) == (1, 0, 2, 1)
     async with sessions() as session:
         repository = Repository(session)
         for item in full:
-            read_alone = await repository.unapplied_effects_of(item["work"]["id"])
+            read_alone = await repository.unapplied_effects_of(item["work"]["id"], "nl")
             assert item["unapplied_effects"] == [
                 EffectOut.of(effect).model_dump(mode="json") for effect in read_alone
             ]

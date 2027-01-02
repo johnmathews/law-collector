@@ -133,6 +133,10 @@ async def _trigger(engine: AsyncEngine, action: str) -> None:
         ({"id": _word(2001)}, "work id is 2,001 bytes"),
         ({"type": _word(2001)}, "work type is 2,001 bytes"),
         ({"aliases": {"celex": _word(2001)}}, "celex alias is 2,001 bytes"),
+        (
+            {"unapplied_effects": [{"source_id": _word(2001), "affecting": "Stb. 2027, 5"}]},
+            "id of an amendment is 2,001 bytes",
+        ),
         ({"schema": "toy-2", "sections": SECTIONS}, "it has 5,001 provisions, more than 5,000"),
         (
             {"aliases": {f"s{number}": "x" for number in range(MAX_PROVISIONS + 1)}},
@@ -141,7 +145,8 @@ async def _trigger(engine: AsyncEngine, action: str) -> None:
     ],
     ids=[
         *("nul-text", "nul-heading", "nul-title", "half-text", "half-title", "path", "version"),
-        *("version-in-bytes", "work-id", "work-type", "alias", "provisions", "aliases"),
+        *("version-in-bytes", "work-id", "work-type", "alias", "amendment", "provisions"),
+        "aliases",
     ],
 )
 async def test_a_document_the_database_refuses_fails_alone(

@@ -67,7 +67,13 @@ async def _seed(
     )
     session.add_all(
         [
-            UnappliedEffect(work_id=work.id, affecting_ref="ukpga/2026/1"),
+            UnappliedEffect(
+                work_id=work.id,
+                language="nl",
+                source_ref="e1",
+                affecting_ref="ukpga/2026/1",
+                run_id=run.id,
+            ),
             ChangeEvent(
                 kind=ChangeKind.ADDED,
                 work_id=work.id,
@@ -145,7 +151,7 @@ READ_PATHS: list[tuple[str, str, ReadPath]] = [
     ("provision_versions", "by path", lambda r, s: r.provision_versions(s.work_id, "art1")),
     ("changes_after", "whole feed", _feed),
     ("changes_after", "one work", _feed_for_work),
-    ("unapplied_effects_of", "by work", lambda r, s: r.unapplied_effects_of(s.work_id)),
+    ("unapplied_effects_of", "by work", lambda r, s: r.unapplied_effects_of(s.work_id, "nl")),
 ]
 
 
