@@ -295,6 +295,18 @@ lawc backfill nl_op --route sru --works stcrt-2026-46054 [<identifier> ...]
 - **The daily run** starts where it would have without this run, and `lawc reparse` refuses a run of named publications, as
   for [eu_cellar](eu-cellar.md#43-collecting-named-works-w51).
 
+### 4.3 Correcting published documents
+
+`lawc reparse nl_op --expressions FILE` reads published publications again from their stored files, with no request to
+the publisher, as a run that is always held ([collectors §6.4](../collectors.md#64-correcting-published-documents-lawc-reparse---expressions)).
+FILE holds one identifier a line.
+
+- **The reference comes from the stored metadata record** (`metadata.xml`). Its URL names the collection, the group and the
+  version, which the identifier alone does not.
+- **Only the text changes,** with `marked_changes`. The title and every other field keep their published value.
+- **A publication whose metadata record was replaced after the run that published it** is refused by name before anything is
+  written. Take it off the list, and collect it again by name (section 4.2).
+
 ## 5. From a publication to a document
 
 The parser (`publication.py`) reads the XML with the standard library's parser (no

@@ -28,3 +28,7 @@ the mark for publications that come in late.
 publication by its identifier. Until now only whole days could be collected, and a weekday has about 700 publications. Tried
 on the development machine with the recorded search answer and the stored file: three requests, published at once with
 one `added` event, and a second run adds nothing.
+
+**Corrections from storage.** `lawc reparse nl_op --expressions FILE` works now, as for the EU source. The stored metadata
+record gives the reference, and a correction takes `marked_changes` together with the text, so a text never has signs
+without the word that says so.

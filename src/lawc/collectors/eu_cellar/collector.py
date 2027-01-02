@@ -554,9 +554,10 @@ class EuCellarCollector(BaseCollector):
             return []
         return works if query == metadata_query(works, limit=METADATA_ROW_CAP) else []
 
-    async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
+    async def described_documents(self, works: Sequence[str], *, url: str) -> list[DocRef]:
         """The documents of these works, from their metadata: no feed, no sweep. A work that
         is out of scope today gives none."""
+        del url  # the question is made again from the works
         return await self._references(dict.fromkeys(works), SPARQL, Counter(), {})
 
     async def _references(

@@ -973,8 +973,9 @@ class DescribesFromStorage(Protocol):
         For the stored answer to a POST, `url` is its `lawc.fetch.request_key`, no URL."""
         ...
 
-    async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
-        """The documents of the works of one stored answer, asked for with its URL."""
+    async def described_documents(self, works: Sequence[str], *, url: str) -> list[DocRef]:
+        """The documents of the works of one stored answer, asked for with its URL. `url` is that
+        of `described_works`, for a source whose references need more of it than the works."""
         ...
 
     def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
