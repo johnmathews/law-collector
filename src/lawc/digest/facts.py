@@ -50,6 +50,8 @@ class CopyFact:
     """The day that the copy is of, as the source counts days."""
     why: tuple[str, ...] = ()
     """Why it is not complete (`lawc.runs.copies`). Empty also for a run that was killed."""
+    failed: tuple[str, ...] = ()
+    """The ids of the documents that failed, as far as the run names them."""
 
 
 @dataclass(frozen=True, slots=True)

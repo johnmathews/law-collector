@@ -10,12 +10,13 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from lawc.collectors.nl_op.collections import IN_SCOPE
 
 EU_PAGE = "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri="
 BWB_PAGE = "https://wetten.overheid.nl/"
+GOVUK_PAGE = "https://www.gov.uk"
 OP_PAGE = "https://zoek.officielebekendmakingen.nl/{}.html"
 """The address in `nl_op`'s `AUTHENTIC_URL`. A test compares the two."""
 
@@ -132,10 +133,20 @@ def _op(law: str, _: str | None, title: str | None) -> Named:
     return Named(short(law, MAX_NAME), url, about)
 
 
+def _govuk(document: str, _: str | None, title: str | None) -> Named:
+    """A page by its path, and a file by its name: the rest of its address is an id."""
+    if document.startswith("/"):
+        name = title or unquote(document.strip("/"))
+        return Named(short(name, MAX_NAME), GOVUK_PAGE + document)
+    name = unquote(document.rstrip("/").rpartition("/")[2])
+    return Named(short(name or document, MAX_NAME), document, shown=False)
+
+
 NAMERS: dict[str, Callable[[str, str | None, str | None], Named]] = {
     "eu_cellar": _eu,
     "nl_bwb": _bwb,
     "nl_op": _op,
+    "uk_govuk": _govuk,
 }
 """How each source's documents are called. A test asks for one for every source we collect."""
 

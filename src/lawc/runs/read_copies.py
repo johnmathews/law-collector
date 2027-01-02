@@ -51,6 +51,7 @@ from lawc.runs.copies import (
     copies_of,
     copy_key,
     last_answers,
+    to_ask_again,
 )
 from lawc.runs.reparse import NotStoredError, ReadOnlyBlobStore, VirtualClock
 from lawc.runs.service import RunEnvironment
@@ -351,6 +352,8 @@ class CopyReadingCollector(BaseCollector):
         self.plan = plan
         sessions = plan.env.session_factory
         inner.http.last_answers = partial(last_answers, sessions, plan.source, plan.copy.runs)
+        inner.http.to_ask_again = partial(to_ask_again, sessions, plan.source, plan.copy.runs)
+        inner.http.copy_began = plan.copy.began
 
     def routes(self) -> Sequence[Route]:
         return [replace(route, backfill=True) for route in self.inner.routes()]
@@ -395,13 +398,13 @@ class _CopyReadingSource(RegisteredSource):
 
 
 def as_copied(source: RegisteredSource, copy: Copy) -> RegisteredSource:
-    """The source with the document types that the copy asked for, in that order: they can be part
-    of its requests, and the setting can have changed since."""
-    if not copy.document_types:
-        return source
-    now = source.config.document_types
-    types = {name: now.get(name, 0) for name in copy.document_types}
-    return replace(source, config=source.config.model_copy(update={"document_types": types}))
+    """The source with the document types that the copy asked for, in that order, and those of them
+    whose files it asked for: both can have changed since, and the requests follow from them."""
+    update: dict[str, Any] = {"files_of": copy.files_of}
+    if copy.document_types:
+        now = source.config.document_types
+        update["document_types"] = {name: now.get(name, 0) for name in copy.document_types}
+    return replace(source, config=source.config.model_copy(update=update))
 
 
 async def read_copy(

@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py); §6.6: [copies](../tests/runs/test_collect_only.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -72,6 +72,7 @@ schema_versions = ["bwb-1.0"]      # every file format version parse understands
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 # [document_types]                 # optional: the portal's own types to ask for, and the fewest of each
 # hmrc_manual = 240                # that a whole list names (section 2.2)
+# files_of = ["hmrc_manual"]       # optional, above the first table: the types whose files are copied too (section 2.2)
 # [[leave_out]]                    # optional: documents that a person left out (section 2.2)
 
 [about]                            # what the owner's dashboards say about it (section 2.1)
@@ -146,11 +147,13 @@ appear; the dashboards count a type without a name as "other".
 
 ### 2.2 What to ask for, and what to leave out
 
-Both are optional, and only a collector that reads them has any use for them. Today that is `uk_govuk`.
+All three are optional, and only a collector that reads them has any use for them. Today that is `uk_govuk`.
 
 - **`[document_types]`** names the types of documents to ask for, in the portal's own words, each with the fewest that a whole
   list names. With fewer, the collector reports a gap. Put 0 where there is no such number. A collector can give a type a meaning of its
   own: `html_publication` of `uk_govuk` is never in the list, and counted only in a copy of everything.
+- **`files_of`** names those of these types whose files (PDF, Word) are copied too. A name that `[document_types]` does not have is an error at load.
+  It stands above the first table of the file. The row of each copy keeps it (`stats.copies.files_of`), so a later reading asks for the files that the copy has.
 - **`[[leave_out]]`** names one document that fails every day, which would keep every copy incomplete:
 
   ```toml
@@ -1086,7 +1089,7 @@ an answer, because nothing reads it yet.
 A 404 does not make a copy incomplete, because the portal has answered: asking again gives the same, and one removed
 document would keep every later copy incomplete. `stats.copies` holds `complete`, `why` (the reasons against it),
 `requests`, `failed` (those without an answer), `without_file`, `new_files` and `new_bytes` (files that we did not have yet), `taken_over`,
-`goes_on_from` and `began`. `knows_until` is there when the collector sets it, and `document_types` when the source has them:
+`goes_on_from` and `began`. `knows_until` is there when the collector sets it, and `document_types` and `files_of` when the source has them:
 the names, in the order in which the copy asked for them.
 
 **The start of the next run** is `began` of the last complete copy, less `overlap_hours`. `began` is when the first run
@@ -1099,6 +1102,13 @@ is not complete, and the next one starts as if it had not been there. A run that
 last got a file for it. With that it can ask for a document that it never got, or that the list names as newer, however late the list
 names it. `overlap_hours` is then only a second net. The answers of a copy that is not complete do
 not count. It takes about 2 seconds for a year of copies of 118,000 documents. A source that publishes gets nothing there.
+
+**What had no good answer.** An answer can be no use and no fault of the run: a 404 for a document that the list names, or a redirect with a
+200. The collector puts such a document in `BaseCollector.ask_again`, with what it needs to ask for it. A complete copy keeps that in its
+`ask_again`, and the next one gets it from `SourceHttp.to_ask_again()`. Only for a few: many are a gap.
+
+**What is asked by the day** goes by `SourceHttp.copy_began`, when the copy began. A later reading gets the same there. An answer's own
+`fetched_at` is then the time of the reading, so a request that went by that would differ.
 
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
@@ -1133,8 +1143,8 @@ that was cut off, or a 404 that may be a fault of the portal. Without `usable`, 
 takes it too, and also asks it about the stored file behind a 304: one that is no good is downloaded again, in whole.
 
 **What the documents hold.** A collector may set `counted`, any JSON. It goes in the run's `stats.counted` when the run ends, also
-when it fails. `uk_govuk` counts there the documents whose text is only in a file
-([uk_govuk §5](sources/uk-govuk.md#5-documents-whose-text-is-only-in-a-file)).
+when it fails. `uk_govuk` counts there the documents and the files that it copies, and the files that it does not
+([uk_govuk §5](sources/uk-govuk.md#5-files)).
 
 **A damaged file** in the store (its bytes do not fit its hash) is asked for again without validators, and the good bytes
 are written over it ([fetch layer §5](fetch-layer.md#5-raw-snapshot-store)). One that the store no longer has is asked
@@ -1190,8 +1200,8 @@ Refused, with exit `2` and nothing written:
 reading of older copies. It starts from the last complete copy that was read.
 
 **What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route,
-`[document_types]`, `last_answers()` and earlier answers, never on the clock. The reading gives it the types that the copy asked for, in their
-order, and the answers from before that copy. It also takes all it needs from an answer's body and its final address, because
+`[document_types]`, `last_answers()`, `to_ask_again()`, `copy_began` and earlier answers, never on the clock or on the time of an answer. The reading gives it the types that the copy asked for, in their
+order, those of them whose files it asked for, and the answers from before that copy. It also takes all it needs from an answer's body and its final address, because
 headers are not kept. A redirect is played again, so `final_url` and `source_url` are those of that day. Keep the host's
 `accept` and its policy for each host as they were until the copies are read: a request is found by what it asked.
 

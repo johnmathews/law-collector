@@ -18,7 +18,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from croniter import croniter
-from sqlalchemy import Row, ScalarSelect, and_, func, or_, select, text
+from sqlalchemy import Row, ScalarSelect, and_, case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.base import ComparesWorks
@@ -144,6 +144,9 @@ async def _run_rows(
             or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)).label("lacks"),
             run_lock_held(Run.source_id).label("locked"),
             Run.stats[COPIES].label("copies"),
+            case((Run.stats.has_key(COPIES), Run.stats["failed_documents"])).label(
+                "failed_in_copy"
+            ),
             Run.stats[READ_COPIES]["run"].as_integer().label("reads"),
             Run.stats["stopped"].astext.label("stopped"),
             Run.stats["stopped_host"].astext.label("stopped_host"),
@@ -177,7 +180,9 @@ def _copy(row: Row[*tuple[Any, ...]], source: RegisteredSource) -> CopyFact | No
     if row.copies is None:
         return None
     why = tuple(row.copies.get("why") or ())
-    return CopyFact(bool(row.copies.get("complete")), day_in(source, row.started_at), why)
+    failed = tuple(dict.fromkeys(each["native_id"] for each in row.failed_in_copy or ()))
+    day = day_in(source, row.started_at)
+    return CopyFact(bool(row.copies.get("complete")), day, why, failed)
 
 
 def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None) -> RunFact:

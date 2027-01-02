@@ -1,5 +1,6 @@
 """A made-up GOV.UK in the shape of the real one (docs/sources/uk-govuk.md §3). No text is real."""
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,7 @@ LONG_AGO = NOW - timedelta(days=400)
 TYPE = "content_store_document_type"
 WITH_LIST = {"statutory_guidance", "regulation", "consultation", "detailed_guide"}
 """These have a list of attachments also when it is empty."""
+FILES = "https://assets.publishing.service.gov.uk"
 
 
 def html(path: str) -> dict[str, Any]:
@@ -21,7 +23,7 @@ def html(path: str) -> dict[str, Any]:
 
 def pdf(name: str, size: int | None = 1000, kind: str = "application/pdf") -> dict[str, Any]:
     """A file. The ones of a CMA case have no `file_size`."""
-    url = f"https://assets.publishing.service.gov.uk/media/{name}"
+    url = f"{FILES}/media/{name}"
     sized = {} if size is None else {"file_size": size}
     return {"attachment_type": "file", "content_type": kind, "title": name, "url": url} | sized
 
@@ -105,12 +107,31 @@ class GovUk:
     lists: list[httpx2.URL] = field(default_factory=list)
     accepts: set[str | None] = field(default_factory=set)
     unchanged: int = 0
+    files: dict[str, bytes] = field(default_factory=dict)
+    """What the file server has, by whole address."""
+    file_answers: dict[str, httpx2.Response] = field(default_factory=dict)
+    """What it answers in place of the usual."""
+    files_asked: list[str] = field(default_factory=list)
+    order: list[str] = field(default_factory=list)
+    """Each document's path and each file's address, in the order in which they came."""
+    files_sent: list[str] = field(default_factory=list)
+    """The files that went over the line: not those that had not changed."""
+    file_accepts: set[str | None] = field(default_factory=set)
+
+    def file(self, name: str, holds: bytes | None = None, **more: Any) -> dict[str, Any]:
+        """A file that the server has, as the document that holds it names it."""
+        holds = f"%PDF-1.7 {name}".encode() if holds is None else holds
+        named = pdf(name, **({"size": len(holds)} | more))
+        self.files[named["url"]] = holds
+        return named
 
     def add(self, path: str, type_: str = "hmrc_manual_section", **more: Any) -> Document:
         made = self.documents[path] = Document(path, type_, **more)
         return made
 
     async def handle(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "assets.publishing.service.gov.uk":
+            return self.send_file(request)
         assert (request.method, request.url.host) == ("GET", "www.gov.uk")
         self.accepts.add(request.headers.get("Accept"))
         if request.url.path == "/api/search.json":
@@ -119,6 +140,7 @@ class GovUk:
         assert path != request.url.path, request.url
         assert not request.url.query
         self.asked.append(path)
+        self.order.append(path)
         instead = self.answers.get(path)
         if instead is not None:
             headers = {"Content-Type": instead.headers.get("Content-Type", "application/json")}
@@ -131,6 +153,26 @@ class GovUk:
             self.unchanged += 1
             return httpx2.Response(304, headers={"ETag": etag})
         return httpx2.Response(200, json=document.item(), headers={"ETag": etag})
+
+    def send_file(self, request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        assert request.method == "GET"
+        self.file_accepts.add(request.headers.get("Accept"))
+        self.files_asked.append(url)
+        self.order.append(url)
+        instead = self.file_answers.get(url)
+        if instead is not None:
+            headers = {k: v for k, v in instead.headers.items() if k != "content-length"}
+            return httpx2.Response(instead.status_code, content=instead.content, headers=headers)
+        holds = self.files.get(url)
+        if holds is None:
+            return httpx2.Response(404, json={"_response_info": {"status": "not found"}})
+        etag = f'"{hashlib.sha256(holds).hexdigest()[:16]}"'
+        if request.headers.get("If-None-Match") == etag:
+            return httpx2.Response(304, headers={"ETag": etag})
+        self.files_sent.append(url)
+        headers = {"ETag": etag, "Content-Type": "application/pdf"}
+        return httpx2.Response(200, content=holds, headers=headers)
 
     def search(self, url: httpx2.URL) -> httpx2.Response:
         self.lists.append(url)

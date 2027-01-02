@@ -1564,6 +1564,36 @@ async def test_the_copies_of_two_days_become_two_versions_without_a_request(
         await read_copy(run_env, source)
 
 
+async def test_a_copy_is_read_with_the_files_of_types_that_it_was_made_with(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The setting can name more types by then, and the copy does not have their files."""
+
+    def naming(*types: str) -> RegisteredSource:
+        return replace(source, config=source.config.model_copy(update={"files_of": types}))
+
+    toy_api.add("A")
+    for named in ((), ("act",), ("act", "notice")):
+        outcome = await collect(run_env, naming(*named))
+        assert outcome.copies.get("files_of") == (list(named) or None)
+    read: list[tuple[str, ...]] = []
+    toy_discover = source.collector_class.discover
+
+    def discover(
+        self: BaseCollector, since: datetime, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]:
+        read.append(self.config.files_of)
+        return toy_discover(self, since, route=route)
+
+    monkeypatch.setattr(source.collector_class, "discover", discover)
+    for _ in range(3):
+        await read_copy(run_env, naming("act", "notice", "order"))
+    assert read == [(), ("act",), ("act", "notice")]
+
+
 async def test_day_two_is_not_read_before_day_one(
     run_env: RunEnvironment, source: RegisteredSource, two_days: tuple[int, int]
 ) -> None:
@@ -1713,17 +1743,21 @@ async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
     toy_api: "ToyApi",
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The types are in the address of the list, and the collector asks only what it never had. A
-    setting that changes later would leave every older copy without its list."""
+    """The types are in the address of the list, and the collector asks only what it never had, or
+    what had no good answer in the copy before. A setting that changes later would leave every older
+    copy without its list. And each reading knows when its copy began."""
     site = "https://toy.example.test"
+    began: list[datetime | None] = []
     toy_api.add("A")
 
     async def discover(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
         types = ",".join(self.config.document_types)
         await self.http.get(f"{site}/changes?since=0&types={types}")
-        had = await self.http.last_answers()
+        began.append(self.http.copy_began)
+        had, again = await self.http.last_answers(), await self.http.to_ask_again()
+        self.ask_again = {} if "two" in self.config.document_types else {"A": "no good"}
         for name in ("A", *(["B"] if "two" in self.config.document_types else [])):
-            if (url := f"{site}/docs/{name}.json") not in had:
+            if (url := f"{site}/docs/{name}.json") not in had or again.get(name) == "no good":
                 yield DocRef(native_id=name, url=url)
 
     async def handle(request: httpx2.Request) -> httpx2.Response:
@@ -1742,10 +1776,18 @@ async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
         copied = await collect(env, asking(**types))
         assert copied.complete
         assert copied.copies["document_types"] == list(types)
+    async with run_env.session_factory.begin() as session:  # one that went on from an older run
+        run = await session.get_one(Run, copied.run.run_id)
+        earlier = (run.started_at - timedelta(hours=1)).isoformat()
+        run.stats = {**run.stats, "copies": {**run.stats["copies"], "began": earlier}}
     reads = [(await read_copy(run_env, asking(two=9))).outcome.run for _ in range(2)]
     assert [(read.status, read.error, read.discovered) for read in reads] == [
-        ("succeeded", None, 1)
-    ] * 2
+        ("succeeded", None, 1),
+        ("succeeded", None, 2),
+    ]
+    first, second = began[:2]
+    assert first is not None and second is not None and first < second
+    assert began[2:] == [first, datetime.fromisoformat(earlier)]
     async with run_env.session_factory() as session:
         assert set(await session.scalars(select(Work.native_id))) == {"A", "B"}
 

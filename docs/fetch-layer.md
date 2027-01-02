@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([§3.5](../tests/fetch/test_fetch_silence.py), [POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([§3.5](../tests/fetch/test_fetch_silence.py), [POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >

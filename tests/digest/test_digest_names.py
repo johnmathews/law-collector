@@ -17,8 +17,34 @@ PESTICIDES = (
 EUR_LEX = "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri="
 
 
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            "/hmrc-internal-manuals/capital-gains-manual/cg56466",
+            Named(
+                "hmrc-internal-manuals/capital-gains-manual/cg56466",
+                "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg56466",
+            ),
+        ),
+        (
+            "https://assets.publishing.service.gov.uk/media/5a7f0c/caf%C3%A9_rules.pdf",
+            Named(
+                "caf\u00e9_rules.pdf",
+                "https://assets.publishing.service.gov.uk/media/5a7f0c/caf%C3%A9_rules.pdf",
+                shown=False,
+            ),
+        ),
+    ],
+)
+def test_a_page_of_govuk_has_its_path_and_a_file_its_name(document: str, expected: Named) -> None:
+    assert named("uk_govuk", document) == expected
+
+
 def test_every_source_we_collect_has_names_and_links() -> None:
-    assert {source.key for source in Registry.discover().enabled()} == NAMERS.keys()
+    registry = Registry.discover()
+    assert {source.key for source in registry.enabled()} <= NAMERS.keys()
+    assert NAMERS.keys() <= {source.key for source in registry}
     assert OP_PAGE == AUTHENTIC_URL
 
 

@@ -7,9 +7,9 @@ import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -25,7 +25,7 @@ from lawc.db.models.copies import FetchCopy
 from lawc.db.models.staging import StagedItem
 from lawc.fetch import Fetcher, ManualClock
 from lawc.runs.collect_only import CopyOutcome, collect
-from lawc.runs.copies import copies_of, last_answers
+from lawc.runs.copies import copies_of, last_answers, to_ask_again
 from lawc.runs.read_copies import CopiedAnswers, as_copied
 from lawc.runs.service import RunEnvironment
 
@@ -104,8 +104,8 @@ def slice_of(path: str) -> int:
     return int.from_bytes(hashlib.sha256(path.encode()).digest()[:8]) % 30
 
 
-def todays_slice(since: datetime) -> int:
-    return since.astimezone(LONDON).date().toordinal() % 30
+def todays_slice(at: datetime) -> int:
+    return at.astimezone(LONDON).date().toordinal() % 30
 
 
 def paths_in(slices: set[int], count: int, name: str = "slow") -> list[str]:
@@ -181,7 +181,7 @@ async def test_the_next_day_asks_what_changed_and_a_slice_of_the_rest(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
 ) -> None:
     since = NOW - timedelta(days=1, hours=6)
-    today = todays_slice(since)
+    today = todays_slice(NOW)
     slow, later = paths_in({today}, 2), paths_in({(today + 15) % 30}, 2)
     for path in [*later, *slow]:
         quiet.add(path)
@@ -200,9 +200,17 @@ async def test_the_next_day_asks_what_changed_and_a_slice_of_the_rest(
     assert abs(second.run.since - since) < timedelta(hours=1)
 
 
+async def get_at(get: Any, came: datetime, url: str, **more: Any) -> Any:
+    """The answer, as if it came at another moment."""
+    answer = await get(url, **more)
+    return replace(answer, result=replace(answer.result, fetched_at=came))
+
+
+@pytest.mark.parametrize("stuck", [False, True])
 async def test_thirty_days_ask_everything_once(
-    env: RunEnvironment, govuk: RegisteredSource, api: GovUk
+    env: RunEnvironment, govuk: RegisteredSource, api: GovUk, *, stuck: bool
 ) -> None:
+    """Also when no copy is complete, as one file fails every day: then the start stands still."""
     api.documents = {f"{MANUAL}/n{n}": api.add(f"{MANUAL}/n{n}") for n in range(40)}
     start = datetime(2027, 3, 1, 10, tzinfo=UTC)
     asked = []
@@ -219,7 +227,10 @@ async def test_thirty_days_ask_everything_once(
         for day in range(30):
             made = govuk.create(SourceHttp(fetcher, env.blobstore))
             made.http.last_answers = had
-            asked += [ref.native_id async for ref in made.discover(start + timedelta(days=day))]
+            came = start + timedelta(days=day)
+            made.http.get = partial(get_at, made.http.get, came)  # type: ignore[method-assign]
+            since = start if stuck else came - timedelta(days=1)
+            asked += [ref.native_id async for ref in made.discover(since)]
     assert sorted(asked) == sorted(api.documents)
 
 
@@ -251,7 +262,7 @@ async def test_what_changed_since_the_start_is_asked(
     now = datetime.now(UTC)
     day = timedelta(days=1)
     at = datetime(now.year - 1, 7, 1, tzinfo=LONDON)  # in summer time, 23:00 UTC the day before
-    others = {(todays_slice(at) + 15) % 30}
+    others = {(todays_slice(NOW) + 15) % 30}
     on, before, bare, bare_before = paths_in(others, 4, "edge")
     for path in (on, before, bare, bare_before):
         quiet.add(path, updated=at - day)
@@ -264,7 +275,7 @@ async def test_what_changed_since_the_start_is_asked(
         if document.path not in (on, before, bare, bare_before, MANUAL):
             document.updated = at - day
     await collect(env, govuk, since=at)
-    slow = [path for path in quiet.asked if slice_of(path) == todays_slice(at)]
+    slow = [path for path in quiet.asked if slice_of(path) == todays_slice(NOW)]
     assert sorted(set(quiet.asked) - set(slow)) == sorted([MANUAL, on, bare])
 
 
@@ -488,6 +499,172 @@ async def test_a_document_that_was_not_there_is_asked_while_the_list_names_it(
     quiet.answers.clear()
     assert (await collect(env, govuk)).complete
     assert quiet.asked == [MANUAL, path]
+
+
+async def next_day(env: RunEnvironment, api: GovUk) -> None:
+    """The manual changes each day, so the list does not stand still."""
+    await days_ago(env, 1)
+    for document in api.documents.values():
+        document.updated -= DAY
+        if document.listed_updated is not None:
+            document.listed_updated -= DAY
+    api.documents[MANUAL].updated = datetime.now(UTC)
+    api.asked.clear()
+
+
+@pytest.mark.parametrize("how", ["404", "redirect", "old"])
+async def test_a_document_without_a_good_answer_is_asked_again_by_the_next_copy(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk, how: str
+) -> None:
+    """A fault of one day. The list names no newer change, so nothing else would ask for them
+    before their turn of the slow pass."""
+    bad = paths_in({(todays_slice(NOW) + n) % 30 for n in range(10, 20)}, 15, "bad")
+    for path in bad:
+        quiet.add(path)
+        if how == "old":
+            quiet.documents[path].listed_updated = datetime.now(UTC) - DAY / 2
+        else:
+            quiet.answers[path] = not_there() if how == "404" else redirect(path)
+    first = await collect(env, govuk)
+    assert first.complete, first.copies["why"]
+    assert first.copies["ask_again"] == dict.fromkeys(bad, "hmrc_manual_section")
+
+    await next_day(env, quiet)
+    quiet.answers.clear()
+    for path in bad:
+        quiet.documents[path].updated = quiet.documents[path].listed_updated or LONG_AGO
+    second = await collect(env, govuk)
+    assert second.complete, second.copies["why"]
+    assert sorted(quiet.asked) == sorted([*bad, MANUAL])
+    assert "ask_again" not in second.copies
+    asked = list(quiet.asked)
+    assert await read_again(env, govuk) == asked  # a reading of that day asks the same
+
+    await next_day(env, quiet)
+    assert (await collect(env, govuk)).complete
+    assert quiet.asked == [MANUAL]
+
+
+async def test_an_answer_that_stays_old_is_asked_again_each_day_for_a_week(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    """After that the list and the document disagree, and asking brings nothing."""
+    [path] = paths_in({(todays_slice(NOW) + 15) % 30}, 1, "stale")
+    quiet.add(path, listed_updated=datetime.now(UTC) - 4.5 * DAY)
+    assert (await collect(env, govuk)).copies["ask_again"] == {path: "hmrc_manual_section"}
+    for asked in (True, True, True, False):
+        await next_day(env, quiet)
+        assert (await collect(env, govuk)).complete
+        assert (path in quiet.asked) is asked
+
+
+def with_pages(api: GovUk, count: int) -> tuple[list[str], list[str]]:
+    """Guidance with an attachment each that is a page, and those pages."""
+    parents = paths_in({(todays_slice(NOW) + n) % 30 for n in range(10, 20)}, count, "parent")
+    for path in parents:
+        api.add(path, "statutory_guidance", attachments=[html(f"{path}/page")])
+        api.add(f"{path}/page", "html_publication", listed=False)
+    return parents, [f"{path}/page" for path in parents]
+
+
+async def test_a_page_that_is_really_gone_is_asked_each_day_and_is_no_gap(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    """The search never names a page, so a copy asks for the document that does. On such a day
+    nothing else of its type may be asked: that none is there says nothing then."""
+    parents, pages = with_pages(quiet, 9)
+    gone = pages[:6]
+    quiet.answers = {path: not_there() for path in gone}
+    assert (await collect(env, govuk)).complete
+    for _ in range(2):
+        await next_day(env, quiet)
+        outcome = await collect(env, govuk)
+        assert outcome.complete, outcome.copies["why"]
+        assert sorted(quiet.asked) == sorted([MANUAL, *parents[:6], *gone])
+        assert outcome.copies["ask_again"] == {
+            page: f"html_publication {parent}" for page, parent in zip(gone, parents, strict=False)
+        }
+        counted = (await stats(env, outcome))["counted"]
+        assert counted["html_publication"] == {"still_not_there": 6}
+    quiet.answers.clear()
+    await next_day(env, quiet)
+    assert "ask_again" not in (await collect(env, govuk)).copies
+    assert sorted(quiet.asked) == sorted([MANUAL, *parents[:6], *gone])
+
+
+async def test_what_was_removed_is_not_asked_for_ever(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A document that the list has no more, the page of such a one, and a page that its document
+    names no more. Together they would make every later copy incomplete."""
+    monkeypatch.setattr(collector, "MOST_NOT_THERE_IN_ALL", 3)
+    parents, pages = with_pages(quiet, 3)
+    quiet.answers = {path: not_there() for path in (parents[0], pages[1], pages[2])}
+    first = await collect(env, govuk)
+    assert first.complete and len(first.copies["ask_again"]) == 3
+
+    await next_day(env, quiet)
+    del quiet.documents[parents[0]], quiet.documents[parents[1]]
+    quiet.documents[parents[2]].attachments = []
+    second = await collect(env, govuk)
+    assert second.complete, second.copies["why"]
+    assert sorted(quiet.asked) == sorted([MANUAL, parents[2]])
+    assert "ask_again" not in second.copies
+
+
+async def test_a_page_named_by_a_page_is_asked_through_the_document_of_the_list(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    [parent], [page] = with_pages(quiet, 1)
+    quiet.documents[page].attachments = [html(f"{page}/inner")]
+    quiet.answers[f"{page}/inner"] = not_there()
+    first = await collect(env, govuk)
+    assert first.copies["ask_again"] == {f"{page}/inner": f"html_publication {parent}"}
+    await next_day(env, quiet)
+    assert (await collect(env, govuk)).complete
+    assert sorted(quiet.asked) == sorted([MANUAL, parent, page, f"{page}/inner"])
+
+
+async def test_documents_that_stay_away_add_up_to_a_gap(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A few more each day would otherwise never be too many."""
+    monkeypatch.setattr(collector, "MOST_NOT_THERE_IN_ALL", 6)
+    parents, pages = with_pages(quiet, 9)
+    quiet.answers = {path: not_there() for path in pages[:4]}
+    assert (await collect(env, govuk)).complete
+    await next_day(env, quiet)
+    quiet.answers |= {path: not_there() for path in parents[4:7]}
+    for path in parents[4:7]:
+        quiet.documents[path].updated = datetime.now(UTC)
+    outcome = await collect(env, govuk)
+    assert reasons(outcome) == "7 documents in all are not there"
+    assert "ask_again" not in outcome.copies  # of a copy that is not complete it can be all
+
+    # The next one goes by the last complete copy, and asks for the others by the list.
+    await next_day(env, quiet)
+    quiet.answers.clear()
+    assert (await collect(env, govuk)).complete
+    assert set(quiet.asked) == {MANUAL, *parents[:7], *pages[:7]}
+
+
+async def test_what_had_no_good_answer_is_not_asked_when_its_type_is_no_longer_copied(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    path = quiet.add("/government/publications/rule", "regulation").path
+    quiet.answers[path] = redirect(path)
+    assert (await collect(env, govuk)).copies["ask_again"] == {path: "regulation"}
+    await next_day(env, quiet)
+    types = {name: n for name, n in FEWEST.items() if name != "regulation"}
+    config = govuk.config.model_copy(update={"document_types": types, "files_of": ()})
+    assert (await collect(env, replace(govuk, config=config))).complete
+    assert quiet.asked == [MANUAL]
 
 
 async def test_a_type_that_is_added_is_asked_whole_on_its_first_day(
@@ -1311,7 +1488,7 @@ async def test_a_whole_copy_has_a_fewest_number_of_attachments_that_are_pages(
 async def test_the_attachments_of_a_document_in_the_slice_come_with_it(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
 ) -> None:
-    today = todays_slice(NOW - timedelta(days=1, hours=6))
+    today = todays_slice(NOW)
     [parent] = paths_in({today}, 1)
     [page] = paths_in({(today + 15) % 30}, 1, "page")
     quiet.add(parent, "statutory_guidance", attachments=[html(page)])
@@ -1487,6 +1664,8 @@ async def read_again(env: RunEnvironment, source: RegisteredSource) -> list[str]
     async with Fetcher(policies, env.blobstore, transport=answers, clock=ManualClock()) as fetcher:
         made = source.create(SourceHttp(fetcher, env.blobstore))
         made.http.last_answers = partial(last_answers, env.session_factory, source, copy.runs)
+        made.http.to_ask_again = partial(to_ask_again, env.session_factory, source, copy.runs)
+        made.http.copy_began = copy.began
         refs = made.discover(copy.since)
         return [(await made.fetch(ref)).ref.native_id async for ref in refs]
 
@@ -1508,6 +1687,32 @@ async def test_a_later_reading_finds_every_document_of_a_copy(
     asked = list(api.asked)
     assert await read_again(env, govuk) == asked
     assert sorted(asked) == sorted([*WHOLE, *added])
+
+
+@pytest.mark.parametrize("days", [0, 1, 5, 14])
+async def test_a_copy_that_is_read_days_later_asks_for_the_same(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+    days: int,
+) -> None:
+    """The reading gets each answer with the time of now, so the slow pass cannot go by that."""
+    slow = [*paths_in({todays_slice(NOW)}, 3), *paths_in({(todays_slice(NOW) + days) % 30}, 5)]
+    for path in slow:
+        quiet.add(path)
+    await a_day_later(env, govuk, quiet)
+    assert (await collect(env, govuk)).complete
+    asked = list(quiet.asked)
+    assert set(slow[:3]) < set(asked)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return super().now(tz) + timedelta(days=days)
+
+    monkeypatch.setattr("lawc.fetch.fetcher.datetime", Later)
+    assert await read_again(env, govuk) == asked
 
 
 async def test_a_later_reading_asks_what_that_day_asked(

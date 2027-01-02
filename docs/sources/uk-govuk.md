@@ -1,11 +1,11 @@
 # GOV.UK
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§4 to §7: [the collector](../../tests/collectors/uk_govuk/test_govuk_copies.py), [its settings](../../tests/collectors/uk_govuk/test_govuk_source_config.py)). **Covers:** `src/lawc/collectors/uk_govuk/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§4 to §7: [the collector](../../tests/collectors/uk_govuk/test_govuk_copies.py), [its files](../../tests/collectors/uk_govuk/test_govuk_files.py), [its settings](../../tests/collectors/uk_govuk/test_govuk_source_config.py)). **Covers:** `src/lawc/collectors/uk_govuk/**`. **Supersedes:** none.
 
 > Purpose
 >
 > How law-collector keeps a daily copy of chosen GOV.UK documents: what may be used, what the API gives, which
-> documents are asked each day, when a copy is not complete, what it costs, and how the first one is made. There is
+> documents and files are asked each day, when a copy is not complete, what it costs, and how the first one is made. There is
 > no reader yet (`collect_only`, [collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
 
 ## 1. Why a copy every day, and of what
@@ -41,12 +41,14 @@ general: the samples are articles on military aviation and rules for exams.
 - **`robots.txt`,** read on 1 January 2027, forbids every client `/*/print$` and `/search/all*`. Neither touches `/api/search.json` or
   `/api/content/…`, the only two addresses that are asked. GOV.UK also says: "You can scrape GOV.UK as long as you respect our
   robots.txt policy".
-- **What is never asked:** any other page of the site, and any other host, so no files. The addresses of documents come from answers of the
+- **What is never asked:** any other page of the site, and any host but the file server. The addresses of documents come from answers of the
   portal, so each is checked twice. The collector refuses one with a part `.` or `..`, a backslash, a space or a control character, however it
   is encoded, and looks at the finished address once more. The fetch layer asks nothing outside `only_paths`, also not after a redirect
   ([fetch layer §3](../fetch-layer.md#3-host-policy-and-pace)).
 - **The content API** publishes a limit of 10 requests a second. **The search API** is "unsupported" and may change
   without notice. It states no limit.
+- **The file server,** `assets.publishing.service.gov.uk`, has no `robots.txt` (404) and publishes no limit. The owner approved
+  the rate that it is asked at (§6) on 1 January 2027.
 - **Who asks:** the User-Agent and the contact of the [fetch layer §2.3](../fetch-layer.md#23-who-we-say-we-are).
 
 ## 3. The API
@@ -63,6 +65,10 @@ From 59 requests, made on 1 January 2027 between 19:59 and 20:16 CET:
   parent 1,300.
 - **A withdrawn document** keeps its text and has a `withdrawn_notice`.
 - **A document that moved** is a 200 with the type `redirect` and no text. A removed one is a 404. No 410 was seen.
+- **A file** (PDF, Word) is named by its document: the address, the type, and `file_size` but for CMA cases. From 11 requests to the file server on
+  1 January 2027, between 22:12 and 22:20 CET: `Content-Length` was equal to `file_size` (4 of 4), an unchanged file gives a 304, and an
+  unknown address a 404 with JSON. INFERRED: a file that is replaced gets a new address. The address holds the time at which
+  the file was made.
 - **Translations** are not in the search list: none of 9,398 addresses ended in a language code. They are counted (§5) and not copied.
 
 ## 4. One copy
@@ -76,10 +82,11 @@ search counts fell by more than 50, or fell so that the last page was not asked.
 
 1. each one that the copies lack, or have in an older form: no complete copy before this one has a file of it, or its `updated_at` is
    later than one hour before that file came. Also each one without a date, and each with an `updated_at` at or after `since`;
-2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date of `since`. It finds what
+2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date on which the copy began, also when it is read weeks later. So the turns go on also while no copy is complete. It finds what
    changes without `updated_at`. A day without a run skips its part until the next round, so a document is asked at least once in 60 days,
    as long as no part is skipped twice;
-3. after each document, its attachments that are pages. They come with their parent, and none is asked twice.
+3. after each document, its attachments that are pages, and then its files when its type is in `files_of` (§5). They come with their
+   parent, and none is asked twice, whoever names it.
 
 What follows from the first rule:
 
@@ -92,7 +99,7 @@ What follows from the first rule:
   than the answer, or newer. A later try of the same copy asks for that document again. Of a change from longer ago there is nothing newer to wait for: the list and the
   document disagree, and the run counts that as `listed_with_another_date`. In 48 documents of 1 January 2027 the list was never
   more than 26 minutes ahead.
-- **What can still come late,** until the slow pass: a change that the list never names, and up to 20 old answers in a complete copy. The log names them.
+- **What can still come late,** until the slow pass: a change that the list never names.
 
 **Complete** ([collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) also takes that the collector found no gap. These are gaps:
 
@@ -110,7 +117,8 @@ What follows from the first rule:
 - more than 20 documents or attachments cannot be asked: the address is missing or wrong, the attachment is of an unknown type, or a
   consultation, statutory guidance, regulation, detailed guide or `manual_section` has no list of attachments. On 1 January 2027 all
   looked at had one, 22 of 30 detailed guides an empty one;
-- a copy that asked every document has fewer than 2,000 attachments that are pages (`html_publication`).
+- a copy that asked every document has fewer than 2,000 attachments that are pages (`html_publication`);
+- the files have a gap (§5).
 
 Up to 20 that cannot be asked are named in the log and counted in the run's `skipped`. One wrong address would otherwise keep every copy
 incomplete, and each day would ask for everything again.
@@ -122,16 +130,48 @@ copied. With no good page at all the run fails.
 **An answer that is not the document** is an error: no JSON, another address, no `details`, or `attachments` that are no list. The next try of the same day asks for it again, and
 also for each 404, 410 and redirect: a fault of the portal can look like that.
 
+**Without a good answer,** though the copy is complete: a few documents that are not there, and up to 20 old answers. The copy keeps them in
+`stats.copies.ask_again`, and the next one asks for each again; for an attachment, which the list never names, it asks the document that names it.
+A document that the list does not name any more was removed, and is not asked again. So a fault of one day
+costs one day. One that is still away and still listed is asked every day and counted as `still_not_there`. It counts only for the limit of 200 of all types
+together: on a quiet day almost nothing else of its type is asked. A copy made before this was built has no such list: what it
+lacks comes with the slow pass, within 30 days.
+
 **A document that fails every day** goes in `[[leave_out]]`, by a person
 ([collectors §2.2](../collectors.md#22-what-to-ask-for-and-what-to-leave-out)). The list is empty. A copy of everything warns in the log about an
 address there that matched nothing.
 
-## 5. Documents whose text is only in a file
+## 5. Files
 
-Files (PDF, Word) are on another host and are not copied. In samples, 60% of the statutory guidance and 92% of the regulations had only
-files, with a short summary as their text.
+In samples, 60% of the statutory guidance and 92% of the regulations had only files, with a short summary as their text. So the files of
+these two types are copied. `files_of` in `source.toml` names the types. One more type is one line there, and one run by hand (§7).
 
-Each run counts, for each type, what its documents hold. The last run of the first copy counts the whole set:
+**An attached page with files of its own** gets none of them. One such page was looked at, and it had none. The run counts them under
+`html_publication`, so they would show.
+
+**What is right, and what is not:**
+
+| The answer for a file | The copy | The next try of the day |
+| --- | --- | --- |
+| the file, or 304 | complete | does not ask again |
+| 404, 410 or 406 | complete; `files_not_there`. The next copy asks for its document and its files again (`ask_again`, above) | asks again |
+| another size than `file_size` | complete: the file is kept, and named in the log; `files_of_another_size` | asks again |
+| an address on another host, or none | complete: not asked, and named in the log; `files_elsewhere` | the same |
+| more than 20 of one of these three in a type, and more than one in 50 of its files; or all of a type, from 5 on; or more than 200 files in all that are not there | **not complete** | asks the first two again |
+| a web page, JSON in place of a file, an empty file, a redirect to another host, a server error | **not complete:** the file is named in `failed_documents` | asks again |
+| fewer bytes than its `Content-Length` | the fetch layer tries three times, then as above | asks again |
+| larger than 128 MiB | **not complete:** named, with the limit | asks again |
+
+- **Another size is no error,** because one document with an old number would keep every copy incomplete, and leaving the file out would lose it.
+- **A file that fails every day** goes in `[[leave_out]]` by its address, as a document does. That also ends the alert for one that is too large.
+  The daily email names the first three documents and files that failed.
+- **A dead link** goes there too. Until then its document is asked every day, with all its files, and counted as `files_still_not_there`.
+- **When the file server refuses, asks for a long pause, gives no answer, or fails ten times in a row,** the run asks for no more files and goes on with the
+  documents. Those are on the other host, and a day without them is lost. The copy is not complete and says how many files were not
+  asked for. After a refusal the file server stays closed until the owner opens it
+  ([operations §2.1](../operations.md#21-a-portals-request-rate)). Leave out the file that it refused before opening it, or that file closes it again.
+
+**What the run counts.** For each type, what its documents hold. The last run of the first copy counts the whole set:
 
 ```sql
 SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
@@ -140,13 +180,20 @@ SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
 | Count | Of |
 | --- | --- |
 | `documents`, `withdrawn`, `translations`, `not_there` | the documents asked; `translations` are the other languages |
+| `still_not_there` | documents that were not there in the last complete copy either |
 | `without_text` | documents with an empty text |
 | `with_pages` | documents with an attachment that is a page |
-| `files`, `file_bytes`, `files_without_size`, `formats` | all files. The bytes are what GOV.UK states |
+| `files` | the files that the documents name. One that two documents name counts twice |
+| `listed_with_another_date` | documents that are newer or older than the list says. It should stay near 0 |
+| **Types in `files_of`** | |
+| `files_copied`, `files_copied_bytes` | the files that the copy has, each once, and their real size. Files that did not change are among them |
+| `files_not_there`, `files_of_another_size`, `files_elsewhere` | see above |
+| `files_still_not_there` | files that were not there in the last complete copy either |
+| **All other types: what is not copied** | |
+| `file_bytes`, `files_without_size`, `formats` | all files. The bytes are what GOV.UK states |
 | `only_files` | documents with files and no page |
 | `only_files_files`, `only_files_bytes`, `only_files_without_size` | the files of those |
 | `only_files_text` | the characters of text that those have on GOV.UK itself |
-| `listed_with_another_date` | documents that are newer or older than the list says. It should stay near 0 |
 
 The files of CMA cases have no size, so their bytes are not known.
 
@@ -154,14 +201,26 @@ The files of CMA cases have no size, so their bytes are not known.
 
 | | First copy | A day |
 | --- | --- | --- |
-| Requests | about 119,000 | about 5,000: 78 lists, up to 1,000 changed, 3,700 of the slow pass, attachments |
+| Requests, without files | about 119,000 | about 5,000: 78 lists, up to 1,000 changed, 3,700 of the slow pass, attachments |
 | At 60 a minute | 33 h | 1 h 25 min |
 | At 300 a minute | 6 h 40 min | 17 min |
 | At 600 a minute | 3 h 50 min | 10 min |
 | Size, unpacked | about 1.4 GB, and 2.6 GB if attachments are as large as the one seen | 43 MB of lists, and the changes |
 
+**The files of the two types come on top of that.** Estimates, from the attachments in the lists of 1 January 2027 and the sizes of 12 files:
+
+| | In one go | A day | A year |
+| --- | --- | --- | --- |
+| Requests | 6,300, attached pages among them | about 300, most of them a 304 | 110,000 |
+| Time, one at a time | 35 to 55 minutes, at 0.3 to 0.5 seconds for each | 1 to 2 minutes | |
+| Disk for the files | 3 GB: a PDF hardly packs | | under 1 GB |
+| Rows of `fetch_copy` | 2 MB | | 110,000, about 50 MB |
+
 - **The rate is 600 a minute,** the limit of the content API. One request at a time then reaches about 515, measured with
   made-up answers of 0.1 second, the average that was seen. The times above use that.
+- **The file server gets 600 a minute too,** one request at a time. It publishes no limit, so this is the owner's choice. With 0.3 seconds for a
+  file it is asked about 200 times a minute.
+- **The other types have far more files.** Consultations: about 30,000, near 14 GB. One CMA case has 177.
 - **The search shares this rate,** as it is on the same host. Its pages take 0.5 to 1.7 seconds each, so one at a time is at most 120 a minute.
 - **After a 429** the host is asked 20% slower ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 - **A day on which HMRC publishes all its manuals again** has some 86,000 requests more, which is 2 h 50 min. The worker makes one run at a
@@ -181,19 +240,57 @@ The start of the first run is 10,000 days back (`initial_lookback_days`), before
 docker compose -f compose.prod.yml run --detach --name lawc-first-copy worker run uk_govuk
 ```
 
-The steps around it are in [operations §2.4](../operations.md#24-a-source-that-only-keeps-copies).
+The steps around it are in [operations §2.4](../operations.md#24-a-source-that-only-keeps-copies). With `files_of` in force this copy has the files too.
+
+**All files in one go,** for documents that an earlier copy has without them: after the first copy, and after each type that is added to `files_of`.
+
+```bash
+docker compose -f compose.prod.yml run --detach --name lawc-files worker run uk_govuk --route files
+```
+
+The route `files` lists only the types in `files_of`, and asks each document of them, its pages and its files: about 8,800 requests, 40 to
+60 minutes. Without this run the files come all the same, but over 30 to 60 days, as the slow pass reaches their documents.
+
+- **Run it after that day's copy is complete.** Otherwise the daily email names it as a copy that is not complete.
+- **It always ends with `"complete": false`** and exit code 1, because it does not list everything. **It is good when `why` holds one reason:** "only the primary
+  route lists everything, and it took another route". With a second reason, give the command again on the same day: it asks only for what is missing.
+- **The daily copies go on as if it had not been:** it moves no start, and no daily run takes its answers over. So a file that this run did
+  not get is not asked again the next day. Give the command again on the same day, which asks for what was not there.
+- **A later reading** reads it as a copy of its own, and asks the same.
+
+Why this way, and no other:
+
+| Way | Why not |
+| --- | --- |
+| `--since` far back | 119,000 requests for 8,800 |
+| ask the documents of these types each day | their files too would have to be asked each day: 8,800 requests a day, and about 46,000 with the consultations |
+| a date for each type in the setting, before which every document is due | it runs by itself, but in the worker, where the other sources wait for it; and a deploy after that date misses it without a word |
+| names of types for one run | a new argument in the command, the run, its row and the reading, for the same result |
+| ask what the database lacks | a later reading could not ask the same |
 
 | Question | Answer |
 | --- | --- |
 | Memory limit | 1 GB, the limit of the `worker` service, which this container gets too |
 | Highest memory measured | 258 MB, with a made-up portal of 112,498 documents and 5,625 attachments, stopped after 60,000 and gone on with |
 | Requests a minute | 600 at most, one at a time; about 515 in practice |
-| Time | 3 h 50 min at 600 a minute, 6 h 40 min at 300, 33 h at 60 |
+| Time | 3 h 50 min at 600 a minute, 6 h 40 min at 300, 33 h at 60; the files take 35 to 55 minutes more |
 | Disk | §6 |
 | After a restart | the same command goes on: it reads the list again and asks for no document that it has, also on another day. Taking over 60,000 documents took about 6 minutes |
 
 It was measured on a Mac, with the database beside it and the files on its disk. The server and Garage were not measured. The made-up
 documents were 9 kB each. The largest real one that was seen is 1.06 MB.
+
+**Memory with files.** Measured on the same Mac with made-up files, over real HTTP and with the real store client before a small S3 server:
+
+| The largest file | The first copy | The next day, not changed | The next day, and another size than stated |
+| --- | --- | --- | --- |
+| 450 kB | 155 MB | 155 MB | |
+| 128 MiB, with a list of 110,060 documents | 319 MB | 435 MB | 551 MB |
+| 200 MiB, with a list of 60 documents | 356 MB | 586 MB | 793 MB |
+
+A file is in memory as a whole. When it did not change, the store reads it back, which takes twice its size for a moment. When it also
+has another size than its document says, it is downloaded while the old bytes are still held: three times. So the limit is 128 MiB. The largest file that was seen is 810 kB. These
+figures are for one large file: each further one above 32 MiB in the same run takes about 32 MB more.
 
 When the first copy ends with `"complete": false`, give the command again on the same day. After midnight add `--reuse-run N`, with the number of
 that run. Both ask only for the list and what is missing. So after a gap that was a false alarm, such as a number in `[document_types]` that is too
@@ -208,5 +305,9 @@ high, the mended setting can come a day later, and nothing is asked twice.
 - How many documents change on a normal working day. The days that were seen are holidays.
 - The limit of the search, and what it does when it is asked too fast.
 - How many withdrawn documents the last three types of §1 have, and how large an attachment is on average.
+- How many of the files that documents name are dead, or have another size than stated: 4 of 4 were right. When more than one in 50 is really dead, the first
+  copy stays incomplete. Then `ONE_IN` in the collector has to change.
+- What the file server does when it is asked fast. It took the `Accept` header of `source.toml` (3 of 3 files came).
+- Whether a file that was replaced stays at its old address.
 - Whether the `links` of a document change without `updated_at`. The slow pass will show it.
 - The HMRC manual on capital gains holds exactly 4,000 change notes. SUSPECTED: a limit, so older notes are missing there.
