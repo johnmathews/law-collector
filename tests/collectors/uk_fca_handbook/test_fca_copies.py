@@ -285,6 +285,64 @@ async def test_a_bad_answer_is_asked_again_by_the_next_try(
     assert all(row.raw_sha256 is not None for row in kept.values())
 
 
+EMPTY = json_answer({"provision": []})
+
+
+def revoked(chapter_id: str, mark: str = "[revoked by SI 2026/587 on 13 July 2026]") -> Any:
+    return chapter(chapter_id, name=f"Article 1 Made up {mark}")
+
+
+@pytest.mark.parametrize("mark", ["[revoked]", "[deleted]", "[Revoked by SI 2024/1071 ...]"])
+async def test_standards_that_the_list_calls_revoked_can_be_empty(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", mark: str
+) -> None:
+    """However many there are: the number of them grows, and the list says why."""
+    gone = [f"old{n}" for n in range(68)]
+    api.standards += [revoked(each, mark) for each in gone]
+    api.answers |= dict.fromkeys(gone, EMPTY)
+    outcome = await collect(env, fca)
+    assert outcome.complete, outcome.copies["why"]
+    assert not outcome.copies.get("ask_again")
+    counted = (await stats(env, outcome))["counted"]
+    assert counted["chapters without a text"] == {"as the list says": 68, "others": 0}
+
+
+@pytest.mark.parametrize(("empty", "complete"), [(67, True), (68, False)])
+async def test_an_empty_standard_that_the_list_does_not_call_revoked_counts_as_not_there(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", empty: int, complete: bool
+) -> None:
+    """Two were so in the first copy. A fault of the API can look the same."""
+    gone = [f"old{n}" for n in range(empty)]
+    api.standards += [chapter(each) for each in gone]
+    api.answers |= dict.fromkeys(gone, EMPTY)
+    outcome = await collect(env, fca)
+    assert outcome.complete is complete
+    others = (await stats(env, outcome))["counted"]["chapters without a text"]["others"]
+    assert others == empty
+
+
+async def test_an_empty_chapter_of_the_handbook_is_no_answer(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    """There the API says it with a 404, whatever the list calls the chapter."""
+    api.chapters.append(revoked("prin9"))
+    api.answers["prin9"] = EMPTY
+    assert not (await collect(env, fca)).complete
+
+
+@pytest.mark.parametrize("marked", [True, False])
+async def test_the_next_try_asks_again_only_for_an_empty_standard_that_should_have_a_text(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", marked: bool
+) -> None:
+    api.standards.append(revoked("s9c9") if marked else chapter("s9c9"))
+    api.answers |= {"s9c9": EMPTY, "s1c1": httpx2.Response(400, json={"detail": "?"})}
+    assert not (await collect(env, fca)).complete
+    api.asked = []
+    del api.answers["s1c1"]
+    assert (await collect(env, fca)).complete
+    assert ("s9c9" in api.asked_for()) is not marked
+
+
 async def test_a_glossary_that_comes_back_completes_the_copy(
     env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
 ) -> None:

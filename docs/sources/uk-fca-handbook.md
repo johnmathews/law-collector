@@ -75,7 +75,7 @@ From fourteen requests, made between 19:05 and 19:14 CET:
   policy statements behind it. The rest of the answer is the same. It made PRIN 1 54% larger and SUP 16 21%. The one
   standard that was asked had none.
 - **The same question twice** gave the same bytes, some seconds apart. Only the Handbook's tree has `generated_at`.
-- **An unknown id is a 400** ("Invalid chapter_id"). **A chapter without provisions is a 404** ("No provisions available"):
+- **An unknown id is a 400** ("Invalid chapter_id"). **A chapter of the Handbook without provisions is a 404** ("No provisions available"), and a standard without them is a 200 with an empty list:
   `glossaryter` and `glossarydef`, the glossary's own two in the tree. Such an answer is `without_file`, and the copy can
   be complete.
 - **A chapter can be a link only:** `iprufsoc-link` has one provision, which points to a PDF on the website.
@@ -108,7 +108,7 @@ copy asks for every chapter. After a complete copy, a day asks for the chapters 
 1. **Without a text so far:** a new chapter, and one that has answered 404 each time.
 2. **With a new date:** the newest date in the tree, of the chapter or of anything below it, is later than a week before our last
    text. The week is there because a date is the day of a change, and a change can be entered later.
-3. **Not there last time:** it answered 404 in the last complete copy.
+3. **Not there last time:** it answered 404 in the last complete copy, or was a standard with an empty answer that the list does not explain.
 4. **In the slow pass:** one in 7 of the others. A hash of the id says on which day, by the London date on which the copy began. A
    chapter that missed its turn, because that day's copy was not complete, is asked the next day.
 
@@ -125,16 +125,23 @@ is due, and the copy counts as complete like any other.
 - **An empty or broken tree is an error,** and so is a sourcebook without chapters that is not marked as deleted. The run
   first collects all that the other lists name, and then fails. So the day is not lost, the copy is not complete, and the
   worker tries again.
-- **An answer without entries is an error** too, for that one document. The worker's next tries that day ask for it again.
+- **A standard can have an empty answer,** `{"provision":[]}` with status 200. That is how the API says that it has no text. In the first
+  copy 76 of the 1,357 were so. The list's own names say why for 74 of them, such as `[revoked by SI 2026/587 on 13 July 2026]`.
+  Such an answer is kept, is no gap however many there are, and is asked again in the slow pass. An empty one whose name does not say
+  `[revoked` or `[deleted` counts as not there, as a 404 does.
+- **The two without such a name** are `s101c1514` (Delegated Regulation 2017/571, chapter I, whose articles are all marked as revoked) and
+  `s117c1023` (annex III of a standard of 2017, dated 28 September 2026). The second can be a fault of the API.
+- **Any other answer without entries is an error,** for that one document: an empty one for a chapter of the Handbook or the glossary,
+  a broken one, or one without the field. The worker's next tries that day ask for it again.
 - **The copy is not complete,** though each request had its answer, when:
   - a tree names fewer than 930 chapters of the Handbook, or 1,290 of the standards. That is 95% of what they named
     on 1 January 2027. When the FCA really takes that many away, a person lowers the number (`TREES` in `collector.py`);
   - a chapter has no id, or one that does not fit the pattern. The run's `skipped` counts them, and the log names them.
     An id that is listed twice is asked once, and is no gap;
   - the glossary answers 404;
-  - more than 49 chapters of the Handbook or 67 of the standards answer 404: one in twenty of what each tree names. About 23 of
-    the Handbook's do so for good: the glossary's two, GEN TP 3, and the lists "Sch 4 Powers exercised" that are dated 2013-04-01
-    (the tree has 20, and the first six that were asked answered 404). The first copy tells how many of the standards do.
+  - more than 49 chapters of the Handbook or 67 of the standards are not there: one in twenty of what each tree names. In the first copy
+    24 of the Handbook's answered 404: the glossary's two, GEN TP 3, and lists such as "Sch 4 Powers exercised". Of the standards
+    none did, and two had an empty answer that the list does not explain.
 - **A 404 is asked again** by the next try of the same day, like a broken answer: a fault of the API can look like it.
 - **A chapter that is marked as deleted is asked all the same.**
 
@@ -144,21 +151,20 @@ is due, and the copy counts as complete like any other.
 | --- | --- | --- |
 | Requests | 2,339: 2 trees, 979 chapters, 1,357 standards, the glossary | about 360 to 400, an estimate |
 | Time at 60 a minute | 39 minutes at least | 7 minutes at least |
-| At the pace of the night of 2 January 2027 | 8 hours and more | about 80 minutes |
+| In the first copy, the night of 2 January 2027 | 3 hours and 4 minutes | about 30 minutes at that pace |
 
 | | |
 | --- | --- |
-| Size, unpacked | 85 to 150 MB, an estimate; about an eighth of that over the line |
+| Size, unpacked | 134 MB in 2,238 files; about an eighth of that over the line, an estimate |
 | Largest answer seen | SUP 16, 4.1 MB |
 
-The size rests on few answers: PRIN 1 (20 kB a section), SUP 16 (36 kB) and one standard (3 kB an article). The first
-copy gives the real figure, and the real time. Requests go one at a time, so a slow answer counts in full, and a higher rate helps
-only as long as answers come faster than it asks.
+Requests go one at a time, so a slow answer counts in full, and a higher rate helps only as long as answers come faster than it asks.
 
-**The API has good and bad minutes.** In the first 52 minutes of the first copy (2 January 2027, 03:13 to 04:06 CET) 246 answers
-came. In good minutes an answer took 1 to 3 seconds. In bad ones, for minutes on end, it took 20 to 30 seconds, and after about 30
-seconds came a 504. Fifteen requests got a 502 or a 504 with a `Retry-After` of one or two minutes, which took 25 of the 52
-minutes, and each passed at a later try. The size of a chapter has no part in it: SUP 16, 4.1 MB, once took 0.4 seconds.
+**The API has good and bad minutes.** In good ones an answer took 1 to 3 seconds, in bad ones 20 to 30, and after about 30 seconds came a
+504. The first 52 minutes of the first copy (03:13 to 04:06 CET) gave 246 answers, and the other 2 hours and 12 minutes nearly 2,100.
+Over the whole night 49 requests got a 502 or a 504, and the waits that went with them took 67 of the 184 minutes. After three of them the rate went
+from 60 to 30 a minute within 24 minutes, and it stayed there. Two requests failed for good, and no answer was a 429. The size of a
+chapter has no part in it: SUP 16, 4.1 MB, once took 0.4 seconds.
 
 **The rate is the limit itself: 60 a minute,** one request at a time. The owner chose it on 1 January 2027, in place of
 [80% of a published limit](README.md#31-how-fast-to-ask-the-portal). The limit counts for each route, and nearly all requests go

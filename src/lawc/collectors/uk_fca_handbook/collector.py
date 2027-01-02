@@ -42,6 +42,8 @@ NOT_THERE = frozenset({404, 410})
 
 ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 """The ids that the API takes, as its own page says."""
+NO_LONGER = re.compile(r"\[(?:revoked|deleted)\b", re.IGNORECASE)
+"""How a list says in a chapter's name that its text is gone: `[revoked by SI 2026/587 ...]`."""
 CONTAINERS = frozenset({"blocks", "sourcebook"})
 """The nodes above the chapters."""
 
@@ -74,7 +76,8 @@ class TreeError(CollectorError):
 class Tree:
     """A list of chapters: what a person calls it, its endpoint, the field that holds it, the
     endpoint that gives one of its chapters, the fewest chapters that it names when it is whole,
-    and the most of them that answer 404 for good."""
+    the most of them that can be without a text while the list does not say so, and whether an
+    empty answer is how the API says that (else only a 404 is)."""
 
     name: str
     endpoint: str
@@ -82,10 +85,12 @@ class Tree:
     chapters: str
     fewest: int
     most_not_there: int
+    empty_is_an_answer: bool
 
 
-# They named 979 and 1,357 chapters on 2027-01-01. One in twenty may go, or answer 404, before a
-# copy has a gap. About 23 of the Handbook's do for good, most of them old lists of powers.
+# They named 979 and 1,357 chapters on 2027-01-01. One in twenty may go, or be without a text,
+# before a copy has a gap. Some 24 of the Handbook's answer 404 for good, most of them old lists of
+# powers. Of the standards some 76 answer with an empty list, and the names of all but two say why.
 TREES = (
     Tree(
         "the Handbook's list",
@@ -94,6 +99,7 @@ TREES = (
         "handbook_chapter",
         fewest=930,
         most_not_there=49,
+        empty_is_an_answer=False,
     ),
     Tree(
         "the list of standards",
@@ -102,6 +108,7 @@ TREES = (
         "standard",
         fewest=1290,
         most_not_there=67,
+        empty_is_an_answer=True,
     ),
 )
 
@@ -115,6 +122,10 @@ class FcaHandbookCollector(CollectorWithoutReader):
         self.skipped = self._skipped
         self._left_out: list[str] = []
         self._not_there: Counter[str | None] = Counter()
+        self._no_longer = 0
+        self._can_be_empty = {
+            config.endpoint(tree.chapters) for tree in TREES if tree.empty_is_an_answer
+        }
         self._no_glossary = False
 
     def routes(self) -> Sequence[Route]:
@@ -155,7 +166,13 @@ class FcaHandbookCollector(CollectorWithoutReader):
                     f"{self.config.endpoint(tree.endpoint)}: nothing is listed under "
                     f"{', '.join(empty)}, and the tree does not mark it as deleted"
                 )
-        self.counted = {"chapters asked": dict(asked)}
+        self.counted = {
+            "chapters asked": dict(asked),
+            "chapters without a text": {
+                "as the list says": self._no_longer,
+                "others": self._not_there.total(),
+            },
+        }
         log.info("chapters asked: %s", json.dumps(asked, sort_keys=True))
         self._note_what_is_missing()
         if broken:
@@ -215,13 +232,23 @@ class FcaHandbookCollector(CollectorWithoutReader):
         # The metadata names the instruments behind each rule. It goes when the rule is replaced.
         asked = {} if whole else _question(ref.native_id)
         name = GLOSSARY if whole else PROVISIONS
-        answer = await self.http.post_json(ref.url, asked, usable=lambda had: _is_good(had, name))
-        if answer.result.status in NOT_THERE:
+        can_be_empty = ref.url in self._can_be_empty
+        no_longer = NO_LONGER.search(ref.name or "") is not None
+
+        def usable(had: Fetched) -> bool:
+            return _is_good(had, name) or (can_be_empty and no_longer and _is_empty(had))
+
+        answer = await self.http.post_json(ref.url, asked, usable=usable)
+        empty = can_be_empty and _is_empty(answer)
+        if empty and no_longer:
+            self._no_longer += 1
+        elif empty or answer.result.status in NOT_THERE:
             self._no_glossary |= whole
             self._not_there[ref.url] += 1
             self.ask_again[ref.native_id] = ""
         snapshot = answer.snapshot(ref)
-        _entries(snapshot.body, name)
+        if not empty:
+            _entries(snapshot.body, name)
         return snapshot
 
     def _ref(self, endpoint: str, native_id: str, name: str | None = None) -> DocRef:
@@ -280,7 +307,7 @@ def _newest(node: Node) -> date | None:
 
 def _entries(body: bytes, name: str) -> list[Any]:
     """The list under `name` in an answer. One that is not there or is empty is an error: the copy
-    would look complete. For a chapter without provisions the API answers 404."""
+    would look complete. Of the standards an empty one is an answer, and never gets here."""
     try:
         answer = json.loads(body)
     except ValueError as error:
@@ -291,6 +318,18 @@ def _entries(body: bytes, name: str) -> list[Any]:
         msg = f"the answer has no entries under {name!r}"
         raise CollectorError(msg)
     return found
+
+
+def _is_empty(had: Fetched) -> bool:
+    """Whether an answer is whole and names no provision, which is how the API says of a standard
+    that it has no text (docs/sources/uk-fca-handbook.md §4.1)."""
+    if had.result.status in NOT_THERE:
+        return False
+    try:
+        answer = json.loads(had.require_body())
+    except (ValueError, CollectorError):
+        return False
+    return isinstance(answer, dict) and answer.get(PROVISIONS) == []
 
 
 def _is_good(had: Fetched, name: str) -> bool:
