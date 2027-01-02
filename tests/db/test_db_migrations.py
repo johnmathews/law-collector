@@ -58,7 +58,7 @@ TEXT_CHECK_TABLES = {"text_check"}
 FETCH_COPY_TABLES = {"fetch_copy"}
 # Migration 0016 (W8): who released the first batch of a new source.
 FIRST_BATCH_TABLES = {"first_batch_release"}
-# Migration 0020 (W11): of which file each list of unapplied amendments is.
+# Migration 0021 (W11): of which file each list of unapplied amendments is.
 EFFECT_TABLES = {"effect_list"}
 M1_FUNCTIONS = {
     "lawc_append_only",

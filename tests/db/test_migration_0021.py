@@ -1,4 +1,4 @@
-"""Migration 0020: the amendments that are not in a law's text yet, and of which file each list is.
+"""Migration 0021: the amendments that are not in a law's text yet, and of which file each list is.
 
 It takes `unapplied_effect`, which every answer about a law reads, for a moment, and keeps every
 writer from `run`, `raw_snapshot` and `work`.
@@ -35,7 +35,7 @@ NEW_ROW = (
     "SELECT work.id, '{language}', '{ref}', 'Act 5', run.id FROM work, run"
 )
 TABLES = ("run", "raw_snapshot", "work", "unapplied_effect")
-up_and_down = pytest.mark.parametrize(("start", "end"), [("0019", "0020"), ("0020", "0019")])
+up_and_down = pytest.mark.parametrize(("start", "end"), [("0019", "0021"), ("0021", "0019")])
 LIST = (
     "INSERT INTO effect_list (work_id, language, raw_sha256, retrieved_at, run_id) "
     "SELECT work.id, 'en', repeat('a', 64), now(), run.id FROM work, run"
@@ -73,13 +73,13 @@ def schema(engine: Engine) -> dict[str, set[tuple[Any, ...]]]:
         return {name: {*map(tuple, connection.execute(text(q)))} for name, q in queries.items()}
 
 
-def test_0020_goes_up_down_and_up(engine: Engine, config: Config) -> None:
+def test_0021_goes_up_down_and_up(engine: Engine, config: Config) -> None:
     command.upgrade(config, "0019")
     before = schema(engine)
     with engine.begin() as connection:
         write(connection, *ROWS)
     for _ in range(2):
-        command.upgrade(config, "0020")
+        command.upgrade(config, "0021")
         after = schema(engine)
         added = {row[:2] for row in after["columns"]} - {row[:2] for row in before["columns"]}
         assert {name for table, name in added if table == "unapplied_effect"} == NEW
@@ -98,28 +98,28 @@ def test_0020_goes_up_down_and_up(engine: Engine, config: Config) -> None:
             write(connection, OLD_ROW)
         command.downgrade(config, "0019")
         assert schema(engine) == before
-    command.upgrade(config, "0020")
+    command.upgrade(config, "0021")
 
 
-def test_0020_stops_when_there_is_a_row(engine: Engine, config: Config) -> None:
+def test_0021_stops_when_there_is_a_row(engine: Engine, config: Config) -> None:
     """Nobody can say of which language and which file it is."""
     command.upgrade(config, "0019")
     before = schema(engine)
     with engine.begin() as connection:
         write(connection, *ROWS, OLD_ROW)
     with pytest.raises(DBAPIError, match="unapplied_effect has rows"):
-        command.upgrade(config, "0020")
+        command.upgrade(config, "0021")
     assert schema(engine) == before
     with engine.begin() as connection:
         assert connection.scalar(text("SELECT count(*) FROM unapplied_effect")) == 1
         write(connection, "DELETE FROM unapplied_effect")
-    command.upgrade(config, "0020")
+    command.upgrade(config, "0021")
 
 
 def test_the_newest_come_from_an_index_that_holds_all_that_the_count_needs(
     engine: Engine, config: Config
 ) -> None:
-    command.upgrade(config, "0020")
+    command.upgrade(config, "0021")
     indexes = {name: definition for name, definition in schema(engine)["indexes"]}
     assert "ix_unapplied_effect_work_id" not in indexes  # the two new ones start with the law too
     assert indexes["ix_unapplied_effect_newest"] == (
@@ -130,7 +130,7 @@ def test_the_newest_come_from_an_index_that_holds_all_that_the_count_needs(
 
 
 @up_and_down
-def test_0020_waits_for_a_publish_and_lets_it_finish(
+def test_0021_waits_for_a_publish_and_lets_it_finish(
     engine: Engine, config: Config, start: str, end: str
 ) -> None:
     """A publish holds the documents first and writes `run` last. A migration that took `run` and
@@ -159,7 +159,7 @@ def test_0020_waits_for_a_publish_and_lets_it_finish(
 
 
 @up_and_down
-def test_0020_holds_up_nobody_while_somebody_reads_for_longer(
+def test_0021_holds_up_nobody_while_somebody_reads_for_longer(
     engine: Engine, config: Config, start: str, end: str
 ) -> None:
     """Who comes after the migration waits behind it. So it gives up its place, and tries again."""
@@ -204,7 +204,7 @@ def test_0020_holds_up_nobody_while_somebody_reads_for_longer(
 
 @up_and_down
 @pytest.mark.parametrize("superuser", [True, False])
-def test_0020_can_end_an_autovacuum(
+def test_0021_can_end_an_autovacuum(
     engine: Engine,
     config: Config,
     caplog: pytest.LogCaptureFixture,
@@ -223,7 +223,7 @@ def test_0020_can_end_an_autovacuum(
         if not superuser:
             role = f"lawc_test_{uuid.uuid4().hex[:12]}"
             write(connection, f"CREATE ROLE {role}", f"GRANT ALL ON SCHEMA public TO {role}")
-            lists = ("effect_list",) if start == "0020" else ()
+            lists = ("effect_list",) if start == "0021" else ()
             for table in (*TABLES, *lists, "alembic_version"):
                 write(connection, f"ALTER TABLE {table} OWNER TO {role}")
             write(connection, f"SET LOCAL ROLE {role}")

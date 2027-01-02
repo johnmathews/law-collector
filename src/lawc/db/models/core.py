@@ -457,7 +457,7 @@ class UnappliedEffect(Base):
 
     __table_args__ = (
         UniqueConstraint("work_id", "language", "source_ref"),
-        # The order of the API's lists, and all that their number depends on (0020).
+        # The order of the API's lists, and all that their number depends on (0021).
         Index(
             "ix_unapplied_effect_newest",
             "work_id",
