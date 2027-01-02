@@ -59,7 +59,7 @@ from lawc.digest.names import has_id, label, law_of, named
 from lawc.health.known_again import START_MOVED, UNPUBLISHED
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import COPIES, READ_COPIES, WORKS, day_in
+from lawc.runs.copies import COPIES, GAVE_WAY, READ_COPIES, WORKS, day_in
 from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large, tried_before
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.look_back import REMEMBER_LONGER
@@ -184,7 +184,8 @@ def _copy(row: Row[*tuple[Any, ...]], source: RegisteredSource) -> CopyFact | No
     why = tuple(row.copies.get("why") or ())
     failed = tuple(dict.fromkeys(each["native_id"] for each in row.failed_in_copy or ()))
     day = day_in(source, row.started_at)
-    return CopyFact(bool(row.copies.get("complete")), day, why, failed)
+    complete = bool(row.copies.get("complete"))
+    return CopyFact(complete, day, why, failed, gave_way=GAVE_WAY in why)
 
 
 def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None) -> RunFact:

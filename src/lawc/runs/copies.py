@@ -29,6 +29,8 @@ from lawc.db.models import FetchOutcome as DbFetchOutcome
 from lawc.db.models import RawSnapshot, Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.copies import FetchCopy
 from lawc.fetch import ExpectedDigests, FetchOutcome, FetchResult, HashMismatchError
+from lawc.fetch.clock import Clock, SystemClock
+from lawc.fetch.errors import FetchStoppedError
 from lawc.fetch.fetcher import fetching_a_document, verify_body
 from lawc.fetch.result import Integrity, Verification
 from lawc.fetch.silence import NO_ANSWER
@@ -49,6 +51,7 @@ WORKS = "works"
 
 # Why a copy is not complete, in `stats.copies.why`. The daily email has its own words for these.
 NOT_ENDED = "the run did not reach its end"
+GAVE_WAY = "it gave up its place to the other runs before it was done"
 OTHER_ROUTE = "only the primary route lists everything, and it took another route"
 LATE_START = "its --since is later than the start that was due"
 
@@ -101,12 +104,22 @@ def hash_of(request_key: str) -> ColumnElement[uuid.UUID]:
 # --- what one run keeps ------------------------------------------------------------------ #
 
 
+class GaveWayError(FetchStoppedError):
+    """The run had its turn (`Copying`), and ends so that the worker can make other runs. No fault:
+    the next turn goes on from it."""
+
+
 class Copying(DbFetchState):
     """One run that keeps copies: its fetch state, a row for each request, and its end.
 
     `goes_on_from` names the runs whose answers it takes over, the newest first. `began` is when
     the first of those started. Only for a `first_copy`, which can take days, does an answer of
     another day than that of this run's start count.
+
+    `turn` is how long the run may ask for documents before it gives way (`GaveWayError`), by
+    `clock`. None: until it is done. `turns` names the runs just before this one that gave way:
+    what failed in them is not asked again. Broken documents at the start of the list would else
+    fill every turn, and the others would never be reached.
     """
 
     def __init__(
@@ -120,6 +133,9 @@ class Copying(DbFetchState):
         first_copy: bool = False,
         goes_on_from: Sequence[int] = (),
         began: datetime | None = None,
+        turn: timedelta | None = None,
+        turns: Sequence[int] = (),
+        clock: Clock | None = None,
     ) -> None:
         super().__init__(session_factory, source_id)
         self._store = blobstore
@@ -133,6 +149,13 @@ class Copying(DbFetchState):
         self._listed: set[tuple[object, str | None]] = set()
         self.taken_over: set[str] = set()
         self.stats: dict[str, Any] = {}
+        self._turn = turn
+        self._turns = frozenset(turns)
+        self._clock = clock or SystemClock()
+        self._turn_began = 0.0
+        self._sent = 0
+        self._got_one = False
+        self._gave_way = False
 
     async def starts(self, session: AsyncSession, run: Run) -> None:
         """Say on the run's row what it is, in the transaction that writes the row: a run that is
@@ -148,6 +171,7 @@ class Copying(DbFetchState):
         run.stats = {**run.stats, COPIES: self.stats}
 
     async def _write(self, session: AsyncSession, result: FetchResult) -> None:
+        self._sent += 1
         # The fetch state is kept per address. The validators of a variant would make the portal
         # say "not changed" of it when the next request asks for the usual form.
         known = replace(result, etag=None, last_modified=None) if result.variant else result
@@ -195,12 +219,25 @@ class Copying(DbFetchState):
     async def fetch(self, collector: BaseCollector, ref: DocRef) -> RawFile:
         """The collector's own `fetch`, which gets the answers that an earlier run has. Lists are
         asked again, as they are requested outside of this."""
+        self._check_turn()
+        sent = self._sent
         collector.http.kept = self._kept if self.goes_on_from else None
         try:
             with fetching_a_document():
                 return await collector.fetch(ref)
         finally:
             collector.http.kept = None
+            self._got_one = self._got_one or self._sent > sent
+
+    def _check_turn(self) -> None:
+        """Raise GaveWayError when the turn is over. It is counted from the first document on that
+        the portal is asked for, so that every turn gets one, however long the lists took."""
+        now = self._clock.monotonic()
+        if not self._got_one:
+            self._turn_began = now
+        elif self._turn is not None and now - self._turn_began >= self._turn.total_seconds():
+            self._gave_way = True
+            raise GaveWayError("", GAVE_WAY)
 
     async def _kept(
         self,
@@ -212,13 +249,20 @@ class Copying(DbFetchState):
     ) -> Fetched | None:
         """An earlier run's answer, or None when the portal has to be asked: there is none, it is
         of another day, its file is missing, damaged or not the one that the source declares
-        now, or the collector cannot use it."""
+        now, or the collector cannot use it. A failed try of an earlier turn of today counts as the
+        answer of this one too: the run ends as not complete, and its next try asks again."""
         key = copy_key(url, request_key, variant)
         async with self._sessions() as session:
             found = await answer_to(session, self.goes_on_from, key)
-        if found is None or not found.is_answer:
+        if found is None:
             return None
-        if not self._first_copy and day_in(self._source, found.row.fetched_at) != self._day:
+        today = day_in(self._source, found.row.fetched_at) == self._day
+        if not found.is_answer:
+            if not today or found.row.run_id not in self._turns:
+                return None
+            tried = await found.fetched(self._store, url, request_key, None)
+            return replace(tried, failed_before=True)
+        if not self._first_copy and not today:
             return None
         try:
             had = await found.fetched(self._store, url, request_key, expected)
@@ -279,7 +323,7 @@ class Copying(DbFetchState):
             new_files, new_bytes = (await session.execute(files)).one()
         why = []
         if not succeeded:
-            why.append(NOT_ENDED)
+            why.append(GAVE_WAY if self._gave_way else NOT_ENDED)
         if failed:
             why.append(f"{failed} request{'' if failed == 1 else 's'} got no answer")
         if count := sum(failures.values()):
@@ -329,6 +373,8 @@ class Copy:
     route: str | None
     complete: bool
     goes_on_from: tuple[int, ...]
+    gave_way: bool
+    """Whether the run ended because its turn was over (`GaveWayError`)."""
     silent: bool
     """Whether the run ended because its portal gave no answer (`lawc.fetch.silence`)."""
     document_types: tuple[str, ...]
@@ -378,6 +424,7 @@ async def copies_of(session: AsyncSession, source: RegisteredSource) -> list[Cop
             route=row.route,
             complete=bool(row.copies.get("complete")),
             goes_on_from=tuple(row.copies.get("goes_on_from") or ()),
+            gave_way=GAVE_WAY in (row.copies.get("why") or ()),
             silent=row.stopped == NO_ANSWER,
             document_types=tuple(row.copies.get("document_types") or ()),
             files_of=tuple(row.copies.get("files_of") or ()),

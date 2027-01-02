@@ -1006,6 +1006,7 @@ async def app(
         maintenance=Maintenance(
             settings=Settings(_env_file=None), sessions=run_env.session_factory
         ),
+        schedule_sources=False,  # its own schedule is due at 04:30, when a test may run
     )
     async with app.open_async():
         yield app
@@ -1167,6 +1168,7 @@ async def test_a_copy_of_a_portal_that_falls_silent_is_gone_on_from(
     run_env: RunEnvironment,
     toy_api: "ToyApi",
     whole: bool,
+    monkeypatch: pytest.MonkeyPatch,
     good: list[str],
     minutes: tuple[int, int],
 ) -> None:
@@ -1175,6 +1177,9 @@ async def test_a_copy_of_a_portal_that_falls_silent_is_gone_on_from(
     says nothing of them, and the `good` ones that came before answer no more."""
     for name in (*good, *(f"D{number}" for number in range(100))):
         toy_api.add(name)
+    monkeypatch.setattr(
+        "lawc.runs.jobs.TURN", timedelta(hours=3)
+    )  # else it gives way at 90 minutes
     clock = VirtualClock()
     dies, dead = True, False
 
@@ -1451,6 +1456,214 @@ async def test_a_stopping_worker_queues_the_copy_again(
     assert run.stats["copies"]["complete"] is True
     assert run.stats["copies"]["goes_on_from"] == [stopped.id]
     assert _asked(toy_api).count("/docs/A.json") == 1
+
+
+# --- a copy takes turns with the other runs ------------------------------------------------- #
+
+
+def _slow(
+    env: RunEnvironment, api: "ToyApi", *, minutes: float = 40, lists: float = 0
+) -> VirtualClock:
+    """A portal that needs so long for each document, and for each list."""
+    clock = VirtualClock()
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        clock.now += 60 * (minutes if request.url.path.startswith("/docs/") else lists)
+        return await api.handle(request)
+
+    env.transport, env.clock = httpx2.MockTransport(handle), clock
+    return clock
+
+
+async def _all_runs(env: RunEnvironment) -> list[Run]:
+    async with env.session_factory() as session:
+        return list(await session.scalars(select(Run).order_by(Run.id)))
+
+
+@pytest.mark.usefixtures("at_noon")
+@pytest.mark.parametrize("first_copy", [True, False])
+async def test_a_slow_copy_gives_way_after_90_minutes_and_goes_on_behind_what_waits(
+    app: RunApp,
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    first_copy: bool,
+) -> None:
+    if not first_copy:  # a whole copy on a later day, as after a week without a complete one
+        before = (await collect(run_env, source)).run.run_id
+        await days_ago(run_env, before, 8)
+    names = [f"A{n}" for n in range(8)]
+    for name in names:
+        toy_api.add(name)
+    others: list[int] = []
+
+    @app.task(queue=QUEUE, name="another_run")
+    async def another_run() -> None:
+        others.append(len(await _all_runs(run_env)) - (not first_copy))
+
+    _slow(run_env, toy_api)
+    toy_api.requests.clear()
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+    await another_run.defer_async()
+    await _work(app, QUEUE)
+    runs = (await _all_runs(run_env))[0 if first_copy else 1 :]
+    assert others == [1]  # it waited for one turn, and not for the copy
+    cancelled = RunStatus.CANCELLED
+    assert [run.status for run in runs] == [cancelled, cancelled, RunStatus.SUCCEEDED]
+    gave_way = "it gave up its place to the other runs before it was done"
+    assert [run.stats["copies"]["why"] for run in runs] == [[gave_way], [gave_way], []]
+    assert [run.error for run in runs] == [gave_way, gave_way, None]
+    assert [run.stats["copies"]["requests"] for run in runs] == [4, 4, 3]  # its list, and three
+    assert sorted(path for path in _asked(toy_api) if path != "/changes") == [
+        f"/docs/{name}.json" for name in names
+    ]
+    # Each turn is of the copy that the first one began: what is asked by the day goes by that.
+    assert {run.stats["copies"]["began"] for run in runs} == {runs[0].started_at.isoformat()}
+    assert runs[2].stats["copies"]["goes_on_from"] == [runs[1].id, runs[0].id]
+    assert [run.stats.get("again_after") for run in runs] == [None, runs[0].id, runs[1].id]
+    assert await _waiting(app) == []
+    assert await count(run_env, Incident) == 0
+
+
+@pytest.mark.usefixtures("at_noon")
+async def test_every_turn_gets_a_document_however_long_the_list_takes(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    for name in "ABC":
+        toy_api.add(name)
+    _slow(run_env, toy_api, minutes=100, lists=100)
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+    await _work(app, QUEUE)
+    runs = await _all_runs(run_env)
+    assert [run.stats["copies"]["complete"] for run in runs] == [False, False, True]
+
+
+@pytest.mark.usefixtures("at_noon")
+async def test_a_turn_is_no_failed_try(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    for name in "ABCDEFGH":
+        toy_api.add(name)
+    toy_api.statuses["H"] = 400
+    _slow(run_env, toy_api)
+    assert [round(delay) for delay in await _tries(app, run_env)] == [5, 10, 20]
+    assert await count(run_env, Run) == 2 + 4
+
+
+@pytest.mark.usefixtures("at_noon")
+async def test_broken_documents_do_not_fill_every_turn(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    """Four broken ones at the start of the list take a turn and more. The good ones come after."""
+    for name in "ABCDEF":
+        toy_api.add(name)
+    toy_api.statuses |= dict.fromkeys("ABCD", 400)
+    _slow(run_env, toy_api)
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+    await _work(app, QUEUE)
+    runs = await _all_runs(run_env)
+    assert [run.status for run in runs] == [RunStatus.CANCELLED, RunStatus.SUCCEEDED]
+    asked = [path for path in _asked(toy_api) if path != "/changes"]
+    assert asked == [f"/docs/{n}.json" for n in "ABCDEF"]
+    made = runs[1].stats["copies"]
+    assert made["why"] == ["1 request got no answer", "4 documents failed (fetch 4)"]
+    # Its next try, after the usual pause, asks them again.
+    [job] = await _waiting(app)
+    assert job.scheduled_at is not None
+    toy_api.statuses.clear()
+    toy_api.requests.clear()
+    async with run_env.session_factory.begin() as session:
+        await session.execute(text("UPDATE procrastinate_jobs SET scheduled_at = NULL"))
+    await _work(app, QUEUE)
+    asked = [path for path in _asked(toy_api) if path != "/changes"]
+    assert asked == [f"/docs/{n}.json" for n in "ABCD"]
+    assert (await newest(run_env)).stats["copies"]["complete"] is True
+
+
+async def test_a_document_that_failed_in_a_turn_does_not_show_that_the_portal_is_there(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A run that gets no answers asks an address that answered before (fetch layer §3.5)."""
+    for name in ("A", *(f"D{number}" for number in range(20))):
+        toy_api.add(name)
+    toy_api.statuses["A"] = 400
+    env, _, asked = _silent_docs(run_env, toy_api)
+    first = await collect(env, source, turn=timedelta(0))
+    assert first.gave_way and asked.count("/docs/A.json") == 1
+    await collect(env, source, turn=timedelta(hours=9))
+    assert asked.count("/docs/A.json") == 1
+
+
+async def test_no_turn_begins_on_the_next_day(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in "ABCD":
+        toy_api.add(name)
+    _slow(run_env, toy_api)
+    # Midnight came during the turn: the next one does nothing.
+    monkeypatch.setattr("lawc.runs.collect_only.same_day", lambda source, now, later: False)
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+    await _work(app, QUEUE)
+    run = await newest(run_env)
+    assert run.status is RunStatus.CANCELLED
+    assert await _waiting(app) == []
+    assert await count(run_env, Run) == 1
+    # Nor one that waited behind the others until the next day.
+    monkeypatch.undo()
+    await days_ago(run_env, run.id, 1)
+    toy_api.requests.clear()
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED, again_after=run.id)
+    await _work(app, QUEUE)
+    assert (await newest(run_env)).id == run.id
+    assert toy_api.requests == []
+    assert await _waiting(app) == []
+
+
+async def test_a_copy_by_hand_keeps_its_place(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in "ABCD":
+        toy_api.add(name)
+    clock = _slow(run_env, toy_api)
+    assert (await collect(run_env, source)).complete
+    assert clock.now >= 160 * 60
+
+
+async def test_a_run_that_starts_too_late_gets_no_turns(
+    app: RunApp, run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Nothing goes on from it, so each turn would ask the same again."""
+    await days_ago(run_env, (await collect(run_env, source)).run.run_id, 3)
+    for name in "ABCD":
+        toy_api.add(name)
+    _slow(run_env, toy_api)
+    await defer_run(app, "toy_source", since=datetime.now(UTC) - timedelta(hours=1))
+    await _work(app, QUEUE)
+    run = await newest(run_env)
+    assert run.status is RunStatus.SUCCEEDED
+    assert await count(run_env, Run) == 2
+
+
+async def test_a_source_that_publishes_never_gives_way(
+    fresh_database_url: str, run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in "ABCDEFGH":
+        toy_api.add(name)
+    clock = _slow(run_env, toy_api)
+    app = create_app(
+        conninfo=conninfo_from_url(fresh_database_url),
+        registry=Registry([toy]),
+        environment=lambda: run_env,
+        verdicts=HealthEvaluator(metrics=HealthMetrics(CollectorRegistry())),
+        schedule_sources=False,
+    )
+    async with app.open_async():
+        await defer_run(app, "toy_source", kind=RunKind.SCHEDULED)
+        await _work(app, QUEUE)
+        assert await _waiting(app) == []
+    [run] = await _all_runs(run_env)
+    assert (run.status, run.discovered_count) == (RunStatus.SUCCEEDED, 8)
+    assert clock.now >= 320 * 60
 
 
 async def test_a_backfill_of_such_a_source_is_refused(

@@ -63,7 +63,7 @@ from lawc.health.causes import NONE, cause
 from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import COPIES
+from lawc.runs.copies import COPIES, GAVE_WAY, day_in
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
@@ -161,6 +161,11 @@ ALERTED: Metrics = {
     ),
     "lawc_source_copies_since_timestamp_seconds": (
         "When the first run of such a source started, until it has a complete copy.",
+        ("source",),
+    ),
+    "lawc_source_copy_takes_turns": (
+        "1 while today's copy of such a source gave way to other runs and goes on after them, and "
+        "the copy of the day before was complete. Absent otherwise.",
         ("source",),
     ),
 }
@@ -416,7 +421,7 @@ async def show_sources(
         ]
         for source in by_key.values():
             if source.config.enabled and source.config.collect_only:
-                samples += await _copies(session, source, days)
+                samples += await _copies(session, source, days, now)
             elif source.config.enabled:
                 samples += await _lists(session, source)
                 samples += await _new_failures(session, source)
@@ -628,7 +633,7 @@ async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample
 
 
 async def _copies(
-    session: AsyncSession, source: RegisteredSource, days: list[date]
+    session: AsyncSession, source: RegisteredSource, days: list[date], now: datetime
 ) -> list[Sample]:
     """What a source has that only keeps daily copies, since it last published: a switch from
     publishing to copying misses no copy of before. A run that was killed wrote no counts."""
@@ -644,7 +649,12 @@ async def _copies(
         .scalar_subquery()
     )
     runs = (
-        select(Run.started_at, Run.finished_at, copies["failed"].as_integer().label("failed"))
+        select(
+            Run.started_at,
+            Run.finished_at,
+            copies["failed"].as_integer().label("failed"),
+            copies["why"].label("why"),
+        )
         .join(Source, Source.id == Run.source_id)
         .where(
             Source.key == key,
@@ -665,6 +675,14 @@ async def _copies(
     if counted is None:
         return samples
     samples.append(("lawc_source_copy_failed_requests", (key,), counted.failed))
+    today = day_in(source, now)
+    if (
+        GAVE_WAY in (counted.why or ())
+        and day_in(source, counted.started_at) == today
+        and whole is not None
+        and today - day_in(source, whole.started_at) <= timedelta(days=1)
+    ):
+        samples.append(("lawc_source_copy_takes_turns", (key,), 1))
     figures = ("requests", "new_bytes")
     day = cast(func.timezone(AMSTERDAM.key, Run.finished_at), Date).label("day")
     grown = {

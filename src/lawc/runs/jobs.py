@@ -99,7 +99,7 @@ from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipelin
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
 from lawc.runs.cancel import RunCancelledError
-from lawc.runs.collect_only import again_in, collect
+from lawc.runs.collect_only import TURN, again_in, collect, is_over
 from lawc.runs.copies import COPIES
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
 from lawc.runs.service import AGAIN_AFTER, SHORT, RunEnvironment, discovery_start
@@ -770,7 +770,9 @@ def create_app(
         try:
             if registered.config.collect_only:
                 settings = maintenance.settings if maintenance is not None else get_settings()
-                return await _keep_copies(app, env, registered, kind, route, since_at, settings)
+                return await _keep_copies(
+                    app, env, registered, kind, route, since_at, settings, turn_after=again_after
+                )
             outcome = await run_pipeline(
                 env,
                 registered,
@@ -1017,10 +1019,22 @@ async def _keep_copies(
     route: str | None,
     since: datetime | None,
     settings: Settings,
+    *,
+    turn_after: int | None = None,
 ) -> dict[str, Any]:
     """A run of a source that publishes nothing. Nobody judges it, so nothing else tries it again:
-    an incomplete one waits for the worker once more, within the limits of any automatic run."""
-    outcome = await collect(env, source, kind=kind, route=route, since=since)
+    an incomplete one waits for the worker once more, within the limits of any automatic run.
+
+    One that gave way waits behind the other runs for its next turn. `turn_after` is the run whose
+    turn came before this one. On a later day than that run's, nothing is done."""
+    if turn_after is not None and await is_over(env, source, turn_after):
+        log.info(
+            "no further turn: the day of run %d is over",
+            turn_after,
+            extra={"source": source.key, "run_id": turn_after},
+        )
+        return {"source": source.key, "status": "day_over", "again_after": turn_after}
+    outcome = await collect(env, source, kind=kind, route=route, since=since, turn=TURN)
     delay = await again_in(
         env,
         source,
@@ -1030,7 +1044,15 @@ async def _keep_copies(
     )
     if delay is not None:
         try:
-            await defer_run(app, source.key, kind=kind, route=route, since=since, delay=delay)
+            await defer_run(
+                app,
+                source.key,
+                kind=kind,
+                route=route,
+                since=since,
+                delay=delay,
+                again_after=outcome.run.run_id if outcome.gave_way else None,
+            )
         except AlreadyEnqueued:  # it goes on from this one as well
             log.info("a run of the source is already waiting", extra={"source": source.key})
     return outcome.summary()

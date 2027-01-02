@@ -1124,6 +1124,23 @@ are made again until midnight. Not after a refusal (the portal is closed then; o
 after `lawc runs cancel`. Nor is a queued run with another route or a later `--since` than was due: it can never be
 complete.
 
+**Taking turns.** The worker makes one run at a time, and a slow portal can need a whole day for a copy. So in the worker a
+copy gives way after 90 minutes (`lawc.runs.collect_only.TURN`), between two documents:
+
+- The run ends as `cancelled`, with the reason "it gave up its place to the other runs" in `stats.copies.why`. The same run is
+  queued again at once, behind the runs that wait, and goes on from it. With nothing in the queue it goes on within seconds.
+- All turns make one copy. Its `began` stays that of the first one, so what is asked by the day does not change on the way.
+- The 90 minutes count from the first document that the portal is asked for. So each turn gets at least one. A request that
+  has begun is finished first, with every pause that the portal asks for.
+- A document that failed in an earlier turn is not asked again before the last turn has ended. The copy is then not complete,
+  and its next try asks it. Else broken documents at the start of a list would fill every turn.
+- Giving way is no failed try, and raises no alert. The daily email says nothing of it, unless the copy is not done when its day ends.
+- No turn begins on a later day of the source than the one before it. One that is under way at midnight still uses its 90 minutes, so a
+  copy that is nearly done is not lost.
+
+A copy by hand (`lawc run`) keeps its place, as it has a process of its own. So does a queued run with a later `--since` than was
+due: nothing goes on from it. A source that publishes never gives way.
+
 **Going on.** A run goes on from the one before, and asks nothing again that one has, when that run is not complete and
 
 - its last answer is of today; or

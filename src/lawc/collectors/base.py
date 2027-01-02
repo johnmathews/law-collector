@@ -551,6 +551,8 @@ class Fetched:
 
     result: FetchResult
     body: bytes | None
+    failed_before: bool = False
+    """An earlier run asked it and got no answer, and this run does not ask it again."""
 
     @property
     def ok(self) -> bool:
@@ -701,8 +703,9 @@ class SourceHttp:
         if self.kept is not None:
             had = await self.kept(url, request_key(url), variant, expected, usable)
             if had is not None:
-                size = None if had.body is None else len(had.body)
-                fetcher.answered_before(url, had.result.final_url, size, headers=headers)
+                if not had.failed_before:
+                    size = None if had.body is None else len(had.body)
+                    fetcher.answered_before(url, had.result.final_url, size, headers=headers)
                 return had
         prior = await self._state.prior(url) if conditional and not variant else None
         result = await fetcher.fetch(
@@ -747,8 +750,9 @@ class SourceHttp:
         if self.kept is not None:
             had = await self.kept(url, request_key(url, body), "", None, usable)
             if had is not None:
-                size = None if had.body is None else len(had.body)
-                fetcher.answered_before(url, had.result.final_url, size, posted=json_body(body))
+                if not had.failed_before:
+                    size = None if had.body is None else len(had.body)
+                    fetcher.answered_before(url, had.result.final_url, size, posted=json_body(body))
                 return had
         result = await fetcher.post_json(url, body)
         await self._note(result)

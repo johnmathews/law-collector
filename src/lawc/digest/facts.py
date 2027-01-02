@@ -52,6 +52,8 @@ class CopyFact:
     """Why it is not complete (`lawc.runs.copies`). Empty also for a run that was killed."""
     failed: tuple[str, ...] = ()
     """The ids of the documents that failed, as far as the run names them."""
+    gave_way: bool = False
+    """Whether the run ended because its turn was over (`lawc.runs.copies.GAVE_WAY`)."""
 
 
 @dataclass(frozen=True, slots=True)

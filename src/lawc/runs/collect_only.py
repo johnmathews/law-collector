@@ -6,13 +6,15 @@ source is collected every day before its reader exists: `collect` runs `run_sour
 `lawc.runs.read_copies` reads the copies when the source has its reader.
 
 A run goes on from a run before it that is not complete, and `again_in` says when the worker tries
-an incomplete one again. docs/collectors.md §6.6.
+an incomplete one again. In the worker it takes turns with the other runs (`TURN`).
+docs/collectors.md §6.6.
 """
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from typing import Any
 
 from sqlalchemy import func, select
@@ -21,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, Source
 from lawc.db.models.copies import FetchCopy
-from lawc.runs.copies import COPIES, Copy, Copying, copies_of, day_in
+from lawc.runs.copies import COPIES, GAVE_WAY, Copy, Copying, copies_of, day_in
 from lawc.runs.service import (
     RunEnvironment,
     RunOutcome,
@@ -32,6 +34,10 @@ from lawc.runs.service import (
 )
 
 log = logging.getLogger("lawc.runs")
+
+TURN = timedelta(minutes=90)
+"""So long a copy holds the worker, which makes one run at a time. Then it ends between two
+documents and is queued again, behind the runs that wait. A slow portal can need a whole day."""
 
 
 class CollectOnlyError(ValueError):
@@ -48,6 +54,11 @@ class CopyOutcome:
     @property
     def complete(self) -> bool:
         return bool(self.copies["complete"])
+
+    @property
+    def gave_way(self) -> bool:
+        """Whether its turn was over before it was done."""
+        return GAVE_WAY in self.copies["why"]
 
     def summary(self) -> dict[str, Any]:
         """As JSON-ready values (the CLI prints them; the job returns them)."""
@@ -71,12 +82,14 @@ async def collect(
     since: datetime | None = None,
     route: str | None = None,
     reuse_run: int | None = None,
+    turn: timedelta | None = None,
 ) -> CopyOutcome:
     """Run `source` once and keep each answer. Nothing is published.
 
     `since` and `route` are `run_source`'s. `reuse_run` names a run to go on from; without it the
-    run decides that itself (`_to_go_on_from`). Raises CollectOnlyError, and what `run_source`
-    raises, before anything is written.
+    run decides that itself (`_to_go_on_from`). `turn` ends the run after that time, for the
+    worker; not one with a later start than was due, as nothing goes on from it. Raises
+    CollectOnlyError, and what `run_source` raises, before anything is written.
     """
     if not source.config.collect_only:
         msg = (
@@ -104,6 +117,9 @@ async def collect(
             first_copy=_is_first(had),
             goes_on_from=before.runs if before is not None else (),
             began=before.began if before is not None else None,
+            turn=turn if since is None or since <= due else None,
+            turns=_turns_before(had, before) if turn is not None else (),
+            clock=env.clock,
         )
         if before is not None:
             log.info(
@@ -123,7 +139,14 @@ async def collect(
             held=lock,
         )
     outcome = CopyOutcome(run, copies.stats)
-    if not outcome.complete:
+    if outcome.gave_way:
+        log.info(
+            "run %d gave way: its turn was over before the copy of %s was done",
+            run.run_id,
+            source.key,
+            extra={"source": source.key, "run_id": run.run_id},
+        )
+    elif not outcome.complete:
         log.warning(
             "the copy that run %d made of %s is not complete: %s",
             run.run_id,
@@ -151,6 +174,13 @@ def _is_late(copy: Copy, due: datetime) -> bool:
 def _is_first(had: list[Copy]) -> bool:
     """Whether the source still has to get its first complete copy."""
     return not any(copy.complete for copy in had)
+
+
+def _turns_before(had: list[Copy], before: Copy | None) -> list[int]:
+    """The runs that gave way one after the other, up to `before`, which the next one goes on
+    from."""
+    gave_way = {copy.run_id: copy.gave_way for copy in had}
+    return list(takewhile(lambda run: gave_way.get(run, False), before.runs if before else ()))
 
 
 async def _last_answer(session: AsyncSession, copy: Copy) -> datetime | None:
@@ -231,6 +261,14 @@ def same_day(source: RegisteredSource, now: datetime, later: datetime) -> bool:
     return day_in(source, now) == day_in(source, later)
 
 
+async def is_over(env: RunEnvironment, source: RegisteredSource, run_id: int) -> bool:
+    """Whether the day of the copy that this run is a part of has ended. It gets no turn then: the
+    next daily run makes the copy of its own day, and the night is for other runs."""
+    async with env.session_factory() as session:
+        started = await session.scalar(select(Run.started_at).where(Run.id == run_id))
+    return started is None or not same_day(source, started, datetime.now(UTC))
+
+
 async def again_in(
     env: RunEnvironment,
     source: RegisteredSource,
@@ -245,9 +283,13 @@ async def again_in(
     number of incomplete runs in `window` since the last complete one. A run that was cancelled is
     no failed try. Nor is one that a person gave another route or a later start than was due: it
     can never be complete, and is not made again. After a refusal the portal is closed, and only
-    the owner opens it."""
+    the owner opens it.
+
+    One that gave way waits for its next turn at once, however many it had: that is no try."""
     if outcome.complete:
         return None
+    if outcome.gave_way:
+        return 0  # one that only gets it on the next day does nothing (`is_over`)
     now = datetime.now(UTC)
     async with env.session_factory() as session:
         refused = await session.scalar(
@@ -269,4 +311,13 @@ async def again_in(
     return delay
 
 
-__all__ = ["CollectOnlyError", "CopyOutcome", "again_in", "collect", "no_backfill", "same_day"]
+__all__ = [
+    "TURN",
+    "CollectOnlyError",
+    "CopyOutcome",
+    "again_in",
+    "collect",
+    "is_over",
+    "no_backfill",
+    "same_day",
+]

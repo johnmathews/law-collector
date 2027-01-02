@@ -130,6 +130,25 @@ async def test_each_chapter_is_asked_once_in_a_week(
     assert seen == dict.fromkeys(names, 1)
 
 
+@pytest.mark.parametrize("days", [1, 9], ids=["a day", "a whole copy after a bad week"])
+async def test_a_copy_in_many_turns_asks_for_the_same_chapters_once(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", days: int
+) -> None:
+    names = [f"c{n}" for n in range(14)]
+    api.chapters = [chapter(name) for name in names[:7]]
+    api.standards = [chapter(name) for name in names[7:]]
+    await asked(env, fca, api)
+    await days_ago(env, days)
+    due = names if days > SLICES else [n for n in names if slice_of(n) == today().toordinal() % 7]
+    api.asked = []
+    for _ in due:  # a turn of no time gets one document, and the glossary is one more
+        outcome = await collect(env, fca, turn=timedelta(0))
+        assert outcome.gave_way, outcome.copies["why"]
+    assert (await collect(env, fca, turn=timedelta(0))).complete
+    of_chapters = [name for name in api.asked_for() if name not in LISTS]
+    assert sorted(of_chapters) == sorted(due)
+
+
 async def test_a_new_date_a_new_chapter_and_a_date_below_are_asked(
     env: RunEnvironment, fca: RegisteredSource, quiet: "FcaApi"
 ) -> None:
