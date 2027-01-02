@@ -1,7 +1,7 @@
 """The source's mark on a version, `state`: in the answers, as a filter, and as the change that
 the feed tells, `state_changed` (docs/specs/270101-law-rules-and-guidance.md)."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -154,17 +154,32 @@ async def test_an_event_says_what_its_provision_was_when_it_was_written(
     assert [event["provision"]["kind"] for event in events] == ["rule", "guidance", None]
 
 
-async def test_a_withdrawn_event_names_the_page_it_was_written_with(
+async def test_a_mark_in_the_source_reaches_the_feed_and_the_answers(
     client: TestClient, headers: dict[str, str], seed: "Seeder"
 ) -> None:
-    """Like every event. What the version has does not count, and the licence stays out."""
-    await seed.toy({"native_id": "V", "type": "manual"})
-    await seed.mark("V@1", page_url=f"{PAGE}/later")
-    for details in ({"page_url": PAGE}, {}):
-        await seed.event(ChangeKind.WITHDRAWN, "V", "V@1", reason="source_withdrawn", **details)
-    _, *withdrawn = _events(client, headers)
-    assert [event["version"]["page_url"] for event in withdrawn] == [PAGE, None]
-    assert [event["provenance"] for event in withdrawn] == [None, None]
+    """The whole way, through the real pipeline: a page is marked, and later it is withdrawn."""
+    page = {"native_id": "P", "type": "manual", "page_url": PAGE}
+    await seed.toy(page, retrieved_at=datetime(2026, 12, 1, 9, tzinfo=UTC))
+    marked = page | {"state": ENDED, "state_since": "2026-12-02"}
+    await seed.toy(marked, retrieved_at=datetime(2026, 12, 2, 9, tzinfo=UTC))
+    added, changed = _events(client, headers)
+    assert (added["kind"], added["state_change"]) == ("added", None)
+    assert (added["version"]["state"], added["version"]["page_url"]) == (None, PAGE)
+    assert (changed["kind"], changed["scope"]) == ("state_changed", "expression")
+    assert changed["state_change"] == {"before": None, "after": ENDED}
+    assert changed["version"]["id"] == changed["previous_version_id"]
+    said = {"state": ENDED, "state_since": "2026-12-02", "page_url": PAGE}
+    assert said.items() <= changed["version"].items()
+    work = client.get(f"/v1/works/{await seed.work_id('P')}", headers=headers).json()
+    assert said.items() <= work["version"].items()
+    assert work["work"]["class"] == "guidance"
+
+    await seed.toy(seed.withdrawal("P"))
+    withdrawn = _events(client, headers)[-1]
+    assert withdrawn["kind"] == "withdrawn"
+    # Nothing leads to a text that is gone, and its licence stays out.
+    assert withdrawn["provenance"] is None
+    assert withdrawn["version"] is None or withdrawn["version"]["page_url"] is None
 
 
 def test_the_reference_names_every_kind_and_that_new_ones_can_come() -> None:

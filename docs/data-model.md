@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001`, `0003` to `0016` and `0018`. Migration `0002` adds the job queue's own tables
+> migrations `0001`, `0003` to `0016`, `0018` and `0019`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -329,6 +329,11 @@ pgvector is installed by migration `0001` and unused until M1.1.
   worker on a newer database ([operations §2](operations.md#2-deploying-and-upgrading)). So a migration only adds: a column
   that may be empty or has a default, a table, an index, a wider check. What the old code still reads or writes goes in a later release.
   `0018` keeps to it: all its columns may be empty, and its check on `change_event` only allows one kind more.
+  `0019` adds only indexes, which the old code does not notice.
+- **An index on a large table.** `0019` is the example: `CREATE INDEX CONCURRENTLY`, outside a transaction, so nobody
+  waits for it. An interrupted build is dropped and built again by the next run. Its three partial indexes serve the
+  filters of `/v1/works`: `ix_expression_state`, `ix_expression_provision_kind` and `ix_expression_provision_extent`
+  hold only rows with a state, a kind or an extent of their own.
 - **New models** go in a new module under `src/lawc/db/models/`; the package imports
   every module in it, so Alembic sees them.
 - **Writing.** The models declare no ORM relationships, so one flush does not order
@@ -344,7 +349,7 @@ Verified on 2027-01-02 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0018`), with nothing left after the
+  database (through `0019`), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
   `0007` down to `0006`, `0008` down to `0007` (keeping the keys), `0009` down to
   `0008` and `0010` down to `0009` (a `resumed` event becomes a note), and back, with the dispatcher's one row in place and the
