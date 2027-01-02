@@ -19,6 +19,7 @@ from typing import Annotated, Any, Self
 import httpx2
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
+from lawc.logging import quiet_http
 from lawc.topics.model import TOPICS
 from lawc.topics.rule import Answer
 
@@ -31,6 +32,8 @@ DOLLARS_PER_TOKEN = 0.042 / 1_000_000
 """TypeSafe's list price of `jev-1.16.0` on 2027-01-01. Its answers are free."""
 MOST_TOKENS = 64_000
 """Of one request: the service refuses a longer one."""
+QUESTION_TOKENS = 4000
+"""For what is the same in each request, rounded up: an empty text took about 3,300."""
 TRIES = 6
 LONGEST_WAIT_SECONDS = 60.0
 
@@ -42,6 +45,12 @@ _RULE = (
 )
 _ID_BY_NAME = {topic.en: topic.id for topic in TOPICS}
 _STOP = frozenset({401, 402, 403})
+_NOT_SENT = (
+    httpx2.ConnectError,
+    httpx2.ConnectTimeout,
+    httpx2.PoolTimeout,
+    httpx2.LocalProtocolError,
+)
 
 
 class JevError(RuntimeError):
@@ -117,15 +126,20 @@ class _Body(BaseModel):
     usage: _Usage
 
 
-def _tokens(response: httpx2.Response) -> int:
+def most_tokens(title: str, text: str) -> int:
+    """What one request can cost at most. In 1,320 requests no character took more than a token."""
+    return min(QUESTION_TOKENS + len(title) + len(text[:TEXT_CHARACTERS]), MOST_TOKENS)
+
+
+def _tokens(response: httpx2.Response, most: int) -> int:
     """What an answer that cannot be used cost: what it says itself, else the most."""
     try:
         return _Usage.model_validate(response.json()["usage"]).input_tokens
     except (ValueError, LookupError, TypeError):
-        return MOST_TOKENS
+        return most
 
 
-def _read(response: httpx2.Response, lost: int) -> JevAnswer:
+def _read(response: httpx2.Response, lost: int, most: int) -> JevAnswer:
     """The answer, or JevError when it is not whole or comes from another model."""
     try:
         body = _Body.model_validate_json(response.content)
@@ -135,7 +149,7 @@ def _read(response: httpx2.Response, lost: int) -> JevAnswer:
         choice = None if main.choice == _NONE else _ID_BY_NAME[main.choice]
     except (ValidationError, LookupError) as error:
         msg = f"Jev's answer is not what was asked for: {type(error).__name__}"
-        raise JevError(msg, lost_tokens=lost + _tokens(response)) from None
+        raise JevError(msg, lost_tokens=lost + _tokens(response, most)) from None
     if body.model != MODEL:
         msg = f"the answer comes from another model than {MODEL}"
         raise JevStoppedError(msg, lost_tokens=lost + body.usage.input_tokens)
@@ -163,7 +177,8 @@ class JevClient:
         transport: httpx2.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        self._key = key
+        # A line break at the end of a stored key is no part of it.
+        self._key = SecretStr(key.get_secret_value().strip())
         self._sleep = sleep
         self._client = httpx2.AsyncClient(
             transport=transport, timeout=TIMEOUT_SECONDS, follow_redirects=False
@@ -182,12 +197,20 @@ class JevClient:
 
     async def ask(self, title: str, text: str) -> JevAnswer:
         """What the document is about, from its title and the start of its text."""
+        key = self._key.get_secret_value()
+        if not (key.isascii() and key.isprintable()):
+            msg = "the key holds a character that no request can carry"
+            raise JevStoppedError(msg)
+        with quiet_http():
+            return await self._ask(key, title, text)
+
+    async def _ask(self, key: str, title: str, text: str) -> JevAnswer:
         request = {
             "model": MODEL,
             "state": {"title": title, "text": text[:TEXT_CHARACTERS]},
             "questions": QUESTIONS,
         }
-        said, lost = "", 0
+        said, lost, most = "", 0, most_tokens(title, text)
         for tries in range(TRIES):
             response: httpx2.Response | None = None
             try:
@@ -195,7 +218,7 @@ class JevClient:
                     response = await self._client.post(
                         URL,
                         headers={
-                            "Authorization": f"Bearer {self._key.get_secret_value()}",
+                            "Authorization": f"Bearer {key}",
                             "User-Agent": "law-collector",
                         },
                         json=request,
@@ -204,12 +227,12 @@ class JevClient:
                 said = type(error).__name__
                 # Without a connection nothing was asked. After that the service may have answered,
                 # and counted it, before the line broke.
-                if not isinstance(error, httpx2.ConnectError | httpx2.ConnectTimeout):
-                    lost += MOST_TOKENS
+                if not isinstance(error, _NOT_SENT):
+                    lost += most
             else:
                 status = response.status_code
                 if response.is_success:
-                    return _read(response, lost)
+                    return _read(response, lost, most)
                 said = f"HTTP {status}"
                 if status in _STOP:
                     msg = f"Jev refused the key or the account: {said}"

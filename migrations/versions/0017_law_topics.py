@@ -69,7 +69,9 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("current"),
     )
-    op.create_index(op.f("ix_topic_answer_asked_at"), "topic_answer", ["asked_at"])
+    op.create_index(
+        op.f("ix_topic_answer_asked_for_asked_at"), "topic_answer", ["asked_for", "asked_at"]
+    )
     op.create_table(
         "topic_lost_tokens",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
@@ -129,6 +131,9 @@ def upgrade() -> None:
         "topic_cursor",
         sa.Column("id", sa.BigInteger(), autoincrement=False, nullable=False),
         sa.Column("last_event_id", sa.BigInteger(), nullable=False),
+        sa.Column("trouble", sa.Text(), nullable=True),
+        sa.Column("trouble_times", sa.SmallInteger(), server_default="0", nullable=False),
+        _time("ask_after", default=False),
         _time("updated_at"),
         sa.CheckConstraint("id = 1", name=op.f("ck_topic_cursor_one_row")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_topic_cursor")),

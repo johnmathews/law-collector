@@ -4,7 +4,8 @@
 
 > This is an **explainer**. Its job is to build a mental model, and it is authoritative for nothing. The decision is in
 > [ADR-0024](../adr/0024-law-topics-by-jev.md), the design in [law topics](../specs/270102-law-topics.md), and the evidence in
-> [the tests](../research/law-topics.md). Where this page and any of those disagree, they win. On 2027-01-02 none of this is built.
+> [the tests](../research/law-topics.md). Where this page and any of those disagree, they win. On 2027-01-02 the job is built and
+> switched off, and no customer sees topics yet.
 
 ## 1. The problem
 

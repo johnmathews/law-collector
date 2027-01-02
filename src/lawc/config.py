@@ -272,10 +272,11 @@ class Settings(GateSettings):
 
     # What each document is about (docs/specs/270102-law-topics.md). Off while the key or the
     # sources are empty. The title and the opening text of these sources' documents go to
-    # TypeSafe AI, which answers with probabilities. The cap is for new and changed documents.
+    # TypeSafe AI, which answers with probabilities. The cap is for new and
+    # changed documents in a month; at 0 nothing is asked.
     topics_jev_api_key: SecretStr = SecretStr("")
     topics_sources: str = ""
-    topics_month_cap_dollars: float = Field(default=5.0, gt=0, le=1000)
+    topics_month_cap_dollars: float = Field(default=5.0, ge=0, le=1000)
 
     @field_validator("database_url")
     @classmethod

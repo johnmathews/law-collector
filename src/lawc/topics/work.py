@@ -7,13 +7,14 @@ database makes its ids visible in order. No transaction is open while a question
 
 import asyncio
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, delete, func, literal, select, text, update
+from sqlalchemy import case, delete, exists, func, literal, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -23,14 +24,14 @@ from lawc.pipeline.publish import PUBLISH_LOCK_CLASS
 from lawc.topics.jev import (
     DOLLARS_PER_TOKEN,
     QUESTIONS_VERSION,
-    JevBusyError,
+    TRIES,
     JevClient,
     JevError,
     JevStoppedError,
+    most_tokens,
 )
 from lawc.topics.rule import topics_of
 from lawc.topics.store import (
-    MOST_DOLLARS,
     answer_of,
     keep_answer,
     keep_lost,
@@ -49,6 +50,14 @@ AT_ONCE = 4
 FILL_AT_ONCE = 8
 EVENTS_AT_ONCE = 5000
 WORKS_A_PASS = 500
+"""Questions in one pass. Works that need none do not count."""
+IN_A_ROW = 5
+"""Different documents in a row without an answer: then the service is at fault, and asking ends.
+Fewer can be documents that it cannot answer, and the next ones get their turn."""
+FIRST_PAUSE, LONGEST_PAUSE = timedelta(minutes=10), timedelta(hours=2)
+"""Before the job asks a service at fault again: each time twice as long. So an outage of a month
+counts as less than the month's cap, even if every try that broke was paid for."""
+ERRORS_KEPT = 20
 PAGE = 200
 LONGEST_WAIT = timedelta(hours=24)
 GIVEN_UP_AFTER = 5
@@ -63,7 +72,7 @@ class Ended(StrEnum):
 
     DONE = "done"
     CAP = "cap"  # the money for it is spent
-    BUSY = "busy"  # the service is over its limit or out of reach
+    BUSY = "busy"  # the service gives no answer that can be used
     MADE_WAY = "made_way"  # the daily runs or a publication come first
     STOPPED = "stopped"  # the key is refused, the credit is gone or another model answers
 
@@ -77,7 +86,17 @@ class Tally:
     settled: int = 0  # without a question: the text was asked about before, or there is none
     failed: int = 0
     dollars: float = 0.0
-    errors: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # the first few
+    in_a_row: int = 0  # documents that got no answer since the last one that did
+
+    def no_answer(self, work_id: int, error: JevError) -> None:
+        self.failed += 1
+        if len(self.errors) < ERRORS_KEPT:
+            self.errors.append(f"work {work_id}: {error}")
+
+
+class FillRunningError(RuntimeError):
+    """Another fill is at work. Two would each count up to the cap."""
 
 
 @dataclass(slots=True)
@@ -87,27 +106,30 @@ class _Budget:
     cap: float
     spent: float
     reserved: float = 0.0
+    out: int = 0  # questions
     changed: asyncio.Condition = field(default_factory=asyncio.Condition)
 
-    async def reserve(self) -> bool:
+    async def reserve(self, most: float) -> bool:
         """Set aside the most that a question can cost, which is far more than most do. So wait for
         the questions that are out before saying that the money is spent."""
         async with self.changed:
-            while self.spent + self.reserved + MOST_DOLLARS > self.cap:
-                if not self.reserved:
+            while self.spent + self.reserved + most > self.cap:
+                if not self.out:
                     return False
                 await self.changed.wait()
-            self.reserved += MOST_DOLLARS
+            self.reserved += most
+            self.out += 1
             return True
 
-    async def settle(self, dollars: float) -> None:
+    async def settle(self, most: float, dollars: float) -> None:
         async with self.changed:
             self.spent += dollars
-            self.reserved -= MOST_DOLLARS
-            if self.reserved < MOST_DOLLARS / 2:  # nothing is out: no remains of the sums
-                self.reserved = 0.0
+            self.out -= 1
+            self.reserved = self.reserved - most if self.out else 0.0
             self.changed.notify_all()
 
+
+_FILL_LOCK_CLASS = 0x66696C6C  # "fill"
 
 _PUBLISHING = text("""
     SELECT EXISTS (
@@ -158,7 +180,8 @@ async def _ask_one(
     if opening is None:
         tally.settled += 1
         return True
-    if not await budget.reserve():
+    most = TRIES * most_tokens(opening.title, opening.text)
+    if not await budget.reserve(most * DOLLARS_PER_TOKEN):
         return False
     tokens = 0
     try:
@@ -171,9 +194,15 @@ async def _ask_one(
         async with sessions.begin() as session:
             await keep_lost(session, asked_for, tokens)
         raise
+    except asyncio.CancelledError:  # stopped while the question was out: it may be paid for
+        tokens = most
+        async with sessions.begin() as session:
+            await keep_lost(session, asked_for, tokens)
+        raise
     finally:
         tally.dollars += tokens * DOLLARS_PER_TOKEN
-        await budget.settle(tokens * DOLLARS_PER_TOKEN)
+        await budget.settle(most * DOLLARS_PER_TOKEN, tokens * DOLLARS_PER_TOKEN)
+    tally.in_a_row = 0
     async with sessions.begin() as session:
         left = await settle(session, work_id, _today())
     if left is not None:
@@ -192,6 +221,7 @@ async def _ask_all(
     tally: Tally,
     *,
     at_once: int,
+    most: int | None = None,
 ) -> dict[int, str | None]:
     """Ask about `work_ids` in order, until done or until there is a reason to end.
 
@@ -203,22 +233,20 @@ async def _ask_all(
         for work_id in waiting:
             if tally.ended is not Ended.DONE:
                 return
+            if most is not None and tally.answered + tally.failed >= most:
+                return
             if asked_for is AskedFor.JOB and await must_make_way(sessions):
                 tally.ended = Ended.MADE_WAY
                 return
             try:
                 done = await _ask_one(sessions, jev, work_id, asked_for, budget, tally)
-            except JevStoppedError as error:
-                tally.ended = Ended.STOPPED
-                tally.errors.append(str(error))
-            except JevBusyError as error:
-                if tally.ended is Ended.DONE:
-                    tally.ended = Ended.BUSY
-                tally.errors.append(str(error))
             except JevError as error:
-                tally.failed += 1
-                tally.errors.append(f"work {work_id}: {error}")
+                tally.no_answer(work_id, error)
                 dealt[work_id] = str(error)
+                tally.in_a_row += 1
+                if tally.in_a_row >= IN_A_ROW and tally.ended is Ended.DONE:
+                    stopped = isinstance(error, JevStoppedError)
+                    tally.ended = Ended.STOPPED if stopped else Ended.BUSY
             else:
                 if done:
                     dealt[work_id] = None
@@ -237,7 +265,10 @@ async def _ask_all(
 async def read_feed(session: AsyncSession, sources: Collection[str]) -> int:
     """Put the works of the next change events on the list. Return how many events were read.
 
-    The first time it starts at the newest event: what came before is for `lawc topics fill`."""
+    The first time it starts at the newest event: what came before is for `lawc topics fill`. Of a
+    source that is switched off, only works that have an answer go on the list: a text that changes
+    meanwhile gets its new topics when the source is on again. Its other works are for the fill, or
+    a backfill of a source that was never on would use up the job's money later."""
     last = await session.scalar(select(TopicCursor.last_event_id).with_for_update())
     if last is None:
         await session.execute(
@@ -267,7 +298,12 @@ async def read_feed(session: AsyncSession, sources: Collection[str]) -> int:
             .distinct()
             .join(Work, Work.id == events.c.work_id)
             .join(Source, Source.id == Work.source_id)
-            .where(Source.key.in_(sources)),
+            .where(
+                or_(
+                    Source.key.in_(sources),
+                    exists().where(TopicAnswer.work_id == Work.id, TopicAnswer.current),
+                )
+            ),
         )
         .on_conflict_do_update(
             index_elements=[TopicTodo.work_id],
@@ -292,12 +328,50 @@ def month_start(now: datetime) -> datetime:
     return now.astimezone(AMSTERDAM).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+async def _due(session: AsyncSession, sources: Collection[str]) -> Sequence[int]:
+    """The works whose turn it is. Those that got no answer before come last, so that they hold up
+    no other; of the rest, the new ones come before the corrected, which have topics already."""
+    has_topics = exists().where(TopicAnswer.work_id == TopicTodo.work_id, TopicAnswer.current)
+    works = await session.scalars(
+        select(TopicTodo.work_id)
+        .join(Work, Work.id == TopicTodo.work_id)
+        .join(Source, Source.id == Work.source_id)
+        .where(TopicTodo.not_before <= func.now(), Source.key.in_(sources))
+        .order_by(
+            TopicTodo.last_error.is_not(None), has_topics, TopicTodo.not_before, TopicTodo.work_id
+        )
+        .limit(WORKS_A_PASS)
+    )
+    return works.all()
+
+
+async def _put_away(
+    session: AsyncSession, dealt: Mapping[int, str | None], *, at_fault: bool
+) -> None:
+    """Take the settled works off the list. One without an answer waits an hour, then twice as long
+    each time; when the service is at fault, it only goes to the end of the line."""
+    settled = [work_id for work_id, error in dealt.items() if error is None]
+    await session.execute(delete(TopicTodo).where(TopicTodo.work_id.in_(settled)))
+    for work_id, error in dealt.items():
+        if error is None:
+            continue
+        todo = await session.get_one(TopicTodo, work_id)
+        todo.last_error = error
+        now = await session.scalar(select(func.now())) or datetime.now(UTC)
+        if at_fault:
+            todo.not_before = now
+        else:
+            todo.not_before = now + min(timedelta(hours=2**todo.tries), LONGEST_WAIT)
+            todo.tries += 1
+
+
 async def one_pass(
     sessions: Sessions, jev: JevClient, *, sources: Collection[str], cap: float
 ) -> Tally:
     """Read the feed, then ask about the works on the list that are due.
 
-    It makes way for the daily runs and for a publication, also halfway."""
+    It makes way for the daily runs and for a publication, also halfway. While the service is at
+    fault it asks one question at a time, after a pause that grows."""
     if await must_make_way(sessions):
         return Tally(ended=Ended.MADE_WAY)
     while True:
@@ -306,38 +380,43 @@ async def one_pass(
                 break
     now = datetime.now(UTC)
     async with sessions() as session:
-        due = (
-            await session.scalars(
-                select(TopicTodo.work_id)
-                .join(Work, Work.id == TopicTodo.work_id)
-                .join(Source, Source.id == Work.source_id)
-                .where(TopicTodo.not_before <= func.now(), Source.key.in_(sources))
-                .order_by(TopicTodo.added_at, TopicTodo.work_id)
-                .limit(WORKS_A_PASS)
-            )
-        ).all()
-        spent = await spent_dollars(session, AskedFor.JOB, month_start(now))
+        cursor = (await session.scalars(select(TopicCursor))).one()
+        budget = _Budget(cap, await spent_dollars(session, AskedFor.JOB, month_start(now)))
+    if cursor.trouble and cursor.ask_after and cursor.ask_after > now:
+        return Tally(ended=Ended(cursor.trouble))
     tally = Tally()
-    dealt = await _ask_all(
-        sessions, jev, due, AskedFor.JOB, _Budget(cap, spent), tally, at_once=AT_ONCE
-    )
-    async with sessions.begin() as session:
-        settled = [work_id for work_id, error in dealt.items() if error is None]
-        await session.execute(delete(TopicTodo).where(TopicTodo.work_id.in_(settled)))
-        for work_id, error in dealt.items():
-            if error is not None:
-                tries = await session.scalar(
-                    select(TopicTodo.tries).where(TopicTodo.work_id == work_id)
-                )
-                wait = min(timedelta(hours=2 ** (tries or 0)), LONGEST_WAIT)
-                await session.execute(
-                    update(TopicTodo)
-                    .where(TopicTodo.work_id == work_id)
-                    .values(
-                        tries=TopicTodo.tries + 1, not_before=func.now() + wait, last_error=error
-                    )
-                )
+    while tally.ended is Ended.DONE and tally.answered + tally.failed < WORKS_A_PASS:
+        async with sessions() as session:
+            due = await _due(session, sources)
+        if not due:
+            break
+        dealt = await _ask_all(
+            sessions,
+            jev,
+            due,
+            AskedFor.JOB,
+            budget,
+            tally,
+            at_once=1 if cursor.trouble else AT_ONCE,
+            most=WORKS_A_PASS,
+        )
+        async with sessions.begin() as session:
+            await _put_away(session, dealt, at_fault=_at_fault(tally))
+    if _at_fault(tally) or (tally.answered and cursor.trouble):
+        async with sessions.begin() as session:
+            row = (await session.scalars(select(TopicCursor).with_for_update())).one()
+            if _at_fault(tally):
+                pause = min(FIRST_PAUSE * 2 ** min(row.trouble_times, 10), LONGEST_PAUSE)
+                row.trouble, row.ask_after = tally.ended.value, datetime.now(UTC) + pause
+                row.trouble_times += 1
+            else:
+                row.trouble, row.ask_after, row.trouble_times = None, None, 0
     return tally
+
+
+def _at_fault(tally: Tally) -> bool:
+    """Whether the service, and not a document, is why nothing came."""
+    return tally.ended in (Ended.BUSY, Ended.STOPPED) and not tally.answered
 
 
 # --- the fill -------------------------------------------------------------------------- #
@@ -352,6 +431,10 @@ _WITHOUT_TOPICS = text("""
           SELECT 1 FROM expression
           JOIN expression_provision AS ep ON ep.expression_id = expression.id
           WHERE expression.work_id = work.id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM topic_todo AS todo
+          WHERE todo.work_id = work.id AND todo.last_error IS NOT NULL
       )
       AND NOT EXISTS (
           SELECT 1 FROM topic_answer AS answer
@@ -370,7 +453,11 @@ async def works_without_topics(
     after: int = 0,
     most: int | None = None,
 ) -> list[int]:
-    """The works that were never asked about with the questions of today, by id."""
+    """The works that were never asked about with the questions of today, by id. Those that
+    got no answer are left to the job, which tries them again."""
+    # Two processes would share a table of all works, which does not fit in the 64 MB that a
+    # container gives Postgres for it.
+    await session.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
     found = await session.scalars(
         _WITHOUT_TOPICS,
         {
@@ -382,6 +469,37 @@ async def works_without_topics(
         },
     )
     return list(found)
+
+
+@asynccontextmanager
+async def _only_fill(sessions: Sessions) -> AsyncIterator[None]:
+    """Hold the lock of the fill on a connection of its own, or raise FillRunningError."""
+    async with sessions() as session:
+        holder = await session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
+        if not await holder.scalar(select(func.pg_try_advisory_lock(_FILL_LOCK_CLASS, 0))):
+            msg = "another fill is at work"
+            raise FillRunningError(msg)
+        try:
+            yield
+        finally:
+            await holder.scalar(select(func.pg_advisory_unlock(_FILL_LOCK_CLASS, 0)))
+
+
+async def _leave_to_the_job(session: AsyncSession, dealt: Mapping[int, str | None]) -> None:
+    """Put the works that got no answer on the job's list. So the next start of the fill does not
+    meet them first again."""
+    failed = [
+        {"work_id": work_id, "tries": 1, "last_error": error}
+        for work_id, error in dealt.items()
+        if error is not None
+    ]
+    if failed:
+        later = func.now() + timedelta(hours=1)
+        await session.execute(
+            pg_insert(TopicTodo)
+            .values([row | {"not_before": later} for row in failed])
+            .on_conflict_do_nothing()
+        )
 
 
 async def fill(
@@ -396,7 +514,24 @@ async def fill(
 ) -> Tally:
     """Ask about every work that has no answer yet. Started again, it goes on where it was.
 
-    `cap` counts all that the fill ever spent on the questions of today, not this start alone."""
+    `cap` counts all that the fill ever spent on the questions of today, not this start alone.
+    Raises FillRunningError when another one is at work."""
+    async with _only_fill(sessions):
+        return await _fill(
+            sessions, jev, sources=sources, cap=cap, without=without, most=most, say=say
+        )
+
+
+async def _fill(
+    sessions: Sessions,
+    jev: JevClient,
+    *,
+    sources: Collection[str],
+    cap: float,
+    without: Collection[str],
+    most: int | None,
+    say: Callable[[str], None],
+) -> Tally:
     tally, after, seen = Tally(), 0, 0
     async with sessions() as session:
         budget = _Budget(cap, await spent_dollars(session, AskedFor.FILL))
@@ -413,7 +548,11 @@ async def fill(
             )
         if not works:
             break
-        await _ask_all(sessions, jev, works, AskedFor.FILL, budget, tally, at_once=FILL_AT_ONCE)
+        dealt = await _ask_all(
+            sessions, jev, works, AskedFor.FILL, budget, tally, at_once=FILL_AT_ONCE
+        )
+        async with sessions.begin() as session:
+            await _leave_to_the_job(session, dealt)
         after, seen = works[-1], seen + len(works)
         say(
             f"{tally.answered} answered, {tally.failed} failed, "

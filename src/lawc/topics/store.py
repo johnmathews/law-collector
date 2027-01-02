@@ -11,17 +11,13 @@ from lawc.db.models.topics import AskedFor, TopicAnswer, TopicLostTokens, WorkTo
 from lawc.topics.jev import (
     DOLLARS_PER_TOKEN,
     MODEL,
-    MOST_TOKENS,
     QUESTIONS_VERSION,
-    TRIES,
     JevAnswer,
 )
 from lawc.topics.model import TOPIC_IDS
 from lawc.topics.rule import Answer, topics_of
 from lawc.topics.text import Opening, opening_of
 
-MOST_DOLLARS = TRIES * MOST_TOKENS * DOLLARS_PER_TOKEN
-"""The most that one question can cost, when each of its tries is paid for."""
 _LOCK_CLASS = 0x746F70  # "top"
 
 

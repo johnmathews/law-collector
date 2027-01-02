@@ -9,9 +9,7 @@ alerts. The gap holds no address and no text from the answer.
 import asyncio
 import json
 import logging
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,6 +17,7 @@ from typing import Any
 import httpx2
 
 from lawc.digest.facts import AlertFact, Alerts
+from lawc.logging import quiet_http
 
 log = logging.getLogger("lawc.digest")
 
@@ -43,7 +42,6 @@ UNREADABLE = "Grafana's answer could not be read, so alerts are missing here"
 NO_RULES = "Grafana has none of our alert rules, so alerts are missing here"
 CUT = "Grafana's history was too long to read whole, so alerts can be missing here"
 
-_quieted: ContextVar[bool] = ContextVar("lawc_digest_quieted", default=False)
 
 Key = tuple[str, frozenset[tuple[str, str]]]
 
@@ -58,23 +56,6 @@ class _Firing:
 
     began: datetime
     ended: datetime | None = None
-
-
-def _said(record: logging.LogRecord) -> bool:
-    return not _quieted.get()
-
-
-@contextmanager
-def _quiet() -> Iterator[None]:
-    """httpx2 logs each address that it asks. Grafana's stays out of the log; a run that collects
-    at the same time is another task, and its lines stay."""
-    client = logging.getLogger("httpx2")
-    client.addFilter(_said)
-    token = _quieted.set(True)
-    try:
-        yield
-    finally:
-        _quieted.reset(token)
 
 
 def _moment(milliseconds: float) -> datetime:
@@ -230,7 +211,7 @@ async def read_alerts(
         follow_redirects=False,
         headers={"User-Agent": PROJECT, "Accept": "application/json"},
     )
-    with _quiet():
+    with quiet_http():  # no address of ours in the log
         async with client:
             for attempt in range(TRIES):
                 if attempt:

@@ -15,7 +15,6 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
 
 from lawc.db.models import (
     ChangeEvent,
@@ -54,7 +53,9 @@ fresh_database_url = _db.fresh_database_url
 
 @pytest.fixture
 async def sessions(fresh_database_url: str) -> AsyncIterator[Sessions]:
-    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    # With a pool, as the worker has. One connection a session would be 3,000 in these tests,
+    # which is more than Docker on a Mac forwards without dropping some.
+    engine = create_async_engine(fresh_database_url, pool_size=10)
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
 
@@ -62,10 +63,11 @@ async def sessions(fresh_database_url: str) -> AsyncIterator[Sessions]:
 @dataclass
 class Jev:
     """Stands in for the service. It reads the topics off the title: "customs transport" is about
-    customs first, and transport too. `trouble` answers something else for a title."""
+    customs first, and transport too. `trouble` answers with another status for a title, or breaks
+    the line with an exception."""
 
     asked: list[dict[str, str]] = field(default_factory=list)
-    trouble: dict[str, int] = field(default_factory=dict)
+    trouble: dict[str, int | Exception] = field(default_factory=dict)
     tokens: int = 4000
     model: str = "jev-1.16.0"
     during: Callable[[], Any] | None = None
@@ -75,8 +77,11 @@ class Jev:
         self.asked.append(state)
         if self.during is not None:
             await self.during()
-        if state["title"] in self.trouble:
-            return httpx2.Response(self.trouble[state["title"]])
+        trouble = self.trouble.get(state["title"])
+        if isinstance(trouble, Exception):
+            raise trouble
+        if trouble is not None:
+            return httpx2.Response(trouble)
         names = {topic.id: topic.en for topic in TOPICS}
         topics = [word for word in state["title"].split() if word in names]
         answers: dict[str, Any] = {t: {"noul": 0.95 if t in topics else 0.0} for t in TOPIC_IDS}

@@ -6,7 +6,7 @@ docs/specs/270102-law-topics.md, section 4.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -72,15 +72,24 @@ class TopicsRuntime:
 
     @classmethod
     def from_settings(
-        cls, settings: Settings, sessions: async_sessionmaker[AsyncSession]
+        cls,
+        settings: Settings,
+        sessions: async_sessionmaker[AsyncSession],
+        known: Collection[str],
     ) -> "TopicsRuntime | None":
-        """None while topics are off."""
+        """None while topics are off. A source that is not in `known` is a slip of the pen: the log
+        says so, and the others get their topics."""
         if not settings.topics_configured:
+            return None
+        sources = settings.topics_source_set
+        if unknown := sorted(sources - set(known)):
+            log.error("LAWC_TOPICS_SOURCES names no source of ours: %s", ", ".join(unknown))
+        if not (sources := sources.intersection(known)):
             return None
         return cls(
             sessions=sessions,
             key=settings.topics_jev_api_key,
-            sources=settings.topics_source_set,
+            sources=sources,
             cap=settings.topics_month_cap_dollars,
         )
 

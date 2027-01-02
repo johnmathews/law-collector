@@ -568,7 +568,7 @@ async def run_worker(
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
         digest=daily_email(settings, environment.session_factory, registry),
-        topics=TopicsRuntime.from_settings(settings, environment.session_factory),
+        topics=TopicsRuntime.from_settings(settings, environment.session_factory, registry.keys()),
         schedule_sources=schedule_sources,
     )
     for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres

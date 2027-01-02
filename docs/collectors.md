@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); §6.6: [copies](../tests/runs/test_collect_only.py); §7: [worker](../tests/runs/test_worker.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [look-back](../tests/runs/test_look_back.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [§6.6](../tests/runs/test_collect_only.py); [§7](../tests/runs/test_worker.py); [`check-texts`](../tests/runs/test_text_check.py), [silence](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [refusals](../tests/collectors/eu_cellar/test_cellar_xhtml.py); [§6.5](../tests/runs/test_look_back.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -1305,7 +1305,7 @@ runs seven procrastinate workers in one process on that app (`queue_workers`):
 | `healer-triage` | 1 | W12's triage jobs, the wait before a short run is made once more (`lawc.run_again`), and the worker's housekeeping (all short) |
 | `healer` | 1 | heal sessions (up to 30 minutes each) |
 | `digest` | 1 | [the daily email](daily-email.md#5-how-it-is-sent) and the look whether it was sent (both short) |
-| `topics` | 1 | [the topics of new and changed documents](specs/270102-law-topics.md#4-when-jev-is-asked), at most 500 a pass |
+| `topics` | 1 | [the topics of new and changed documents](specs/270102-law-topics.md#4-when-jev-is-asked), at most 500 questions a pass |
 
 So a slow webhook receiver never holds up a run or the dispatcher, nor a long run the
 webhooks ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)), and

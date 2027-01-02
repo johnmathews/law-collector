@@ -57,7 +57,7 @@ class TopicAnswer(Base):
     __table_args__ = (
         UniqueConstraint("work_id", "questions_version", "sent_sha256"),
         Index("uq_topic_answer_current", "work_id", unique=True, postgresql_where=text("current")),
-        Index(None, "asked_at"),
+        Index(None, "asked_for", "asked_at"),
         CheckConstraint("input_tokens >= 0", name="input_tokens_not_negative"),
     )
 
@@ -122,12 +122,18 @@ class TopicTodo(Base):
 
 
 class TopicCursor(Base):
-    """The last change event that the job has read. One row, made when the job first runs."""
+    """How far the job is. One row, made when the job first runs."""
 
     __tablename__ = "topic_cursor"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    # The last change event that it has read.
     last_event_id: Mapped[int]
+    # Why the service gave nothing to several documents in a row (`busy` or `stopped`), how many
+    # passes ended so, and when the job asks again. NULL and 0 when the last answer came.
+    trouble: Mapped[str | None]
+    trouble_times: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    ask_after: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     __table_args__ = (CheckConstraint("id = 1", name="one_row"),)

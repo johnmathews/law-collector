@@ -2,7 +2,7 @@
 
 import argparse
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from lawc.config import Settings
@@ -10,7 +10,7 @@ from lawc.db.models.topics import AskedFor
 from lawc.db.session import create_engine, create_session_factory
 from lawc.topics.jev import DOLLARS_PER_TOKEN, JevClient
 from lawc.topics.store import spent_dollars
-from lawc.topics.work import Ended, apply_rule, fill, works_without_topics
+from lawc.topics.work import Ended, FillRunningError, apply_rule, fill, works_without_topics
 
 MEAN_TOKENS = 4116
 """Of a document, measured on 360 of them (docs/research/law-topics.md)."""
@@ -65,6 +65,7 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
 async def run_topics(
     args: argparse.Namespace,
     settings: Settings,
+    known: Collection[str],
     error: Callable[[str], None],
     *,
     client: Callable[..., JevClient] = JevClient,
@@ -74,6 +75,9 @@ async def run_topics(
     if args.topics_command == "fill":
         if not settings.topics_source_set:
             error("LAWC_TOPICS_SOURCES names no source")
+            return 2
+        if unknown := sorted(settings.topics_source_set - set(known)):
+            error(f"LAWC_TOPICS_SOURCES names no source of ours: {', '.join(unknown)}")
             return 2
         if args.max_dollars and not settings.topics_configured:
             error("LAWC_TOPICS_JEV_API_KEY is not set")
@@ -121,10 +125,15 @@ async def run_topics(
         )
         for line in tally.errors[:10]:
             error(line)
+        if tally.failed:
+            error("the job tries again what failed")
         if tally.ended is Ended.CAP:
             error("the money is spent: start again with a higher --max-dollars to go on")
         elif tally.ended is not Ended.DONE:
             error("it ended early: start it again to go on")
         return 0 if tally.ended is Ended.DONE and not tally.failed else 1
+    except FillRunningError as problem:
+        error(f"{problem}: wait until it is done, or stop it first")
+        return 1
     finally:
         await engine.dispose()

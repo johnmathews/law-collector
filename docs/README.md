@@ -86,7 +86,7 @@
   ([ADR-0021](adr/0021-agent-gate.md)).
 - [Change summaries](specs/270101-change-summaries.md): the design the owner approved on 2027-01-01. The classes of a
   change are built, the summaries are not.
-- Law topics, approved on 2027-01-02 and not built yet: [how a law gets its topics](explainers/law-topics.md) in plain
+- Law topics, approved on 2027-01-02. The job is built and switched off, and no customer sees topics yet: [how a law gets its topics](explainers/law-topics.md) in plain
   words, [the design](specs/270102-law-topics.md), and [the tests](research/law-topics.md) behind the choice of the model
   ([ADR-0024](adr/0024-law-topics-by-jev.md)).
 - [Operations: the home server](operations.md): the production Compose file, deploys and

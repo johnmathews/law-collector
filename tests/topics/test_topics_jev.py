@@ -10,18 +10,19 @@ from pydantic import SecretStr
 
 from lawc.topics import jev
 from lawc.topics.jev import (
-    MOST_TOKENS,
     JevAnswer,
     JevBusyError,
     JevClient,
     JevError,
     JevStoppedError,
+    most_tokens,
 )
 from lawc.topics.model import TOPIC_IDS, TOPICS
 from lawc.topics.rule import topics_of
 
 KEY = "ts_not_a_real_key"
 TEXT = "A secret-looking text. " * 400
+MOST = 4000 + len("A title") + 3500
 
 
 def _body() -> dict[str, Any]:
@@ -54,9 +55,9 @@ class _Service:
     async def _sleep(self, seconds: float) -> None:
         self.waits.append(seconds)
 
-    async def ask(self) -> JevAnswer:
+    async def ask(self, key: str = KEY) -> JevAnswer:
         transport = httpx2.MockTransport(self)
-        async with JevClient(SecretStr(KEY), transport=transport, sleep=self._sleep) as client:
+        async with JevClient(SecretStr(key), transport=transport, sleep=self._sleep) as client:
             return await client.ask("A title", TEXT)
 
 
@@ -142,16 +143,16 @@ async def test_another_model_stops_at_once() -> None:
 async def test_an_answer_that_does_not_say_its_cost_counts_as_the_dearest(text: str) -> None:
     with pytest.raises(JevError, match="not what was asked for") as raised:
         await _Service(httpx2.Response(200, text=text)).ask()
-    assert raised.value.lost_tokens == MOST_TOKENS
+    assert raised.value.lost_tokens == MOST
 
 
 async def test_a_line_that_breaks_after_the_question_counts_as_paid() -> None:
     broken = [httpx2.ReadTimeout("slow"), httpx2.ConnectError("no route")]
     result = await _Service(*broken, httpx2.Response(200, json=_body())).ask()
-    assert (result.input_tokens, result.lost_tokens) == (4116, MOST_TOKENS)
+    assert (result.input_tokens, result.lost_tokens) == (4116, MOST)
     with pytest.raises(JevBusyError) as raised:
         await _Service(httpx2.ReadTimeout("slow")).ask()
-    assert raised.value.lost_tokens == 6 * MOST_TOKENS
+    assert raised.value.lost_tokens == 6 * MOST
 
 
 @pytest.mark.parametrize("status", [401, 402, 403])
@@ -191,3 +192,36 @@ async def test_a_service_that_stays_busy_gives_up_after_six_tries() -> None:
         await service.ask()
     assert len(service.requests) == 6
     assert service.waits == [60] * 5
+
+
+def test_the_most_that_a_request_can_cost_is_above_all_that_were_measured() -> None:
+    """The dearest of the 1,320 requests of the tests: 5,437 tokens for 3,636 characters."""
+    assert 5437 <= most_tokens("x" * 136, TEXT) <= 8000
+    assert most_tokens("x" * 100_000, TEXT) == 64_000
+
+
+async def test_a_try_that_never_went_out_costs_nothing() -> None:
+    for error in (httpx2.ConnectTimeout("slow"), httpx2.LocalProtocolError("bad header")):
+        with pytest.raises(JevBusyError) as raised:
+            await _Service(error).ask()
+        assert raised.value.lost_tokens == 0
+
+
+async def test_the_space_around_a_stored_key_is_no_part_of_it() -> None:
+    service = _Service(httpx2.Response(200, json=_body()))
+    await service.ask(f" {KEY}\n")
+    assert service.requests[0].headers["authorization"] == f"Bearer {KEY}"
+
+
+@pytest.mark.parametrize("key", ["ts_a\nb", "ts_é"])
+async def test_a_key_that_no_request_can_carry_is_never_sent(key: str) -> None:
+    service = _Service(httpx2.Response(200, json=_body()))
+    with pytest.raises(JevStoppedError) as raised:
+        await service.ask(key)
+    assert service.requests == [] and key not in str(raised.value)
+
+
+async def test_the_requests_leave_no_line_each_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    await _Service(httpx2.Response(200, json=_body())).ask()
+    assert [record for record in caplog.records if record.name == "httpx2"] == []

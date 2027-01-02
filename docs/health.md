@@ -674,7 +674,7 @@ The job of [law topics](specs/270102-law-topics.md#4-when-jev-is-asked) sets the
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `lawc_topics_documents_total` | counter | `result` | documents dealt with: `answered` (by a question), `settled` (without one) or `failed` |
-| `lawc_topics_last_pass_ended` | gauge | `reason` | 1 for why the last pass ended: `done`, `cap`, `made_way`, `busy` or `stopped` |
+| `lawc_topics_last_pass_ended` | gauge | `reason` | 1 for why the last pass ended: `done`, `cap`, `made_way`, `busy` or `stopped`. The last two stay during the pause after them |
 | `lawc_topics_last_pass_timestamp_seconds` | gauge | none | when it ended, or when the worker started; 0 while topics are off |
 | `lawc_topics_waiting` | gauge | none | documents that wait |
 | `lawc_topics_oldest_waiting_timestamp_seconds` | gauge | none | since when the longest waits; 0 when none does |

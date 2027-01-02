@@ -1792,7 +1792,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "digest":
         return await run_digest(args, settings, load_registry(), _error)
     if args.command == "topics":
-        return await _until_stopped(run_topics(args, settings, _error))
+        return await _until_stopped(run_topics(args, settings, load_registry().keys(), _error))
     if args.command == "rates":
         return await run_rates(args, settings, load_registry(), _error)
     if args.command == "keys":

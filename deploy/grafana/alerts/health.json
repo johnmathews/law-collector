@@ -1910,7 +1910,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "new documents have waited more than 3 hours for their topics, or the job that gives them has stopped. lawc_topics_last_pass_ended says why: cap (the month's money is spent), stopped (the key is refused, the credit is gone or another model answers) or busy",
+            "summary": "new documents have waited more than 3 hours for their topics, or the job that gives them has stopped. lawc_topics_last_pass_ended says why: cap (the month's money is spent), stopped (the key is refused, the credit is gone or another model answers), busy, or done (a large correction, or a few documents without an answer: see the log)",
             "description": "The query takes the older of two times: since when the document that waits longest for topics waits, and when the job last ended a pass. The job runs every five minutes. Documents keep the topics they have meanwhile, and nothing else waits. No data means that topics are off or the worker is away, which other rules report. law-collector docs/specs/270102-law-topics.md section 7."
           },
           "notification_settings": {

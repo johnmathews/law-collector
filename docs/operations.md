@@ -732,27 +732,40 @@ settings have a value. The worker reads them, and the one-off containers started
 | Setting | For |
 | --- | --- |
 | `LAWC_TOPICS_JEV_API_KEY` | the key. A secret: give it to the secret store, which writes `.env` (not `lawc.env`) |
-| `LAWC_TOPICS_SOURCES` | the sources whose documents get topics, such as `nl_bwb,nl_op,eu_cellar` |
-| `LAWC_TOPICS_MONTH_CAP_DOLLARS` | what new and changed documents may cost in a month (5) |
+| `LAWC_TOPICS_SOURCES` | the sources whose documents get topics, such as `nl_bwb,nl_op,eu_cellar`. An unknown name goes in the log as an error, and the others work |
+| `LAWC_TOPICS_MONTH_CAP_DOLLARS` | what new and changed documents may cost in a month (5). At 0 nothing is asked |
 
 **Switching it on.** The order matters: the job looks only at changes from its first pass on.
 
 1. Put the settings in the store and recreate the worker: `docker compose -f compose.prod.yml up --detach --wait worker`.
 2. Wait for the first pass, at most five minutes: `lawc_topics_last_pass_ended{reason="done"}` is 1.
 3. `lawc-prod topics fill` says how many documents have no topics and what they would cost. It asks nothing.
-4. With the owner's yes: `lawc-prod topics fill --max-dollars 40`. It takes about two hours and can be stopped and started again.
+4. With the owner's yes, ask in a container of its own, which a deploy leaves alone. It takes about two hours:
+
+   ```bash
+   docker compose -f compose.prod.yml run --detach --name lawc-topics-fill worker topics fill --max-dollars 40
+   docker logs --follow lawc-topics-fill
+   ```
+
+   To leave documents out, put their publisher's ids in a file, one a line, that everybody can read. Add
+   `--volume "$PWD/leave-out.txt:/tmp/leave-out.txt:ro"` before `worker` and `--without /tmp/leave-out.txt` at the end.
+5. When it was cut short, remove the container (`docker rm lawc-topics-fill`) and give the command again: it goes on where it was, and
+   the amount counts all fills together. A second one at the same time is refused. The job tries again what got no answer.
 
 **Switching it off:** empty `LAWC_TOPICS_SOURCES` and recreate the worker. Topics and answers stay.
+
+**Another source, or one that was off:** add its name, recreate the worker, and fill again from step 3. The same fill is for a large
+backfill of a source that is on, which can cost more than the worker may spend in a month.
 
 **The alert "documents wait for topics":** `lawc_topics_last_pass_ended` names the reason.
 
 | Reason | What to do |
 | --- | --- |
 | `cap` | the month's money is spent: raise the cap, or wait for the next month |
-| `stopped` | the key is refused, the credit is gone or another model answers (the log says which): look at the account with TypeSafe AI |
+| `stopped` | the key is refused, the credit is gone or another model answers (the log says which): look at the account with TypeSafe AI. After the mend the job asks again within two hours |
 | `made_way` | the daily runs or a publication come first: nothing, unless a publication hangs |
-| `busy` | the service gives no answer: nothing, the job tries again every five minutes |
-| `done` | single documents fail: the worker's log has `some documents got no topics`, and `topic_todo.last_error` says why |
+| `busy` | the service gives no answer: nothing, the job tries again after 10 minutes to two hours |
+| `done` | a large correction is still being worked through, and `lawc_topics_waiting` falls: nothing. Or a few documents get no answer: the worker's log has `some documents got no topics`, and `topic_todo.last_error` says why. When it names the key or the account, do as for `stopped` |
 
 ## 3. Migrations
 
