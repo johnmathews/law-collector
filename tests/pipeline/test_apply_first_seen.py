@@ -461,8 +461,9 @@ async def test_the_only_version_that_the_source_withdrew_can_come_back(
     assert await stored(harness) == [("A", 1, 6), ("A~2", 6, 8), ("B", 8, 9)]
 
 
+@pytest.mark.parametrize("whole_page", [False, True])
 async def test_a_text_that_was_taken_down_stays_hidden_after_the_source_withdrew_it_too(
-    harness: "PipelineHarness",
+    harness: "PipelineHarness", whole_page: bool
 ) -> None:
     for day, text in ((1, "A"), (3, "B"), (5, "A")):
         await publish(harness, page(harness, text, day))
@@ -470,6 +471,8 @@ async def test_a_text_that_was_taken_down_stays_hidden_after_the_source_withdrew
     await harness.publish_items(
         harness.withdrawal("P", expression_native_id="A~2", language="nl"), staged_at=at(6)
     )
+    if whole_page:
+        await harness.publish_items(harness.withdrawal("P"), staged_at=at(6, 9))
     events = await harness.events()
     assert (await publish(harness, page(harness, "A", 7))).changes.skipped_withdrawn == 1
     assert await harness.events() == events

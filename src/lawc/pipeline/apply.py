@@ -1130,11 +1130,11 @@ class Applier:
         The withdrawals this document supersedes are the work's and, when the document
         matches a stored version that was withdrawn on its own, that version's. Each must
         be `source_withdrawn` and staged before the document was retrieved, or nothing is
-        lifted (`REFUSED`): a takedown stays, and an older copy never undoes a newer
-        withdrawal. A withdrawal this run staged itself is taken back, as a superseded
-        withdrawal: its pending `withdrawn` event and counts go, and clients never see
-        the work leave (`LIFTED`). Otherwise the work was hidden before the run, and the
-        caller announces it (`RESTORED`).
+        lifted (`REFUSED`): a takedown stays, also that of an earlier version with the same
+        content, and an older copy never undoes a newer withdrawal. A withdrawal this run
+        staged itself is taken back, as a superseded withdrawal: its pending
+        `withdrawn` event and counts go, and clients never see the work leave (`LIFTED`).
+        Otherwise the work was hidden before the run, and the caller announces it (`RESTORED`).
         """
         lifted = [tombstone]
         existing = await self._find_expression(work.id, normalized)
@@ -1143,6 +1143,8 @@ class Applier:
                 select(Tombstone).where(Tombstone.expression_id == existing.id)
             )
             if own is not None:
+                if normalized.first_seen and await self._taken_down(work.id, normalized):
+                    return _Lifted.REFUSED
                 lifted.append(own)
         withdrawn: list[datetime] = []
         for found in lifted:
