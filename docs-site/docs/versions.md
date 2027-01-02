@@ -26,9 +26,17 @@ Every `version` object carries four kinds of date, because legal sources need al
 | Publication | `published_on`, `gazette_ref` | when and where an official gazette published it. |
 | Observed | `observed_at` | when Constanto first saw this version. |
 
+`source_changed_on` is a date of the source's own: the day it last changed this version,
+where it gives one. A provision has one too, where its source dates provisions.
+
 `source_declared` is false when Constanto worked out the validity dates itself
 because the source gave none. When Constanto last fetched the text is
-`provenance.retrieved_at`, a fifth date that belongs to the copy and not to the law.
+`provenance.retrieved_at`, a date that belongs to the copy and not to the law.
+
+Some sources give every version with its dates, and some give the text of today. Of the
+second kind you read: "This source publishes its current text. `valid_from` is the day
+Constanto first read this version. `source_changed_on` is the day the source last changed
+it." Every version since then is kept, like any other.
 
 ## 3. Every end date is exclusive
 
@@ -108,3 +116,48 @@ A work its source withdrew, or that Constanto took down, answers `410` of type
 `/problems/work-withdrawn` on every path under `/v1/works/<work-id>`, and drops out of
 every list and every search. The change feed keeps its `withdrawn` event
 ([changes and cursors](changes.md#4-withdrawals)).
+
+## 9. What a text is: `class` and `kind`
+
+Every work has a `class`, which means the same for every source. Its `type` is the
+source's own word.
+
+| `class` | Means |
+| --- | --- |
+| `legislation` | acts, decrees, ministerial regulations and treaties |
+| `regulator_rules` | binding rules that a regulator or a public body makes |
+| `guidance` | how an authority reads or applies the law |
+| `publication` | other official documents, such as parliamentary papers |
+
+`class=legislation` keeps only legislation in `GET /v1/works`, `/v1/search`, `/v1/changes`
+and `/v1/publications`, and a [watch](webhooks.md) takes it too. `class` is null for a
+type without a class, and no value of the filter returns it.
+
+One document can mix rules and guidance. There each provision says what it is, in `kind`:
+`rule`, `guidance`, `evidential_provision` or `other`. It is null where the class of the
+document says it already. `kind=rule` in search returns only such provisions. In
+`GET /v1/works` it returns the works whose version in force has one.
+
+## 10. Where a text applies: `extent`
+
+`extent` is a list of codes for the parts of a country where a text applies. Each source
+has its own list, and `GET /v1/sources` gives its codes and their names in `extents`. An
+empty `extents` means that the source gives none.
+
+- On a version, null means that the source does not say where it applies.
+- On a provision, null means that the version's `extent` applies. A provision with its own
+  `extent` can apply in fewer places, or in more.
+- `extent=<code>` in `GET /v1/works` and `/v1/search` returns what applies there, also when
+  it applies elsewhere too. Null never matches.
+
+## 11. A text that is no longer current: `state`
+
+A source can keep a text and mark it as no longer current. Its version then has `state`
+`no_longer_current`, and `state_since` where the source gives the day. The text stays, and
+so does its history. `GET /v1/works?state=no_longer_current` lists the works whose version
+in force has that mark, and each change of it is an
+[event](changes.md#5-a-text-that-is-no-longer-current).
+
+A provision can have a `state` too: `not_in_force` when it is part of the text and not in
+force on that day. `page_url` is the version's official page, for people, where one is
+known.

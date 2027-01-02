@@ -60,6 +60,7 @@ async def test_a_watch_is_created_with_its_endpoint_id_and_public_key(
             "description": "rent law",
             "jurisdiction": "xx",
             "source": "toy_source",
+            "class": "legislation",
             "type": "wet",
             "work_ids": [work_id],
         },
@@ -74,6 +75,7 @@ async def test_a_watch_is_created_with_its_endpoint_id_and_public_key(
     assert watch["url"] == URL
     assert watch["description"] == "rent law"
     assert (watch["jurisdiction"], watch["source"], watch["type"]) == ("XX", "toy_source", "wet")
+    assert watch["class"] == "legislation" and "class_" not in watch
     assert watch["work_ids"] == [work_id]
     assert watch["status"] == "active"
     assert watch["disabled_at"] is None and watch["disabled_reason"] is None
@@ -98,7 +100,8 @@ async def test_every_watch_gets_its_own_endpoint_id(create_watch: "CreateWatch")
 
 async def test_a_watch_without_filters_is_accepted(create_watch: "CreateWatch") -> None:
     watch = await create_watch()
-    assert [watch[name] for name in ("jurisdiction", "source", "type", "work_ids")] == [None] * 4
+    filters = ("jurisdiction", "source", "class", "type", "work_ids")
+    assert [watch[name] for name in filters] == [None] * 5
 
 
 async def test_one_key_never_sees_another_keys_watches(
@@ -155,6 +158,8 @@ async def test_a_deleted_watch_is_gone(
         ({"url": f"https://{'a' * 64}.example.com/law"}, "body.url", "63 characters"),
         ({"url": URL, "jurisdiction": "ZZ"}, "body.jurisdiction", "XX"),
         ({"url": URL, "source": "nope"}, "body.source", "toy_source"),
+        ({"url": URL, "class": "law"}, "body.class", "regulator_rules"),
+        ({"url": URL, "class_": "guidance"}, "body.class_", "not permitted"),
         ({"url": URL, "type": "w\x00t"}, "body.type", "NUL"),
         ({"url": URL, "description": "d\x00"}, "body.description", "NUL"),
         ({"url": URL, "work_ids": [10**9]}, "body.work_ids", str(10**9)),

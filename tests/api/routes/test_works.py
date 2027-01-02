@@ -132,6 +132,7 @@ async def test_a_works_document_carries_the_work_version_provisions_and_provenan
         "id": work_id,
         "source": "nl_bwb",
         "jurisdiction": "NL",
+        "class": "legislation",
         "type": "ministeriele-regeling",
         "native_id": "BWBR0039792",
         "identifiers": [
@@ -156,6 +157,11 @@ async def test_a_works_document_carries_the_work_version_provisions_and_provenan
         "gazette_ref": None,
         "observed_at": "2026-12-14T15:24:43Z",
         "source_declared": True,
+        "extent": None,
+        "source_changed_on": None,
+        "state": None,
+        "state_since": None,
+        "page_url": None,
         "provenance": {
             "source": "nl_bwb",
             "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/"
@@ -175,9 +181,17 @@ async def test_a_works_document_carries_the_work_version_provisions_and_provenan
         *(f"/Artikel{n}" for n in range(1, 8)),
     ]
     first = body["provisions"][0]
-    assert set(first) == {"path", "number", "heading", "text", "sha256", "deleted_by"}
-    assert first["number"] is None and first["heading"] is None
-    assert len(first["sha256"]) == 64
+    assert {name: value for name, value in first.items() if name not in ("text", "sha256")} == {
+        "path": "/Aanhef",
+        "number": None,
+        "heading": None,
+        "deleted_by": None,
+        "kind": None,
+        "extent": None,
+        "source_changed_on": None,
+        "state": None,
+    }
+    assert first["text"] and len(first["sha256"]) == 64
     assert body["unapplied_effects"] == []
 
 
@@ -617,7 +631,7 @@ async def test_a_page_of_works_reads_its_unapplied_effects_in_one_query(
 async def test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_problem(
     make_app: Callable[..., FastAPI], fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`read_session` sets the timeout for its transaction only, turns a query the
+    """`read_session` sets the timeout, and no `jit`, for its transaction only, turns a query the
     timeout cancelled into `503 query-timeout`, and lets any other database error through
     (the app answers an unreachable database with its own 503)."""
     # One pooled connection, so the session after the read reuses the read's connection.
@@ -627,8 +641,10 @@ async def test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_pro
         async with works.read_session(context) as session:
             assert await session.scalar(text("SHOW statement_timeout")) == "5s"
             assert await session.scalar(text("SHOW transaction_read_only")) == "on"
+            assert await session.scalar(text("SHOW jit")) == "off"
         async with context.session_factory() as session:  # not left on the connection
             assert await session.scalar(text("SHOW statement_timeout")) == "0"
+            assert await session.scalar(text("SHOW jit")) == "on"
     finally:
         await engine.dispose()
     context = make_app().state.lawc

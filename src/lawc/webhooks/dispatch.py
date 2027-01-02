@@ -39,6 +39,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.api.routes.changes import events_out
+from lawc.collectors.classes import class_of
 from lawc.db import models as db
 from lawc.db.models.api import ApiKey
 from lawc.db.models.webhooks import (
@@ -49,6 +50,7 @@ from lawc.db.models.webhooks import (
     WebhookDispatchState,
 )
 from lawc.db.repository import expression_not_tombstoned, work_is_visible
+from lawc.vocabulary import DocumentClass
 from lawc.webhooks.ids import new_message_id
 from lawc.webhooks.metrics import DELIVERIES_CREATED
 from lawc.webhooks.runtime import WebhookRuntime
@@ -121,16 +123,24 @@ class _Target:
     starts_after: int
     jurisdiction: str | None
     source_key: str | None
+    work_class: DocumentClass | None
     work_type: str | None
     work_ids: frozenset[int] | None
     # The end of the watch's pause (its breaker open), if any: new deliveries wait for it.
     paused_until: datetime | None = None
 
-    def matches(self, event: db.ChangeEvent, work: db.Work, source_key: str) -> bool:
+    def matches(
+        self,
+        event: db.ChangeEvent,
+        work: db.Work,
+        source_key: str,
+        work_class: DocumentClass | None,
+    ) -> bool:
         return (
             event.id > self.starts_after
             and (self.jurisdiction is None or self.jurisdiction == work.jurisdiction)
             and (self.source_key is None or self.source_key == source_key)
+            and (self.work_class is None or self.work_class == work_class)
             and (self.work_type is None or self.work_type == work.type)
             and (self.work_ids is None or event.work_id in self.work_ids)
         )
@@ -153,6 +163,7 @@ async def _active_watches(session: AsyncSession) -> list[_Target]:
             starts_after=watch.starts_after_event_id,
             jurisdiction=watch.jurisdiction,
             source_key=watch.source_key,
+            work_class=watch.work_class,
             work_type=watch.work_type,
             work_ids=frozenset(watch.work_ids) if watch.work_ids is not None else None,
             paused_until=watch.paused_until,
@@ -236,6 +247,12 @@ async def _one_batch(runtime: WebhookRuntime, batch_size: int) -> _Batch:
                 select(db.Source.id, db.Source.key).where(db.Source.id.in_(source_ids))
             )
         }
+        classes = {
+            work.id: class_of(
+                runtime.registry.get(keys[work.source_id]).config, work.type, work.source_metadata
+            )
+            for work in works.values()
+        }
         pairs: list[tuple[_Target, db.ChangeEvent]] = []
         for event in events:
             if event.id not in served:
@@ -244,7 +261,7 @@ async def _one_batch(runtime: WebhookRuntime, batch_size: int) -> _Batch:
             pairs.extend(
                 (watch, event)
                 for watch in watches
-                if watch.matches(event, work, keys[work.source_id])
+                if watch.matches(event, work, keys[work.source_id], classes[work.id])
             )
 
         created: list[int] = []

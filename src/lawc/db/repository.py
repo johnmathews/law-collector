@@ -45,6 +45,7 @@ from lawc.db.models import (
     UnappliedEffect,
     Work,
 )
+from lawc.vocabulary import ProvisionKind, ProvisionState
 
 TimeAxis = Literal["validity", "efficacy"]
 """Which dates an `as_of` read compares: validity (the default) or efficacy."""
@@ -64,6 +65,10 @@ class ProvisionText:
     heading: str | None
     text: str
     text_sha256: str
+    kind: ProvisionKind | None = None
+    extent: list[str] | None = None
+    source_changed_on: date | None = None
+    state: ProvisionState | None = None
 
 
 # --- the shared tombstone filters ------------------------------------------------ #
@@ -127,6 +132,10 @@ def _provision_rows() -> Select[*tuple[Any, ...]]:
             ProvisionVersion.heading,
             ProvisionVersion.text,
             ProvisionVersion.text_sha256,
+            ExpressionProvision.kind,
+            ExpressionProvision.extent,
+            ExpressionProvision.source_changed_on,
+            ExpressionProvision.state,
         )
         .select_from(ExpressionProvision)
         .join(Provision, Provision.id == ExpressionProvision.provision_id)

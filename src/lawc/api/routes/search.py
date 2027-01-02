@@ -1,4 +1,4 @@
-"""Full-text search: `GET /v1/search?q=&as_of=&lang=&jurisdiction=&source=&type=&work=`.
+"""Full-text search: `GET /v1/search?q=`, with filters on the work, the version and the provision.
 
 Searches the provisions of the versions valid on `as_of` (default: today in each work's
 jurisdiction), best first (docs/api.md §7.8).
@@ -40,9 +40,13 @@ from lawc.api.auth import ApiContext, api_context
 from lawc.api.metering import metered_router
 from lawc.api.routes.works import (
     LANG_PATTERN,
+    OF_CLASS,
     READ_PROBLEMS,
+    applies_in,
+    class_filter,
     config_of,
     effects_out,
+    extent_filter,
     holds_on,
     jurisdiction_filter,
     language_of,
@@ -65,6 +69,7 @@ from lawc.api.schemas.common import (
 from lawc.api.schemas.search import HitProvision, SearchHit, SearchPage
 from lawc.db import models as db
 from lawc.db.search import SEARCH_CONFIGS, SIMPLE, search_config_for
+from lawc.vocabulary import DocumentClass, ProvisionKind
 
 router = metered_router(tags=["Search"])
 # After the key check: a NUL in any parameter is a 422 before a query runs.
@@ -82,7 +87,7 @@ RANK_NORMALIZATION = 1
 SEARCH_MAX_HITS = 1_000
 NARROW = (
     "Narrow the query: add words, quote a phrase, or filter by `lang`, `jurisdiction`, "
-    "`source`, `type` or `work`."
+    "`source`, `class`, `type`, `kind`, `extent` or `work`."
 )
 # Added to a search's `query-timeout` detail: retrying a too-broad query does not help.
 SLOW_SEARCH = (
@@ -98,8 +103,11 @@ class SearchRequest:
     lang: str | None = None
     jurisdiction: str | None = None
     source: str | None = None
+    of_class: ColumnElement[bool] | None = None
     work_type: str | None = None
     work_id: int | None = None
+    kind: ProvisionKind | None = None
+    extent: str | None = None
 
 
 def search_configs(lang: str | None) -> list[str]:
@@ -180,6 +188,9 @@ def hits_statement(
             db.Provision.path,
             version.number,
             version.heading,
+            db.ExpressionProvision.kind,
+            db.ExpressionProvision.extent,
+            db.ExpressionProvision.state,
             rank.label("rank"),
         )
         .select_from(version)
@@ -200,10 +211,16 @@ def hits_statement(
         query = query.join(db.Source, db.Source.id == db.Work.source_id).where(
             db.Source.key == request.source
         )
+    if request.of_class is not None:
+        query = query.where(request.of_class)
     if request.work_type is not None:
         query = query.where(db.Work.type == request.work_type)
     if request.work_id is not None:
         query = query.where(db.Work.id == request.work_id)
+    if request.kind is not None:
+        query = query.where(db.ExpressionProvision.kind == request.kind)
+    if request.extent is not None:
+        query = query.where(applies_in(request.extent))
     return query
 
 
@@ -267,9 +284,23 @@ async def search(
         str | None, Query(description="Only works of this jurisdiction (`NL`).")
     ] = None,
     source: Annotated[str | None, Query(description="Only works from this source.")] = None,
+    class_: Annotated[
+        DocumentClass | None,
+        Query(alias="class", description=f"Only works of this class {OF_CLASS}"),
+    ] = None,
     type: Annotated[str | None, Query(description="Only works of this type (`wet`).")] = None,
     work: Annotated[
         int | None, Query(ge=1, le=2**63 - 1, description="Only this work (its id).")
+    ] = None,
+    kind: Annotated[
+        ProvisionKind | None, Query(description="Only provisions of this kind (`rule`).")
+    ] = None,
+    extent: Annotated[
+        str | None,
+        Query(
+            description="Only provisions that apply here: a code from `extents` in `GET "
+            "/v1/sources`. A provision's own extent goes before its version's."
+        ),
     ] = None,
     cursor: Annotated[
         str | None, Query(description="A `next_cursor` from this endpoint, for the next page.")
@@ -282,8 +313,11 @@ async def search(
         lang=language_of(lang),
         jurisdiction=jurisdiction_filter(context, jurisdiction),
         source=source_filter(context, source),
+        of_class=class_filter(context, class_),
         work_type=type,
         work_id=work,
+        kind=kind,
+        extent=extent_filter(context, extent),
     )
     offset = decode_cursor(cursor, SEARCH_CURSOR) if cursor is not None else 0
     if offset >= SEARCH_MAX_HITS:
@@ -330,7 +364,7 @@ async def search(
                 )
             )
         }
-        out, missing = await works_out(session, list(works.values()))
+        out, missing = await works_out(context, session, list(works.values()))
         effects = await effects_out(session, (row.work_id for row in rows))
         snippets = await headlines(session, q, [row.provision_version_id for row in rows])
     hits = []
@@ -342,7 +376,14 @@ async def search(
             SearchHit(
                 work=out[row.work_id],
                 version=Version.of(expression, config_of(context, out[row.work_id].source)),
-                provision=HitProvision(path=row.path, number=row.number, heading=row.heading),
+                provision=HitProvision(
+                    path=row.path,
+                    number=row.number,
+                    heading=row.heading,
+                    kind=row.kind,
+                    extent=row.extent,
+                    state=row.state,
+                ),
                 as_of=on,
                 snippet=plain,
                 snippet_html=html,

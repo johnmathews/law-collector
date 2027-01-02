@@ -1,8 +1,9 @@
 """Works: find one, list them, read one as of a date, its versions, a provision, a diff.
 
 - `GET /v1/resolve?id=&scheme=`: the works an identifier names.
-- `GET /v1/works`: works by id, paged, filtered by jurisdiction, source, type, title
-  words (`q`), a date they are in force on, and language.
+- `GET /v1/works`: works by id, paged, filtered by jurisdiction, source, class, type, title
+  words (`q`), a date they are in force on, language, and the kinds of provisions, the extent
+  and the state of the version in force.
 - `GET /v1/works/{id}?as_of=&lang=`: the text valid on a date.
 - `GET /v1/works/{id}/versions?lang=`: every version still served.
 - `GET /v1/works/{id}/provisions/{path}?as_of=&lang=`: one provision.
@@ -42,6 +43,7 @@ from sqlalchemy import (
     case,
     cast,
     exists,
+    false,
     func,
     or_,
     select,
@@ -81,6 +83,7 @@ from lawc.api.schemas.diff import (
 )
 from lawc.api.schemas.works import Provision, ProvisionDocument, VersionList, WorkDocument
 from lawc.collectors.base import DELETED_KEY
+from lawc.collectors.classes import class_of, has_class
 from lawc.collectors.countries import countries
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
@@ -94,6 +97,7 @@ from lawc.db.repository import (
 )
 from lawc.pipeline.align import ChangeOp, ProvisionItem, align
 from lawc.product import PRODUCT
+from lawc.vocabulary import DocumentClass, ProvisionKind, VersionState
 
 log = logging.getLogger("lawc.api")
 
@@ -272,7 +276,8 @@ async def read_session(
     """A read-only session in one snapshot: every query of a response sees the same data.
 
     Each query may run for READ_STATEMENT_TIMEOUT_MS, set for this transaction only (as
-    `SET LOCAL`, which takes no bind parameter). A query the timeout cancels becomes
+    `SET LOCAL`, which takes no bind parameter). Postgres compiles none of them (`jit`): that
+    takes up to 200 ms, more than the page itself. A query the timeout cancels becomes
     `503 query-timeout`, with `hint` added to its detail; any other database error goes
     on to the app's handlers.
     """
@@ -281,7 +286,10 @@ async def read_session(
             execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
         )
         await session.execute(
-            select(func.set_config("statement_timeout", str(READ_STATEMENT_TIMEOUT_MS), True))
+            select(
+                func.set_config("statement_timeout", str(READ_STATEMENT_TIMEOUT_MS), True),
+                func.set_config("jit", "off", True),
+            )
         )
         try:
             yield session
@@ -349,7 +357,7 @@ async def source_keys(session: AsyncSession, source_ids: Iterable[int]) -> dict[
 
 
 async def works_out(
-    session: AsyncSession, works: Sequence[db.Work]
+    context: ApiContext, session: AsyncSession, works: Sequence[db.Work]
 ) -> tuple[dict[int, Work], dict[int, list[MissingVersion]]]:
     """Of each work, by id: its `Work` object, with its identifiers and languages, and the
     versions of it that we know of and do not have, by language, then start (`lawc.db.missing`).
@@ -383,6 +391,7 @@ async def works_out(
             id=work.id,
             source=keys[work.id],
             jurisdiction=work.jurisdiction,
+            class_=class_of(config_of(context, keys[work.id]), work.type, work.source_metadata),
             type=work.type,
             native_id=work.native_id,
             identifiers=identifiers[work.id],
@@ -394,9 +403,11 @@ async def works_out(
     return out, missing
 
 
-async def work_out(session: AsyncSession, work: db.Work) -> tuple[Work, list[MissingVersion]]:
+async def work_out(
+    context: ApiContext, session: AsyncSession, work: db.Work
+) -> tuple[Work, list[MissingVersion]]:
     """`works_out` for one work."""
-    out, missing = await works_out(session, [work])
+    out, missing = await works_out(context, session, [work])
     return out[work.id], missing[work.id]
 
 
@@ -462,12 +473,13 @@ async def listing_versions(
     now: datetime,
     on: date | None = None,
     language: str | None = None,
+    matching: Sequence[ColumnElement[bool]] = (),
 ) -> dict[int, db.Expression]:
     """The version each work is listed by (docs/api.md §7.3).
 
     In `language` when given; preferably one served on `on` (default: today in the work's
     jurisdiction); then English, then by language code; when none is served on that date,
-    the latest.
+    the latest. Of the versions that meet `matching`, conditions on `expression` and `work`.
     """
     if not work_ids:
         return {}
@@ -479,6 +491,7 @@ async def listing_versions(
         .where(
             expression.work_id.in_(work_ids),
             expression_is_visible(expression.id, expression.work_id),
+            *matching,
         )
         .ext(distinct_on(expression.work_id))
         .order_by(
@@ -517,7 +530,7 @@ async def items_out(
     """List items: each work with the version given for it, its unapplied effects and the
     newest version we miss on `on` (default: today in the work's jurisdiction)."""
     works = list({work.id: work for work, _ in entries}.values())
-    out, missing = await works_out(session, works)
+    out, missing = await works_out(context, session, works)
     effects = await effects_out(session, (work.id for work in works))
     now = context.clock()
     items = []
@@ -545,6 +558,7 @@ async def items_out(
 LANG_PATTERN = r"^[A-Za-z]{2,3}$"
 AS_OF = "The date to read the law as of, `YYYY-MM-DD`. Default: today in the work's jurisdiction."
 LANG = "The language, an ISO 639-1 code (`nl`, `en`) in any case."
+OF_CLASS = "(`legislation`, `regulator_rules`, `guidance`, `publication`)."
 
 
 def language_of(lang: str | None) -> str | None:
@@ -580,6 +594,61 @@ def source_filter(context: ApiContext, value: str | None) -> str | None:
             "(GET /v1/sources).",
         )
     return value
+
+
+def class_filter(context: ApiContext, wanted: DocumentClass | None) -> ColumnElement[bool] | None:
+    """A `class` filter as a condition on `work`."""
+    return None if wanted is None else has_class(context.registry.public(), wanted)
+
+
+def extent_filter(context: ApiContext, value: str | None) -> str | None:
+    """An `extent` filter; a 422 for a code that no source declares."""
+    if value is None:
+        return None
+    known = sorted({code for source in context.registry.public() for code in source.config.extents})
+    if value not in known:
+        invalid(
+            "query.extent",
+            "unknown extent",
+            f"No source says of a text that it applies in {value!r}. The codes are: "
+            f"{', '.join(known) or 'none'} (`extents` in GET /v1/sources).",
+        )
+    return value
+
+
+def applies_in(extent: str) -> ColumnElement[bool]:
+    """True where the provision applies in `extent`: its own extent goes before its version's."""
+    own_or_versions = func.coalesce(db.ExpressionProvision.extent, db.Expression.extent)
+    return own_or_versions.contains([extent])
+
+
+def _has_provision(kind: ProvisionKind | None, extent: str | None) -> ColumnElement[bool]:
+    """True for a version with a provision of `kind`, in `extent` when both are given. For
+    `extent` alone, what the source says of the whole version counts too."""
+    link = db.ExpressionProvision
+    found = exists().where(link.expression_id == db.Expression.id)
+    if kind is not None:
+        found = found.where(link.kind == kind)
+        return found if extent is None else found.where(applies_in(extent))
+    return or_(db.Expression.extent.contains([extent]), found.where(link.extent.contains([extent])))
+
+
+def _from_sources_with(
+    context: ApiContext, kind: ProvisionKind | None, extent: str | None
+) -> ColumnElement[bool]:
+    """True for works of a source that gives this kind and this extent. No other source has a
+    provision to look at, and theirs are millions."""
+    # One subquery per source, as in `has_class`: Postgres then knows how few works these are.
+    return or_(
+        false(),
+        *(
+            db.Work.source_id
+            == select(db.Source.id).where(db.Source.key == source.key).scalar_subquery()
+            for source in context.registry.public()
+            if (kind is None or kind in source.config.provision_kinds)
+            and (extent is None or extent in source.config.extents)
+        ),
+    )
 
 
 async def _languages(session: AsyncSession, work_id: int, on: date | None = None) -> list[str]:
@@ -659,6 +728,10 @@ def provision_out(provision: ProvisionText, expression: db.Expression) -> Provis
         sha256=provision.text_sha256,
         # An act without a number is None here, as in the events.
         deleted_by=(expression.source_metadata.get(DELETED_KEY) or {}).get(provision.path) or None,
+        kind=provision.kind,
+        extent=provision.extent,
+        source_changed_on=provision.source_changed_on,
+        state=provision.state,
     )
 
 
@@ -750,6 +823,10 @@ async def list_works(
     source: Annotated[
         str | None, Query(description="Only works from this source (`nl_bwb`).")
     ] = None,
+    class_: Annotated[
+        DocumentClass | None,
+        Query(alias="class", description=f"Only works of this class {OF_CLASS}"),
+    ] = None,
     type: Annotated[
         str | None,
         Query(description="Only works of this type, exactly as the source names it (`wet`)."),
@@ -770,6 +847,24 @@ async def list_works(
         str | None,
         Query(pattern=LANG_PATTERN, description="Only works with a version in this language."),
     ] = None,
+    kind: Annotated[
+        ProvisionKind | None,
+        Query(
+            description="Only works whose version in force has a provision of this kind (`rule`). "
+            "In force: on `in_force_on`, or today."
+        ),
+    ] = None,
+    extent: Annotated[
+        str | None,
+        Query(
+            description="Only works whose version in force applies here, or a provision of it: a "
+            "code from `extents` in `GET /v1/sources`. With `kind`, the same provision has both."
+        ),
+    ] = None,
+    state: Annotated[
+        VersionState | None,
+        Query(description="Only works whose version in force has this state."),
+    ] = None,
     cursor: Annotated[
         str | None, Query(description="A `next_cursor` from this endpoint, for the next page.")
     ] = None,
@@ -778,6 +873,8 @@ async def list_works(
     """Works by id, oldest first, each with the version it is listed by (§7.3)."""
     code = jurisdiction_filter(context, jurisdiction)
     source_key = source_filter(context, source)
+    of_class = class_filter(context, class_)
+    place = extent_filter(context, extent)
     words = _title_words(q)
     language = language_of(lang)
     after = decode_cursor(cursor, WORKS_CURSOR) if cursor is not None else 0
@@ -790,16 +887,28 @@ async def list_works(
         query = query.where(db.Work.jurisdiction == code)
     if source_key is not None:
         query = query.where(db.Source.key == source_key)
+    if of_class is not None:
+        query = query.where(of_class)
     if type is not None:
         query = query.where(db.Work.type == type)
     # The version filters apply to one version: a work is kept when a version passes all.
     conditions: list[ColumnElement[bool]] = [
         db.Expression.title.ilike(_like(word), escape="\\") for word in words
     ]
-    if in_force_on is not None:
-        conditions.append(valid_on(db.Expression, in_force_on))
     if language is not None:
         conditions.append(db.Expression.language == language)
+    by_provision = kind is not None or place is not None
+    of_the_version_in_force = by_provision or state is not None
+    if of_the_version_in_force:
+        day = in_force_on or today_by_jurisdiction(db.Work.jurisdiction, context.clock())
+        conditions.append(holds_on(db.Expression, day))
+    elif in_force_on is not None:
+        conditions.append(valid_on(db.Expression, in_force_on))
+    if state is not None:
+        conditions.append(db.Expression.state == state)
+    if by_provision:
+        conditions.append(_has_provision(kind, place))
+        query = query.where(_from_sources_with(context, kind, place))
     if conditions:
         query = query.where(
             exists().where(
@@ -818,6 +927,8 @@ async def list_works(
             now=context.clock(),
             on=in_force_on,
             language=language,
+            # The mark that was asked for is on the version that is shown.
+            matching=conditions if of_the_version_in_force else (),
         )
         entries = [(work, versions.get(work.id)) for work in works]
         items = await items_out(context, session, entries, on=in_force_on)
@@ -855,7 +966,7 @@ async def get_work(
         work = await served_work(repository, work_id)
         on = as_of or today_in(work.jurisdiction, context.clock())
         expression = await version_on(session, work.id, on, language_of(lang))
-        out, missing = await work_out(session, work)
+        out, missing = await work_out(context, session, work)
         provisions = await repository.provisions_of(expression.id)
         effects = await effects_out(session, [work.id])
         return WorkDocument(
@@ -885,7 +996,7 @@ async def list_versions(
     async with read_session(context) as session:
         repository = Repository(session)
         work = await served_work(repository, work_id)
-        out, missing = await work_out(session, work)
+        out, missing = await work_out(context, session, work)
         config = config_of(context, out.source)
         language = language_of(lang)
         expressions = await repository.expressions_of(work.id, language)
@@ -952,7 +1063,7 @@ async def get_provision(
                 f"/v1/works/{work.id}?as_of={on.isoformat()} lists its provisions and their "
                 "paths.",
             )
-        out, missing = await work_out(session, work)
+        out, missing = await work_out(context, session, work)
         effects = await effects_out(session, [work.id])
         return ProvisionDocument(
             work=out,
@@ -1196,7 +1307,7 @@ async def diff_work(
         later = await version_on(session, work.id, end, earlier.language)
         old = await repository.provisions_of(earlier.id)
         new = old if later.id == earlier.id else await repository.provisions_of(later.id)
-        out, missing = await work_out(session, work)
+        out, missing = await work_out(context, session, work)
         effects = await effects_out(session, [work.id])
     # Outside the transaction, in a worker thread: the event loop serves other requests
     # while a large law is compared.

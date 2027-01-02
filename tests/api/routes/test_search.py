@@ -60,7 +60,14 @@ async def test_a_dutch_search_for_the_plural_matches_the_singular_through_stemmi
     [hit] = _hits(client, headers, q="huurovereenkomsten")
     work_id = await seed.work_id("HUUR")
     assert hit["as_of"] == "2026-12-14"
-    assert hit["provision"] == {"path": "art1", "number": "1", "heading": "Vorm"}
+    assert hit["provision"] == {
+        "path": "art1",
+        "number": "1",
+        "heading": "Vorm",
+        "kind": None,
+        "extent": None,
+        "state": None,
+    }
     assert hit["version"]["language"] == "nl"
     assert hit["version"]["provenance"]["source"] == "toy_source"
     assert hit["url"] == f"/v1/works/{work_id}/provisions/art1?as_of=2026-12-14&lang=nl"

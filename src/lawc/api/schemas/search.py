@@ -12,6 +12,8 @@ from lawc.api.schemas.common import (
     Version,
     Work,
 )
+from lawc.api.schemas.works import KIND, PROVISION_EXTENT, PROVISION_STATE
+from lawc.vocabulary import ProvisionKind, ProvisionState
 
 
 class HitProvision(BaseModel):
@@ -20,6 +22,9 @@ class HitProvision(BaseModel):
     path: str = Field(description="Its path; read it whole at the hit's `url`.")
     number: str | None = Field(description="Its number, if it has one.")
     heading: str | None = Field(description="Its heading, if it has one.")
+    kind: ProvisionKind | None = Field(description=KIND)
+    extent: list[str] | None = Field(description=PROVISION_EXTENT)
+    state: ProvisionState | None = Field(description=PROVISION_STATE)
 
 
 class SearchHit(BaseModel):

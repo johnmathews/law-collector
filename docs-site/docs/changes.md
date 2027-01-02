@@ -16,6 +16,9 @@ provision, and records each difference as an event:
 | `renumbered` | a provision moved to another number or path. `similarity` is 1.0 when only its place changed, and lower when its text changed too |
 | `removed` | a provision is gone from the new version |
 | `withdrawn` | the source withdrew a work or a version, or Constanto took it down |
+| `state_changed` | the source marked a version as no longer current, or took that mark back. [The text stays](#5-a-text-that-is-no-longer-current) |
+
+New kinds can be added: ignore an event whose `kind` you do not know.
 
 An event a source caused by correcting a version's text in place has `correction: true`,
 and its `previous_version_id` equals its `version.id`.
@@ -24,15 +27,16 @@ and its `previous_version_id` equals its `version.id`.
 {
   "id": 42, "cursor": "YzE6NDI", "kind": "renumbered", "scope": "provision",
   "recorded_at": "2026-12-14T05:02:11Z",
-  "work": {"id": 7, "source": "nl_bwb", "jurisdiction": "NL", "type": "wet",
-           "native_id": "BWBR0001886", "url": "/v1/works/7"},
+  "work": {"id": 7, "source": "nl_bwb", "jurisdiction": "NL", "class": "legislation",
+           "type": "wet", "native_id": "BWBR0001886", "url": "/v1/works/7"},
   "version": {"id": 19, "native_id": "BWBR0001886_2027-01-01_0", "language": "nl",
-              "valid_from": "2027-01-01"},
+              "valid_from": "2027-01-01", "state": null, "state_since": null, "page_url": null},
   "previous_version_id": 12,
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
-                "previous_number": "3", "text_changed": false, "similarity": 1.0},
+                "previous_number": "3", "kind": null, "text_changed": false, "similarity": 1.0},
   "change_class": "moved",
   "correction": false,
+  "state_change": null,
   "withdrawal": null,
   "provenance": {"...": "..."}
 }
@@ -98,9 +102,13 @@ A comma inside a sentence, a capital or a single letter can change what a law sa
 - **One endpoint.** A cursor from `/v1/changes` works only on `/v1/changes`. Any other
   endpoint answers `422`.
 - **A position in the whole feed.** The same cursor works with any filters
-  (`jurisdiction`, `source`, `type`, `work`), and an event's own `cursor` resumes the
-  feed right after that event. A filtered page that matches nothing still moves your
-  cursor past the events it skipped.
+  (`jurisdiction`, `source`, `class`, `type`, `work`), and an event's own `cursor`
+  resumes the feed right after that event. A filtered page that matches nothing still
+  moves your cursor past the events it skipped.
+
+`class` keeps the events of works that are of that [class](versions.md#9-what-a-text-is-class-and-kind)
+now: `class=legislation` leaves guidance out. A document's class can change without an
+event, so a filter or a watch on a class can start or stop matching it.
 
 To catch up after an outage, keep reading from your last stored cursor until `has_more`
 is false.
@@ -115,7 +123,29 @@ Once a work is withdrawn, the feed keeps only its `withdrawn` events: one for th
 and one for each version withdrawn before it. Its earlier events are no longer served,
 so a client that reads past them later sees only the withdrawal.
 
-## 5. Other ways to see changes
+## 5. A text that is no longer current
+
+Some sources keep a text online and mark it as no longer current. Constanto keeps
+serving it, with its history, and the feed has one `state_changed` event:
+
+```json
+{
+  "kind": "state_changed", "scope": "expression",
+  "work": {"id": 8, "class": "guidance", "...": "..."},
+  "version": {"id": 31, "native_id": "2026-03-02.5c1f77ab", "state": "no_longer_current",
+              "state_since": "2027-01-11", "page_url": "https://www.example.org/guidance/page",
+              "...": "..."},
+  "state_change": {"before": null, "after": "no_longer_current"}
+}
+```
+
+- When the source takes its mark back, another event has `after: null`.
+- A document that has the mark when Constanto first reads it has only its `added` event,
+  which carries the `state`.
+- An event keeps the `state` and `state_since` of its own moment. The version itself has
+  them [as they are now](versions.md#11-a-text-that-is-no-longer-current-state).
+
+## 6. Other ways to see changes
 
 - **One law between two dates:** `GET /v1/works/<work-id>/diff?from=&to=` gives the
   structured diff with a redline. It uses the same comparison as the feed, with one

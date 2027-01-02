@@ -8,18 +8,21 @@ number: the last id seen, or for search an offset. Clients never build or parse 
 
 import base64
 import binascii
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
-from typing import NoReturn, Self
+from typing import Any, NoReturn, Self
 
 from fastapi import Request
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from lawc.api.errors import INVALID_REQUEST, ProblemError
 from lawc.api.provenance import Provenance
+from lawc.collectors.classes import class_of
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
 from lawc.db.models.missing import MissingReason
 from lawc.product import PRODUCT
+from lawc.vocabulary import DocumentClass, VersionState
 
 # --- invalid parameters ------------------------------------------------------------ #
 
@@ -116,6 +119,29 @@ def work_url(work_id: int) -> str:
     return f"/v1/works/{work_id}"
 
 
+class WithClass(BaseModel):
+    """A model with a field `class`. That word is reserved in Python, so the field is `class_`,
+    and every dump writes `class`: an answer, a webhook's body and the web app's."""
+
+    model_config = ConfigDict(
+        validate_by_name=True, validate_by_alias=True, serialize_by_alias=True
+    )
+
+
+CLASS = (
+    "What it is, whatever its source calls its type: `legislation` (acts, decrees, ministerial "
+    "regulations, treaties), `regulator_rules` (binding rules that a regulator or public body "
+    "makes), `guidance` (how an authority reads or applies the law) or `publication` (other "
+    "official documents). Null for a type without a class."
+)
+STATE = (
+    "The source's mark on the version: `no_longer_current` when the source keeps the text and "
+    "says that it is no longer current. Null without a mark."
+)
+STATE_SINCE = "The day since which the version has that state; null when the source gives none."
+PAGE_URL = "The official page of the version, for people; null when none is known."
+
+
 class Identifier(BaseModel):
     """Another identifier that names the work."""
 
@@ -123,12 +149,13 @@ class Identifier(BaseModel):
     value: str = Field(description="The identifier, exactly as the source writes it.")
 
 
-class Work(BaseModel):
+class Work(WithClass):
     """A law or a publication, independent of version and language."""
 
     id: int = Field(description=f"{PRODUCT}'s id of the work, used in every path.")
     source: str = Field(description="The key of the source it comes from (`GET /v1/sources`).")
     jurisdiction: str = Field(description="Its jurisdiction: ISO 3166-1 alpha-2, or `EU`.")
+    class_: DocumentClass | None = Field(alias="class", description=CLASS)
     type: str = Field(
         description="Its type as the source names it: `wet`, `ministeriele-regeling`, "
         "`staatsblad`, ..."
@@ -143,22 +170,24 @@ class Work(BaseModel):
     url: str = Field(description="Its document: `/v1/works/{id}`.")
 
 
-class WorkRef(BaseModel):
+class WorkRef(WithClass):
     """A work, briefly: enough to name it and find it."""
 
     id: int = Field(description=f"{PRODUCT}'s id of the work.")
     source: str = Field(description="The key of the source it comes from.")
     jurisdiction: str = Field(description="Its jurisdiction.")
+    class_: DocumentClass | None = Field(alias="class", description=CLASS)
     type: str = Field(description="Its type as the source names it.")
     native_id: str = Field(description="The source's own identifier.")
     url: str = Field(description="Its document: `/v1/works/{id}`.")
 
     @classmethod
-    def of(cls, work: db.Work, source_key: str) -> Self:
+    def of(cls, work: db.Work, config: SourceConfig) -> Self:
         return cls(
             id=work.id,
-            source=source_key,
+            source=config.key,
             jurisdiction=work.jurisdiction,
+            class_=class_of(config, work.type, work.source_metadata),
             type=work.type,
             native_id=work.native_id,
             url=work_url(work.id),
@@ -204,6 +233,17 @@ class Version(BaseModel):
         description=f"Whether the source declared the validity dates (false: {PRODUCT} "
         "inferred them)."
     )
+    extent: list[str] | None = Field(
+        description="Where it applies: codes of its source's list, which `GET /v1/sources` names. "
+        "Null when the source does not say."
+    )
+    source_changed_on: date | None = Field(
+        description="The day the source last changed it, by the source's own date; null when the "
+        "source gives none."
+    )
+    state: VersionState | None = Field(description=STATE)
+    state_since: date | None = Field(description=STATE_SINCE)
+    page_url: str | None = Field(description=PAGE_URL)
     provenance: Provenance = Field(
         description="The official source the text came from, the original file, and the "
         "licence and attribution."
@@ -224,25 +264,39 @@ class Version(BaseModel):
             gazette_ref=expression.gazette_ref,
             observed_at=utc(expression.observed_at),
             source_declared=expression.source_declared,
+            extent=expression.extent,
+            source_changed_on=expression.source_changed_on,
+            state=expression.state,
+            state_since=expression.state_since,
+            page_url=expression.page_url,
             provenance=provenance_of(expression, config),
         )
 
 
 class VersionRef(BaseModel):
-    """A version, briefly."""
+    """A version, briefly, as an event names it."""
 
     id: int = Field(description=f"{PRODUCT}'s id of the version.")
     native_id: str | None = Field(description="The source's id of the version, if any.")
     language: str = Field(description="Its language, ISO 639-1.")
     valid_from: date = Field(description="First day the version is valid.")
+    state: VersionState | None = Field(description=f"{STATE} As it was at the event.")
+    state_since: date | None = Field(description=STATE_SINCE)
+    page_url: str | None = Field(description=f"{PAGE_URL} Null for `withdrawn`.")
 
     @classmethod
-    def of(cls, expression: db.Expression) -> Self:
+    def of(cls, expression: db.Expression, event: db.ChangeEvent) -> Self:
+        """The state is from the event, not from the version: an event never changes."""
+        details: Mapping[str, Any] = event.details
+        withdrawn = event.kind is db.ChangeKind.WITHDRAWN
         return cls(
             id=expression.id,
             native_id=expression.native_id,
             language=expression.language,
             valid_from=expression.valid_from,
+            state=details.get("state"),
+            state_since=details.get("state_since"),
+            page_url=None if withdrawn else expression.page_url,
         )
 
 

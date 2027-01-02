@@ -63,6 +63,13 @@ class JurisdictionList(BaseModel):
     data: list[Jurisdiction]
 
 
+class Extent(BaseModel):
+    """A part of the country that a source's texts can apply to."""
+
+    code: str = Field(description="Its code, as `extent` gives it: ISO 3166-2 where one exists.")
+    name: str = Field(description="Its name.")
+
+
 class SourceInfo(BaseModel):
     """A source, and the terms its data is published under."""
 
@@ -73,6 +80,10 @@ class SourceInfo(BaseModel):
     enabled: bool = Field(
         description=f"Whether {PRODUCT} collects from it on a schedule. A disabled source "
         "keeps the data collected before."
+    )
+    extents: list[Extent] = Field(
+        description="The parts of the country it gives as `extent`, and the values of the filter "
+        "`extent`. Empty for a source that does not say where a text applies."
     )
     licence: Licence = Field(description="The licence the source publishes under.")
     attribution: str = Field(
@@ -89,6 +100,7 @@ class SourceInfo(BaseModel):
             jurisdiction=config.jurisdiction,
             description=config.description,
             enabled=config.enabled,
+            extents=[Extent(code=code, name=name) for code, name in config.extents.items()],
             licence=Licence.of(config),
             attribution=config.licence.attribution,
             status_url=f"/v1/sources/{config.key}/status",

@@ -13,6 +13,20 @@ from lawc.api.schemas.common import (
     Version,
     Work,
 )
+from lawc.vocabulary import ProvisionKind, ProvisionState
+
+KIND = (
+    "What the provision is, where one document mixes them: `rule`, `guidance`, "
+    "`evidential_provision` or `other`. Null when the class of the document says it."
+)
+PROVISION_EXTENT = (
+    "Where the provision applies, when its source says so for this provision: codes as in the "
+    "version's `extent`. Null when the version's extent applies."
+)
+PROVISION_STATE = (
+    "The source's mark on the provision: `not_in_force` when it is in the text and not in force "
+    "on that day. Null without a mark."
+)
 
 
 class Provision(BaseModel):
@@ -33,6 +47,13 @@ class Provision(BaseModel):
         description="The act that deleted it, by its number in the source (`32025D1096`), when "
         "the source says so. `text` then says that it is deleted, and by which act."
     )
+    kind: ProvisionKind | None = Field(description=KIND)
+    extent: list[str] | None = Field(description=PROVISION_EXTENT)
+    source_changed_on: date | None = Field(
+        description="The day the source last changed this provision, by the source's own date; "
+        "null when the source gives none for it."
+    )
+    state: ProvisionState | None = Field(description=PROVISION_STATE)
 
 
 class WorkDocument(BaseModel):

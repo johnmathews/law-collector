@@ -1,6 +1,6 @@
 # Watches and signed webhooks
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the webhook tests against Postgres 17](#9-verification); [a source that only keeps copies](../tests/api/test_api_copied_sources.py); [the payload's `change_class`](../tests/webhooks/test_dispatch.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the webhook tests against Postgres 17](#9-verification), with [the class filter and `state_changed`](../tests/webhooks/test_dispatch.py)); 2027-01-01 ([a source that only keeps copies](../tests/api/test_api_copied_sources.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -15,8 +15,8 @@
 
 ## 1. In one paragraph
 
-A **watch** is a client's subscription: a URL plus filters (jurisdiction, source, work
-type, work ids), owned by the API key that created it. Once a minute the worker's
+A **watch** is a client's subscription: a URL plus filters (jurisdiction, source, class,
+work type, work ids), owned by the API key that created it. Once a minute the worker's
 **dispatcher** reads the change events published since its stored cursor, matches them
 to active watches and writes one **delivery** per (watch, event). A **delivery job**
 POSTs the event to the watch's URL, signed with law-collector's ed25519 key. A delivery
@@ -53,7 +53,8 @@ The body of `POST /v1/watches`:
 
 ```json
 {"url": "https://hooks.example.com/law", "description": "rent law",
- "jurisdiction": "NL", "source": null, "type": "wet", "work_ids": [7, 12]}
+ "jurisdiction": "NL", "source": null, "class": "legislation", "type": "wet",
+ "work_ids": [7, 12]}
 ```
 
 | Field | Rule |
@@ -61,6 +62,7 @@ The body of `POST /v1/watches`:
 | `url` | required. `https://`, at most 2,048 characters, no user name or password, no `#fragment`. Its host must be a public name or address (section 6), a valid DNS name: labels of 1 to 63 characters, 253 in all. An internationalised name (`müller.de`) is fine. `http://` is accepted only where `LAWC_ENV=local` is set explicitly |
 | `description` | optional, at most 200 characters; for the client's own use |
 | `jurisdiction`, `source`, `type` | optional, as in the change feed ([API §7.6](api.md#76-the-change-feed-get-v1changes)): a jurisdiction or source law-collector covers, and a work type as the source names it |
+| `class` | optional: `legislation`, `regulator_rules`, `guidance` or `publication` ([API §7.2](api.md#72-conventions-of-the-law-endpoints)). The class is worked out from the work and `source.toml` when the dispatcher reads the event, so a document's class can change without an event, and a watch on a class then starts or stops matching it |
 | `work_ids` | optional, 1 to 100 work ids (`GET /v1/resolve` finds them); each must be a work law-collector serves |
 
 Filters combine with AND; a watch without filters gets every event. Each rejected
@@ -72,8 +74,8 @@ A watch object:
 
 ```json
 {"id": 3, "url": "https://hooks.example.com/law", "description": "rent law",
- "jurisdiction": "NL", "source": null, "type": "wet", "work_ids": [7, 12],
- "status": "active", "disabled_at": null, "disabled_reason": null,
+ "jurisdiction": "NL", "source": null, "class": "legislation", "type": "wet",
+ "work_ids": [7, 12], "status": "active", "disabled_at": null, "disabled_reason": null,
  "consecutive_failures": 0, "paused_until": null,
  "created_at": "2026-12-14T17:00:00Z", "last_delivered_at": null,
  "starts_after": "YzE6NDI",
@@ -224,7 +226,8 @@ webhook-signature: v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5...
   an id twice has seen the event before. Delivery is at least once.
 - **`webhook-timestamp`** is set per attempt (Unix seconds), as the spec requires.
 - **The body** is compact JSON: `type` is `change.` plus the event's kind (`added`,
-  `modified`, `removed`, `renumbered`, `withdrawn`), `timestamp` when the event was
+  `modified`, `removed`, `renumbered`, `withdrawn`, `state_changed`; new kinds can be added, and a
+  receiver ignores one it does not know), `timestamp` when the event was
   published, `watch_id`, and `data`, the change feed's event object
   ([API §7.6](api.md#76-the-change-feed-get-v1changes)), `change_class` included. Its `cursor`
   resumes the feed right after the event.

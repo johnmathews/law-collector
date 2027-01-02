@@ -34,6 +34,8 @@ from lawc.api.app import GUIDES_CSP, GUIDES_DIR, create_app
 from lawc.api.landing.coverage import FIGURES, number, portals_chart
 from lawc.collectors.registry import Registry, load_source_package
 from lawc.config import Settings
+from lawc.db.models import ChangeKind
+from lawc.vocabulary import DocumentClass, ProvisionKind, ProvisionState, VersionState
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE_SOURCE = ROOT / "docs-site"
@@ -615,6 +617,42 @@ def test_the_webhooks_guide_shows_the_sample_from_its_file(site: Path) -> None:
 
 def _client(guides_dir: Path) -> TestClient:
     return TestClient(create_app(Settings(_env_file=None), guides_dir=guides_dir))
+
+
+@pytest.mark.parametrize(
+    ("page", "words"),
+    [
+        ("docs-site/docs/changes.md", [*ChangeKind]),
+        ("docs-site/docs/webhooks.md", [*ChangeKind, *DocumentClass]),
+        ("docs-site/docs/versions.md", [*DocumentClass, *ProvisionKind, *VersionState]),
+        ("docs-site/docs/versions.md", [*ProvisionState]),
+        ("docs/api.md", [*ChangeKind, *DocumentClass, *ProvisionKind, *VersionState]),
+        ("docs/webhooks.md", [*ChangeKind, *DocumentClass]),
+    ],
+)
+def test_the_guides_name_every_value_a_client_can_meet(page: str, words: list[str]) -> None:
+    text = (ROOT / page).read_text("utf-8")
+    assert [word for word in words if f"`{word}`" not in text] == []
+
+
+def test_the_guides_say_what_to_do_with_a_new_kind_and_that_a_class_can_change() -> None:
+    changes, webhooks = (
+        " ".join((ROOT / "docs-site" / "docs" / page).read_text("utf-8").split())
+        for page in ("changes.md", "webhooks.md")
+    )
+    for text in (changes, webhooks):
+        assert "New kinds can be added" in text
+        assert "can start or stop matching it" in text
+
+
+def test_the_guide_has_the_three_sentences_about_a_source_with_only_its_current_text() -> None:
+    """As the accepted note has them (docs/specs/270101-law-rules-and-guidance.md, answer 4)."""
+    said = (
+        "This source publishes its current text. `valid_from` is the day Constanto first read "
+        "this version. `source_changed_on` is the day the source last changed it."
+    )
+    for page in ("docs-site/docs/versions.md", "docs/api.md"):
+        assert said in " ".join((ROOT / page).read_text("utf-8").split()), page
 
 
 def test_the_api_serves_the_guides(site: Path) -> None:
