@@ -92,7 +92,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scope == 'code'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # GitHub gives two kinds of machine, and the slower one takes up to 15 minutes (2027-01-02:
+    # 7.4 to 9.3 minutes of pytest on the one, 8.3 to 14.1 on the other).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -143,7 +145,7 @@ jobs:
           LAWC_REQUIRE_STACK: "1"
           LAWC_TEST_RUNNER_IMAGE: lawc-ci-agent-runner:${{ github.sha }}
           LAWC_TEST_PROXY_IMAGE: lawc-ci-egress-proxy:${{ github.sha }}
-        run: make test
+        run: make test PYTEST_ARGS=--durations=25
       - name: Stack logs on failure
         if: failure()
         run: docker compose logs --no-color postgres garage garage-init
