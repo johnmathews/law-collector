@@ -1000,7 +1000,8 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
   that a parser fix would change needs another way. Aliases are not compared.
 - **A version with a number of ours**, `<id>~2` ([pipeline §3](pipeline.md#3-publishing-a-staged-document)): name it as it
   is published. Its collector and its stored metadata know it under the source's own id. Its dates are ours, so they are
-  kept and are not counted as a difference.
+  kept and are not counted as a difference. The second reading writes its row under the source's id too, and publishing
+  puts the published one in it.
 - **No `state_changed`.** A correction keeps the state of the version.
 - **The metadata.** The parser needs the source's metadata of the work, and the published rows
   hold only a part of it. The source's last answer to each question is stored, so each document

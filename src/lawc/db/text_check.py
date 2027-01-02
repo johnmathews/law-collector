@@ -5,7 +5,7 @@ live: a text that was taken out of the collection has none. Rows of a held run w
 One document can have rows of several runs; they are counted once and settled together.
 """
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import batched
@@ -160,6 +160,11 @@ async def record_findings(
                 where=_how_bad(new.state) > _how_bad(TextCheck.state),
             )
         )
+    return await _settle_as_before(session, source_id, run_id)
+
+
+async def _settle_as_before(session: AsyncSession, source_id: int, run_id: int) -> int:
+    """Settle the rows of a run for which a person's earlier word counts; returns how many."""
     before = aliased(TextCheck)
     settled = await session.scalars(
         update(TextCheck)
@@ -179,6 +184,40 @@ async def record_findings(
         .execution_options(synchronize_session=False)
     )
     return len(set(settled))
+
+
+async def name_as_published(
+    session: AsyncSession, source_id: int, run_id: int, names: Mapping[tuple[str, str], str]
+) -> None:
+    """A run compares a text before it is published, and writes it down under the id that the
+    source gives it. Where publishing gave the version an id of its own, its row gets that one: a
+    later look has to find this text, and not an earlier version with the same content. `names`
+    has the published id for each (id of the source, file)."""
+    rows = await session.execute(
+        select(TextCheck.id, TextCheck.native_id, TextCheck.raw_sha256).where(
+            TextCheck.run_id == run_id, TextCheck.native_id.in_({own for own, _ in names})
+        )
+    )
+    found = {row.id: names.get((row.native_id, row.raw_sha256)) for row in rows.all()}
+    for row_id, published in found.items():
+        if published is not None:
+            await session.execute(
+                update(TextCheck).where(TextCheck.id == row_id).values(native_id=published)
+            )
+    await _settle_as_before(session, source_id, run_id)
+
+
+def name_unsaved(stats: dict[str, Any], names: Mapping[tuple[str, str], str]) -> dict[str, Any]:
+    """A run's `stats` in which the findings that it could not write down (`unsaved`) have the
+    published ids too."""
+    second = stats.get("second_reading") or {}
+    if not second.get("unsaved"):
+        return stats
+    waiting = {
+        names.get((own, sha256), own): [sha256, state]
+        for own, (sha256, state) in second["unsaved"].items()
+    }
+    return {**stats, "second_reading": {**second, "unsaved": waiting}}
 
 
 def is_open() -> ColumnElement[bool]:
@@ -496,6 +535,8 @@ __all__ = [
     "count_open",
     "count_unread",
     "is_open",
+    "name_as_published",
+    "name_unsaved",
     "note_checked",
     "open_rows",
     "open_texts",

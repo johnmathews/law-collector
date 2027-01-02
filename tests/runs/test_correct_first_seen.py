@@ -162,16 +162,18 @@ async def test_a_correction_that_waited_does_not_open_an_ended_version_again(
     toy_api: "ToyApi",
     no_network: "NoNetwork",
 ) -> None:
-    """It was read before Y was published, and it holds the dates of that time."""
+    """It was read before Y was published, and it holds the dates of that time. Only its text
+    counts."""
     await read(run_env, pages, toy_api, 1, "X")
     run_id = await correct(run_env, pages, no_network, "X")
+    pages.collector_class.misreads = True  # type: ignore[attr-defined]
     await read(run_env, pages, toy_api, 3, "Y")
     before = await published(run_env)
-    assert before["X"][:2] == (1, 3)
+    assert before["X"] == (1, 3, ["XX-N"], f"{TEXTS['X']} [misread]")
 
     await release_run(run_env.session_factory, run_id)
 
-    assert await published(run_env) == before
+    assert await published(run_env) == before | {"X": (1, 3, ["XX-N"], TEXTS["X"])}
 
 
 async def test_an_id_of_the_source_with_our_mark_in_it_is_its_own(

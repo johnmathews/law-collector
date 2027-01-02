@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -182,6 +183,32 @@ def test_0018_holds_up_a_reader_for_half_a_second_at_most(
     for job in (*writers, reading):
         job.result(timeout=20)
     assert 0.05 < max(waited) < 0.75  # half a second, and what a busy machine adds
+
+
+@pytest.mark.parametrize("superuser", [True, False])
+def test_0018_can_end_an_autovacuum(
+    engine: Engine, config: Config, caplog: pytest.LogCaptureFixture, superuser: bool
+) -> None:
+    """Postgres ends one only for a session that waited `deadlock_timeout`, a second by default,
+    and each try here is shorter. Only a superuser may set it: another role goes on without it, and
+    is told. The transaction is rolled back, and the role with it."""
+    command.upgrade(config, "0016")
+    caplog.set_level("INFO", logger="alembic")
+    config.attributes["configure_logging"] = False
+    with engine.connect() as connection:
+        default = connection.scalar(text("SHOW deadlock_timeout"))
+        if not superuser:
+            role = f"lawc_test_{uuid.uuid4().hex[:12]}"
+            write(connection, f"CREATE ROLE {role}", f"GRANT ALL ON SCHEMA public TO {role}")
+            for table in (*TABLES, "alembic_version"):
+                write(connection, f"ALTER TABLE {table} OWNER TO {role}")
+            write(connection, f"SET LOCAL ROLE {role}")
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0018")
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0018"
+        setting = connection.scalar(text("SHOW deadlock_timeout"))
+    told = [line for line in caplog.messages if "deadlock_timeout" in line]
+    assert (setting, len(told)) == (("50ms", 0) if superuser else (default, 1))
 
 
 # --- when it gives up -------------------------------------------------------------------------- #

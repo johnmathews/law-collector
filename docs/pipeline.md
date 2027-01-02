@@ -374,14 +374,21 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   Publishing dates its versions. A version starts on the day on which it was first read, and keeps
   that start. A new one ends every earlier version of the language that is still open then.
   Two versions of one day are both open until a version of a later day ends them; reads give the one
-  observed last. A copy that is published late gets its end as well: the start of the next version.
+  observed last. A copy that is published late gets its end as well: the start of the next version. It is then
+  history without an event, also when its run waited and no later version was public on the day of that run.
   - **A text that comes back is a new version.** The source gives A, B and A again. The second A has
     the id of the first, so publishing adds a number: `<id>~2`, then `~3`. The feed tells it as
     a change from B. A reading belongs to the version of its own time, found by `observed_at` and
     `retrieved_at`, never by its id alone.
   - **An outdated copy is `stale`**: one from between two readings of a single version, and one with the text
     of the version that follows it.
-  - **A text that was taken down stays down.** It is `skipped_withdrawn` and gets no number.
+  - **A text that was taken down stays down.** It is `skipped_withdrawn` and gets no number. When the source
+    goes back to it, the version before it ends on that day, and nothing is in force until the source shows
+    another text. That one is a new version, also with a text that was there before.
+  - **A text that the source withdrew and shows again** is a new version too (`<id>~2`), with an `added` event.
+    A version of a source with its own dates stays hidden then, until the whole document is withdrawn and returns.
+  - **The run of a version is the last one that read it.** A run that only ends it does not count as one. So a
+    correction that waited still applies, and it keeps the end that the version has by now.
 - **Metadata in place.** Dates (a `valid_to` the source closed later, W7), title,
   provenance and `run_id` are updated on the existing row. `observed_at` keeps the
   first observation, and `retrieved_at` the latest: a byte-identical copy moves it on,
@@ -757,7 +764,10 @@ publishes (W26) on 2026-12-16:
   versions of one run in all six staged orders; a whole source that is marked at once is held; each other
   field is written without an event
 - a source with only its current text (section 3, 2027-01-02, `test_apply_first_seen.py`): starts and ends; A, B and A on one
-  day, in one run, and seven times over; an id of the source that ends in `.2`; late and outdated copies; takedowns and restores
+  day, in one run, and seven times over; an id of the source that ends in `.2`; late and outdated copies; takedowns and
+  restores; a held version and a correction that are released after a later version
+- the sources of before W10 (2027-01-02, `test_published_as_before.py`): twelve golden documents through nine steps, from a
+  first publish to a released run, give the events, versions and counts that the release before W10 gave
 
 - the first batch of a new source (section 2.2, 2027-01-01): what counts, a run over the limit held and refused by
   `lawc release`, a run judged before another published, two publishes at once, a publish and a release that died, a

@@ -6,7 +6,7 @@ and not which version it belongs to: a text that comes back (A, B, A) is a new v
 gets a number, `A~2`. The time of the reading tells the two apart (`version_of`)."""
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import Row
@@ -14,8 +14,15 @@ from sqlalchemy import Row
 from lawc.collectors.base import AGAIN, NormalizedExpression
 from lawc.db.models import Expression
 
-type Seen = Row[int, str | None, datetime, datetime, *tuple[Any, ...]]
-SEEN = (Expression.id, Expression.native_id, Expression.observed_at, Expression.retrieved_at)
+type Seen = Row[int, str | None, datetime, datetime, date, date | None, *tuple[Any, ...]]
+SEEN = (
+    Expression.id,
+    Expression.native_id,
+    Expression.observed_at,
+    Expression.retrieved_at,
+    Expression.valid_from,
+    Expression.valid_to,
+)
 """What `version_of` needs first of each version."""
 OURS = ("native_id", "valid_from", "valid_to")
 """The fields of such a version that publishing sets. The reader does not know them."""
@@ -45,10 +52,17 @@ def version_of(versions: Sequence[Seen], expression: NormalizedExpression) -> Se
     when it is a new one.
 
     A reading can be published late. It then belongs to the version of its own time, or it is an
-    outdated copy of the version that came after it or that was there before and after it."""
+    outdated copy of the version that came after it or that was there before and after it.
+
+    A version can have ended with none after it: the source then showed a text that was taken
+    down. What it shows after that is new, also when it is the same text again."""
     at = expression.retrieved_at
     before = next((row for row in reversed(versions) if row.observed_at <= at), None)
     after = next((row for row in versions if row.observed_at > at), None)
+    day = expression.valid_from
+    gap = after is None or after.valid_from > day  # no version starts where `before` ended
+    if before is not None and gap and before.valid_to is not None and before.valid_to <= day:
+        before = None
     if before is not None and (
         has_content(before.native_id, expression.native_id) or before.retrieved_at > at
     ):

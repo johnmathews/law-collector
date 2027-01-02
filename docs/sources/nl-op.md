@@ -291,7 +291,7 @@ and `<staatsbl>` (below). One more is named and refused: an editing-tool export,
 | Field | From |
 | --- | --- |
 | `native_id` | the identifier (`DC.identifier`, which must match the reference) |
-| `type` | the collection: `staatsblad`, `staatscourant`, `tractatenblad`, `kamerstuk`, `handelingen`, `aanhangsel` or `kamervragen`. Its [class](../collectors.md#23-classes-extents-and-kinds-of-provisions) for clients is `legislation` for the Staatsblad, the Tractatenblad and a Staatscourant item whose `OVERHEIDop.Rubriek` says that it is generally binding, and `publication` for the rest |
+| `type` | the collection: `staatsblad`, `staatscourant`, `tractatenblad`, `kamerstuk`, `handelingen`, `aanhangsel` or `kamervragen`. Its [class](../collectors.md#23-classes-extents-and-kinds-of-provisions) for clients is `legislation` for the Staatsblad, the Tractatenblad and a Staatscourant item whose `OVERHEIDop.Rubriek` says that it is generally binding, and `publication` for the rest. An item that names no rubriek is `publication`, also when it is an older by-law |
 | aliases | `op:<identifier>`; for a Kamerstuk also `kamerstuk:<dossier>-<number>` (`kamerstuk:21501-02-3517`) |
 | `metadata` | `collection`, `publication_name`, `document_types` (each `DC.type` by scheme, such as `OVERHEIDop.KamerstukTypen: Motie`), and where present `dossier`, `dossier_title`, `vraagnummer`, `vergaderjaar`, `verdragnummer`, `requires` |
 

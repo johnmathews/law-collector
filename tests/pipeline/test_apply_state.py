@@ -159,6 +159,57 @@ async def test_a_mark_that_only_our_reader_found_is_not_told(harness: "PipelineH
     assert (outcome.changes.new_versions, outcome.events) == (1, 0)
 
 
+@pytest.mark.parametrize("version", ["A@1", "A@2"])
+async def test_a_mark_and_a_text_that_only_our_reader_found(
+    harness: "PipelineHarness", version: str
+) -> None:
+    """The file is the one that we had. The text is told as a correction or a change, and the mark
+    not: the source did not set it meanwhile."""
+    raw, document = harness.document("A", version="A@1", articles=(ART1,))
+    await harness.publish_items((raw, document))
+    start = await last(harness)
+    (only,) = document.provisions
+    read = document.model_copy(
+        update={
+            "provisions": (only.model_copy(update={"text": "Deze wet geldt overal."}),),
+            "expression": document.expression.model_copy(
+                update={"state": MARKED, "native_id": version, "retrieved_at": later(1)}
+            ),
+        }
+    )
+    await harness.publish_items((raw, read))
+    assert [event.kind for event in await harness.events(start)] == [ChangeKind.MODIFIED]
+    assert (await versions(harness))[version].state is MARKED
+
+    # Read once more, it is the same; and the source's next file with the mark tells nothing new.
+    start = await last(harness)
+    assert (await harness.publish_items((raw, read))).changes.unchanged == 1
+    text = ("1", "Toepassing", "Deze wet geldt overal.")
+    newer = harness.document("A", version=version, articles=(text,), retrieved_at=later(2), **MARK)
+    assert (await harness.publish_items(newer)).changes.metadata_updates == 1
+    assert await harness.events(start) == []
+
+
+async def test_a_mark_in_the_same_file_when_the_version_before_is_read_again(
+    harness: "PipelineHarness",
+) -> None:
+    """Today's reader finds the mark and the text in the file of the version before as well."""
+    harness.reads_again = True
+    raw, document = harness.document("A", version="A@1", articles=(ART1,))
+    await harness.publish_items((raw, document))
+    start = await last(harness)
+    (only,) = document.provisions
+    better = only.model_copy(update={"text": "Deze wet geldt overal."})
+    harness.reads = (better,)
+    found = {"state": MARKED, "native_id": "A@2", "retrieved_at": later(1)}
+    expression = document.expression.model_copy(update=found)
+    new = document.model_copy(update={"provisions": (better,), "expression": expression})
+    await harness.publish_items((raw, new))
+    assert [(event.kind, event.details["correction"]) for event in await harness.events(start)] == [
+        (ChangeKind.MODIFIED, True)
+    ]
+
+
 async def test_a_first_version_with_a_mark_sends_only_added(harness: "PipelineHarness") -> None:
     outcome = await harness.publish_items(
         harness.document("A", **MARK), harness.document("A", version="A@fr", language="fr", **MARK)

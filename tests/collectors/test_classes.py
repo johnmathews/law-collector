@@ -81,11 +81,15 @@ def _golden(source: RegisteredSource, name: str) -> tuple[str, Mapping[str, Any]
     return work.type, work.metadata
 
 
-def _recorded_oj_act(cellar_id: str) -> tuple[str, Mapping[str, Any]]:
-    """The same of an act in CELLAR's recorded answer: no golden file is an Official Journal act
-    of sector 3."""
+DIRECTIVE = "dc3cfdf8-778e-11ee-99ba-01aa75ed71a1"  # Directive (EU) 2023/2413
+
+
+def _recorded_oj_act(cellar_id: str, *without: str) -> tuple[str, Mapping[str, Any]]:
+    """The same of an act in CELLAR's recorded answer, from which some fields can be left out: no
+    golden file is an Official Journal act of sector 3."""
     rows = eu_cellar_sparql.parse_select((RECORDED / OJ_ACTS).read_bytes())
-    metadata = eu_cellar_sparql.group_metadata(rows)[cellar_id]
+    answer = eu_cellar_sparql.group_metadata(rows)[cellar_id]
+    metadata = {name: values for name, values in answer.items() if name not in without}
     cls = classify(cellar_id, metadata).cls
     assert cls is not None
     return cls, _work_metadata(cls, metadata)
@@ -96,15 +100,24 @@ def test_the_labels_of_real_documents_decide_their_class() -> None:
     type is `otherwise`."""
     registry = Registry.discover()
     op, cellar = registry.get("nl_op"), registry.get("eu_cellar")
-    directive = "dc3cfdf8-778e-11ee-99ba-01aa75ed71a1"  # Directive (EU) 2023/2413
     for source, work_type, (found_type, metadata), expected in (
         (op, "staatscourant", _golden(op, "stcrt_stop_regeling"), LEGISLATION),
         (op, "staatscourant", _golden(op, "stcrt_insolventies"), PUBLICATION),
-        (cellar, "official-journal-act", _recorded_oj_act(directive), LEGISLATION),
+        (cellar, "official-journal-act", _recorded_oj_act(DIRECTIVE), LEGISLATION),
         (cellar, "official-journal-act", _golden(cellar, "oj_c_notice_en"), PUBLICATION),
     ):
         assert found_type == work_type
         assert class_of(source.config, work_type, metadata) is expected, (source.key, expected)
+
+
+def test_a_directive_without_its_sector_is_legislation() -> None:
+    """The CELEX number 32023L2413 begins with the sector."""
+    config = Registry.discover().get("eu_cellar").config
+    work_type, metadata = _recorded_oj_act(DIRECTIVE, "sector")
+    assert metadata == _recorded_oj_act(DIRECTIVE)[1]
+    assert class_of(config, work_type, metadata) is LEGISLATION
+    # Without both nothing says what it is.
+    assert "sector" not in _recorded_oj_act(DIRECTIVE, "sector", "celex")[1]
 
 
 def _source(key: str, toy: RegisteredSource, **classes: Any) -> RegisteredSource:

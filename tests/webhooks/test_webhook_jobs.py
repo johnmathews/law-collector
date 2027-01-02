@@ -139,13 +139,16 @@ async def test_at_most_one_job_waits_per_delivery(app: RunApp) -> None:
 
 
 async def _let_time_pass(database_url: str) -> None:
-    """As if the retry's wait were over: every waiting job and pending delivery due now."""
+    """As if the retry's wait were over: every waiting job and pending delivery is due. One second
+    ago, as the clock of the database can run ahead of this machine's, which the sender reads."""
     async with await psycopg.AsyncConnection.connect(conninfo_from_url(database_url)) as conn:
         await conn.execute(
-            "UPDATE procrastinate_jobs SET scheduled_at = now() WHERE status = 'todo'"
+            "UPDATE procrastinate_jobs SET scheduled_at = now() - interval '1 second' "
+            "WHERE status = 'todo'"
         )
         await conn.execute(
-            "UPDATE webhook_delivery SET next_attempt_at = now() WHERE status = 'pending'"
+            "UPDATE webhook_delivery SET next_attempt_at = now() - interval '1 second' "
+            "WHERE status = 'pending'"
         )
 
 

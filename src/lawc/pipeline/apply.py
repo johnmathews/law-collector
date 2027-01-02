@@ -253,6 +253,8 @@ class Applier:
         self.run = run
         self.changes = changes
         self.events: list[PendingEvent] = []
+        # The id of each version that publishing named, by the source's own id and the file.
+        self.published_as: dict[tuple[str, str], str] = {}
         self._fresh: dict[int, _Fresh] = {}
         self._created: set[int] = set()  # the expressions this run inserted
         self._created_in: set[tuple[int, str]] = set()  # and their (work, language)
@@ -344,17 +346,48 @@ class Applier:
         end = await self.session.scalar(
             select(func.min(Expression.valid_from)).where(*here, Expression.valid_from > start)
         )
-        # With the run: a correction that was read before this must not open them again.
+        await self._end_before(work_id, expression)
+        return {"native_id": next_id(str(expression.native_id), taken), "valid_to": end}
+
+    def _note_name(
+        self, normalized: NormalizedExpression, raw_sha256: str, version: Expression
+    ) -> None:
+        if normalized.first_seen and version.native_id != normalized.native_id:
+            own = str(normalized.native_id)
+            self.published_as[own, raw_sha256] = str(version.native_id)
+
+    async def _end_before(
+        self, work_id: int, expression: NormalizedExpression, *, read: int | None = None
+    ) -> None:
+        """End each earlier version on the day of this reading, but not the one that was `read`:
+        the source shows another text. Their `run_id` stays, as this run did not read them."""
+        start = expression.valid_from
         await self.session.execute(
             update(Expression)
             .where(
-                *here,
+                Expression.work_id == work_id,
+                Expression.language == expression.language,
                 Expression.valid_from < start,
+                Expression.id.is_distinct_from(read),
                 or_(Expression.valid_to.is_(None), Expression.valid_to > start),
             )
-            .values(valid_to=start, run_id=self.run.id)
+            .values(valid_to=start)
         )
-        return {"native_id": next_id(str(expression.native_id), taken), "valid_to": end}
+
+    async def _came_back(
+        self, work: Work, existing: Expression, expression: NormalizedExpression
+    ) -> bool:
+        """Whether the source withdrew this version and shows its text again since. That is a new
+        version, and the old one stays withdrawn."""
+        withdrawn = await self.session.scalar(
+            select(Tombstone).where(
+                Tombstone.expression_id == existing.id,
+                Tombstone.reason == TombstoneReason.SOURCE_WITHDRAWN,
+            )
+        )
+        if withdrawn is None:
+            return False
+        return expression.retrieved_at > await self._withdrawn_since(withdrawn, work.native_id)
 
     async def _predecessor(
         self, work_id: int, expression: NormalizedExpression
@@ -392,16 +425,17 @@ class Applier:
     async def _superseded_in_force(self, work_id: int, expression: NormalizedExpression) -> bool:
         """Whether a visible expression in the language starts after this one and is in
         force on the run's date. Versions this run inserted do not count: applied by
-        start date, they would come after this one."""
-        later = await self.session.scalars(
-            select(Expression.id).where(
-                Expression.work_id == work_id,
-                Expression.language == expression.language,
-                Expression.valid_from > expression.valid_from,
-                Expression.valid_from <= await self._run_date(),
-                expression_not_tombstoned(Expression.id),
-            )
+        start date, they would come after this one. A `first_seen` version starts when it is
+        read, so a later one is public already, whatever the date of a run that waited."""
+        query = select(Expression.id).where(
+            Expression.work_id == work_id,
+            Expression.language == expression.language,
+            Expression.valid_from > expression.valid_from,
+            expression_not_tombstoned(Expression.id),
         )
+        if not expression.first_seen:
+            query = query.where(Expression.valid_from <= await self._run_date())
+        later = await self.session.scalars(query)
         return any(found not in self._created for found in later)
 
     async def _base_of(self, later: Expression) -> int | None:
@@ -533,6 +567,11 @@ class Applier:
         items = provision_items(document)
         start = len(self.events)
         existing = None if new_work else await self._find_expression(work.id, document.expression)
+        seen = document.expression
+        if existing is not None and seen.first_seen and await self._came_back(work, existing, seen):
+            existing = None
+        if existing is not None:
+            self._note_name(seen, entry.raw_sha256, existing)
         if existing is None:
             applied = await self._new_expression(entry, work.id, items, new_work=new_work)
         elif await self._existing_expression(entry, existing, items):
@@ -627,6 +666,7 @@ class Applier:
         )
         self.session.add(expression)
         await self.session.flush()
+        self._note_name(normalized, entry.raw_sha256, expression)
         self._created.add(expression.id)
         self._created_in.add((work_id, expression.language))
 
@@ -794,6 +834,8 @@ class Applier:
         normalized = entry.document.expression
         if await self._expression_tombstoned(existing.id):
             self.changes.skipped_withdrawn += 1
+            if normalized.first_seen:  # nobody sees the text, but the one before it has ended
+                await self._end_before(existing.work_id, normalized, read=existing.id)
             return False
         # A correction (`lawc.runs.correct`) has the retrieval time of the copy it read again,
         # so only the run tells that another run has written the document since.
@@ -805,6 +847,8 @@ class Applier:
         fields = _expression_fields(normalized, entry.raw_sha256)
         if normalized.first_seen:  # our own id and dates, set when the version was first read
             fields |= {name: getattr(existing, name) for name in OURS}
+        if CORRECTS in self.run.stats:  # the version can have ended since the run read it
+            fields["valid_to"] = existing.valid_to
         before, same_file = existing.state, existing.raw_sha256 == entry.raw_sha256
         # The retrieval time belongs to the file, like its hash: a text that stays keeps it, so
         # a newer text is still newer than ours, whenever it comes.

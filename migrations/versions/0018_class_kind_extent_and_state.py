@@ -20,7 +20,14 @@ The locks are short, but they shut out every reader, and one that waits holds up
 behind it. So all four are taken together, and again after a pause when somebody reads or writes
 for longer. Each is waited for an eighth of a second, so a try holds up a request for half a second
 at most. That is less than Postgres waits before it looks for a deadlock, so it is the migration
-that gives way and never a request. After two to three minutes it gives up with an error, and
+that gives way and never a request.
+
+An autovacuum holds a lock too, and for hours on a large table. Postgres ends it for a session that
+waits, but only after `deadlock_timeout`: a second by default, which no try here lasts. So it is
+50 ms in this transaction. Only a superuser may set it. Another role goes on without it and says so
+in the output: it gets the locks once no autovacuum has one of the tables.
+
+After two to three minutes it gives up with an error, and
 nothing has changed.
 
 The image before this one runs on the new schema. Downgrade drops the columns and what is in them.
@@ -28,16 +35,19 @@ The image before this one runs on the new schema. Downgrade drops the columns an
 read them, so go back only while there is none.
 """
 
+import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0018"
 down_revision: str | None = "0016"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+log = logging.getLogger("alembic.runtime.migration")
 
 OLD_KINDS = ("added", "modified", "removed", "renumbered", "withdrawn")
 CHECKS = {
@@ -50,6 +60,11 @@ CHECKS = {
 TAKE_THE_LOCKS = """
 DO $$
 BEGIN
+    BEGIN
+        SET LOCAL deadlock_timeout = '50ms';  -- an autovacuum gives way after this wait
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;  -- _take_the_locks says so
+    END;
     SET LOCAL lock_timeout = '125ms';  -- for each of the four tables
     FOR attempt IN 1..120 LOOP
         BEGIN
@@ -67,6 +82,14 @@ $$
 """
 
 
+def _take_the_locks() -> None:
+    op.execute(TAKE_THE_LOCKS)
+    if not context.is_offline_mode():
+        waits = op.get_bind().scalar(sa.text("SHOW deadlock_timeout"))
+        if waits != "50ms":
+            log.info("no right to set deadlock_timeout (%s): an autovacuum is not ended", waits)
+
+
 def _check(table: str, column: str, values: Sequence[str]) -> None:
     allowed = ", ".join(f"'{value}'" for value in values)
     op.execute(
@@ -76,7 +99,7 @@ def _check(table: str, column: str, values: Sequence[str]) -> None:
 
 
 def upgrade() -> None:
-    op.execute(TAKE_THE_LOCKS)
+    _take_the_locks()
     op.add_column("expression", sa.Column("extent", postgresql.ARRAY(sa.Text())))
     op.add_column("expression", sa.Column("source_changed_on", sa.Date()))
     op.add_column("expression", sa.Column("state", sa.String(32)))
@@ -98,7 +121,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(TAKE_THE_LOCKS)
+    _take_the_locks()
     op.execute("ALTER TABLE change_event DROP CONSTRAINT ck_change_event_kind")
     _check("change_event", "kind", OLD_KINDS)
     op.drop_column("watch", "work_class")

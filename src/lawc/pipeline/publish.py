@@ -61,7 +61,8 @@ from lawc.db.models import (
     TombstoneReason,
     Work,
 )
-from lawc.pipeline.apply import Applier, ApplyError, PendingEvent, short_error, withdrawn_event
+from lawc.db.text_check import name_as_published, name_unsaved
+from lawc.pipeline.apply import Applier, ApplyError, short_error, withdrawn_event
 from lawc.pipeline.batch import over_first_batch, published_works
 from lawc.pipeline.errors import (
     PublishFailedError,
@@ -300,15 +301,18 @@ async def _record(
     run: RunFacts,
     verdict: Verdict,
     changes: ChangeSummary,
-    events: list[PendingEvent],
+    applied: Applier | None = None,
 ) -> tuple[int, datetime | None]:
-    """Write the verdict on the run; for a publishable run, append its events and write
-    down the versions it could not collect (`lawc.db.missing`).
+    """Write the verdict on the run; for a publishable run, append its events, write
+    down the versions it could not collect (`lawc.db.missing`) and give what it found wrong
+    the ids that its texts were published under (`lawc.db.text_check`).
 
     Returns the number of events written and the run's `finished_at`, which the
     last-good gauge takes once the transaction commits.
     """
-    stats = {**run.stats, **verdict.marks, "publish": changes.as_json()}
+    publishable = verdict.verdict is RunVerdict.PUBLISHABLE
+    names = applied.published_as if publishable and applied is not None else {}
+    stats = {**name_unsaved(run.stats, names), **verdict.marks, "publish": changes.as_json()}
     finished_at: datetime | None = await session.scalar(
         update(Run)
         .where(Run.id == run.id)
@@ -320,9 +324,12 @@ async def _record(
         )
         .returning(Run.finished_at)
     )
-    if verdict.verdict is not RunVerdict.PUBLISHABLE:
+    if not publishable:
         return 0, finished_at
     await record_missing(session, run.source_id, failed_versions(run.stats, run.id))
+    if names:
+        await name_as_published(session, run.source_id, run.id, names)
+    events = applied.events if applied is not None else []
     if not events:
         return 0, finished_at
     await session.flush()  # the verdict first: the trigger checks it at each insert
@@ -426,7 +433,7 @@ async def publish_run(
             await savepoint.commit()
         else:
             await savepoint.rollback()
-        written, finished_at = await _record(session, run, verdict, changes, publisher.events)
+        written, finished_at = await _record(session, run, verdict, changes, publisher)
 
     outcome = PublishOutcome(
         run_id=run_id,
@@ -467,7 +474,7 @@ async def quarantine_unpublished(
         await source_publish_lock(session, run.source_id)
         changes = ChangeSummary(published_works=await published_works(session, run.source_id))
         verdict = Verdict(RunVerdict.QUARANTINED, reason)
-        written, finished_at = await _record(session, run, verdict, changes, [])
+        written, finished_at = await _record(session, run, verdict, changes)
 
     outcome = PublishOutcome(
         run_id=run_id,
@@ -584,7 +591,7 @@ async def release_run(
             verdict = Verdict(
                 RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
             )
-            written, finished_at = await _record(session, run, verdict, changes, publisher.events)
+            written, finished_at = await _record(session, run, verdict, changes, publisher)
     except (PublishFailedError, ReleaseRefusedError):
         if applied:  # rolled back, but its entries are still in the list
             await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)

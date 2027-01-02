@@ -10,16 +10,17 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from lawc.collectors.base import NormalizedDocument, RawSnapshot
-from lawc.db.models import ChangeKind, Expression
+from lawc.db.models import ChangeKind, Expression, Run, RunVerdict, Tombstone
 from lawc.db.repository import Repository
-from lawc.pipeline import PublishOutcome, takedown
+from lawc.pipeline import PublishOutcome, release_run, takedown
 from lawc.pipeline.first_seen import next_id, source_id
+from lawc.pipeline.verdicts import CORRECTS
 
 if TYPE_CHECKING:
-    from tests.pipeline.conftest import PipelineHarness
+    from tests.pipeline.conftest import FixedVerdict, PipelineHarness
 
 type Item = tuple[RawSnapshot, NormalizedDocument]
 
@@ -28,6 +29,7 @@ TEXTS = {
     "A": "Deze wet is van toepassing op alle registers.",
     "B": "Alleen de minister houdt een register bij.",
     "C": "Een besluit wordt bekendgemaakt binnen twee weken.",
+    "D": "De minister houdt het register bij.",
 }
 
 
@@ -69,6 +71,11 @@ async def stored(harness: "PipelineHarness") -> list[tuple[str | None, int, int 
             (row.native_id, row.valid_from.day, row.valid_to.day if row.valid_to else None)
             for row in rows
         ]
+
+
+async def runs_of(harness: "PipelineHarness") -> list[Run]:
+    async with harness.env.session_factory() as session:
+        return list(await session.scalars(select(Run).order_by(Run.id)))
 
 
 async def shown(harness: "PipelineHarness", day: int) -> tuple[str | None, str] | None:
@@ -119,6 +126,7 @@ async def test_a_version_keeps_the_day_on_which_it_was_first_read(
 
 async def test_a_new_version_ends_the_one_before_it(harness: "PipelineHarness") -> None:
     await publish(harness, page(harness, "A", 1))
+    runs = [run.id for run in await runs_of(harness)]
     outcome = await publish(harness, page(harness, "B", 4))
     assert await stored(harness) == [("A", 1, 4), ("B", 4, None)]
     assert (await shown(harness, 3), await shown(harness, 4)) == (
@@ -126,10 +134,10 @@ async def test_a_new_version_ends_the_one_before_it(harness: "PipelineHarness") 
         ("B", TEXTS["B"]),
     )
     assert (await feed(harness))[1:] == changes_to("B", "A")
-    # A correction that was read before must not open the old version again: it goes by the run.
+    # The second run did not read A. What the first one said of its text still counts.
     async with harness.env.session_factory() as session:
-        runs = await session.scalars(select(Expression.run_id))
-        assert set(runs) == {outcome.run_id}
+        read_by = await session.scalars(select(Expression.run_id).order_by(Expression.id))
+        assert list(read_by) == [*runs, outcome.run_id]
 
 
 async def test_another_language_and_another_document_stand_apart(
@@ -243,6 +251,56 @@ async def test_a_late_copy_of_the_first_text_gets_its_end(harness: "PipelineHarn
     assert await stored(harness) == [("A", 1, 4), ("B", 4, 7), ("C", 7, None)]
 
 
+async def test_a_version_released_after_the_next_one_is_history(
+    harness: "PipelineHarness", fixed_verdict: "type[FixedVerdict]"
+) -> None:
+    """On the day of its run no later version was in force. But one is public by now."""
+    await publish(harness, page(harness, "A", 1))
+    marked = page(harness, "B", 2, state="no_longer_current")
+    held = await harness.run(marked, staged_at=at(2))
+    async with harness.env.session_factory.begin() as session:
+        began = update(Run).where(Run.id == held).values(started_at=at(2), finished_at=at(2, 9))
+        await session.execute(began)
+    await harness.publish(held, fixed_verdict(RunVerdict.HELD))
+    await publish(harness, page(harness, "C", 3))
+    events = await harness.events()
+    assert (await feed(harness))[1:] == changes_to("C", "A")
+
+    outcome = await release_run(harness.env.session_factory, held)
+
+    assert (outcome.changes.historical, outcome.changes.changed_works) == (1, 0)
+    assert await harness.events() == events
+    assert await stored(harness) == [("A", 1, 2), ("B", 2, 3), ("C", 3, None)]
+
+
+async def test_a_correction_that_waited_keeps_the_end_of_its_version(
+    harness: "PipelineHarness", fixed_verdict: "type[FixedVerdict]"
+) -> None:
+    """B is held, a correction of A waits, C is public, and then both are released. The correction
+    read A when it was open, and the run that ended A last is older than the correction."""
+    await publish(harness, page(harness, "A", 1))
+    held = await harness.run(page(harness, "B", 3), staged_at=at(3))
+    await harness.publish(held, fixed_verdict(RunVerdict.HELD))
+    right = harness.document(
+        "P",
+        version="A",
+        valid_from="2026-12-01",
+        articles=(("1", None, "Deze wet geldt overal."),),
+        retrieved_at=at(1),
+    )
+    correction = await harness.run(right, staged_at=at(4))
+    async with harness.env.session_factory.begin() as session:
+        corrects = update(Run).where(Run.id == correction).values(stats={CORRECTS: {}})
+        await session.execute(corrects)
+    await harness.publish(correction, fixed_verdict(RunVerdict.HELD))
+    await publish(harness, page(harness, "C", 5))
+
+    for waiting in (held, correction):
+        await release_run(harness.env.session_factory, waiting)
+    assert await stored(harness) == [("A", 1, 3), ("B", 3, 5), ("C", 5, None)]
+    assert await shown(harness, 2) == ("A", "Deze wet geldt overal.")
+
+
 async def test_a_late_copy_belongs_to_the_version_of_its_day(harness: "PipelineHarness") -> None:
     await publish(harness, page(harness, "A", 1))
     await publish(harness, page(harness, "B", 5))
@@ -279,9 +337,12 @@ async def test_a_late_copy_from_before_another_one_of_its_day_is_outdated(
 
 
 async def take_down(harness: "PipelineHarness", version: str) -> None:
+    """On a day before every later reading, so that no test passes by the clock of today."""
     async with harness.env.session_factory.begin() as session:
         found = await session.scalar(select(Expression.id).where(Expression.native_id == version))
         await takedown(session, expression_id=found)
+        ours = Tombstone.expression_id == found
+        await session.execute(update(Tombstone).where(ours).values(withdrawn_at=at(1, 12)))
 
 
 async def test_a_text_that_was_taken_down_does_not_come_back(harness: "PipelineHarness") -> None:
@@ -292,6 +353,54 @@ async def test_a_text_that_was_taken_down_does_not_come_back(harness: "PipelineH
     outcome = await publish(harness, page(harness, "A", 3))
     assert outcome.changes.skipped_withdrawn == 1
     assert await harness.events() == events
+    # The source does not show B any more. That is true also when nobody may see what it shows.
+    assert await stored(harness) == [("A", 1, 2), ("B", 2, 3)]
+    assert (await shown(harness, 2), await shown(harness, 3)) == (("B", TEXTS["B"]), None)
+
+    assert (await publish(harness, page(harness, "A", 4))).changes.skipped_withdrawn == 1
+    assert await stored(harness) == [("A", 1, 2), ("B", 2, 3)]
+
+
+async def test_the_text_after_a_hidden_one_is_in_force_again(harness: "PipelineHarness") -> None:
+    await publish(harness, page(harness, "A", 1))
+    await take_down(harness, "A")
+    for day, text in ((2, "B"), (4, "A"), (6, "B")):
+        await publish(harness, page(harness, text, day))
+    assert await stored(harness) == [("A", 1, 2), ("B", 2, 4), ("B~2", 6, None)]
+    assert [await shown(harness, day) for day in (3, 5, 6)] == [
+        ("B", TEXTS["B"]),
+        None,
+        ("B~2", TEXTS["B"]),
+    ]
+    # A copy from before the end belongs to the version that ended, and so does one of its day.
+    for day, hour in ((3, 8), (4, 7)):
+        await publish(harness, page(harness, "B", day, hour))
+    assert len(await stored(harness)) == 3
+    await publish(harness, page(harness, "C", 8))
+    assert (await feed(harness))[-1:] == changes_to("C", "B~2")
+    # A late one from after the hidden text is a version as well, up to the next one.
+    await publish(harness, page(harness, "A", 9))
+    await publish(harness, page(harness, "D", 13))
+    await publish(harness, page(harness, "C", 11))
+    assert (await stored(harness))[3:] == [("C", 8, 9), ("C~2", 11, 13), ("D", 13, None)]
+
+
+async def test_the_same_text_after_a_hidden_one_of_that_day_is_in_force_again(
+    harness: "PipelineHarness",
+) -> None:
+    await publish(harness, page(harness, "A", 1))
+    await take_down(harness, "A")
+    for day, hour, text in ((2, 8, "B"), (4, 8, "A"), (4, 16, "B")):
+        await publish(harness, page(harness, text, day, hour))
+    assert await stored(harness) == [("A", 1, 2), ("B", 2, 4), ("B~2", 4, None)]
+
+
+async def test_a_late_copy_of_the_morning_belongs_to_the_version_that_ended_that_day(
+    harness: "PipelineHarness",
+) -> None:
+    await publish(harness, page(harness, "A", 1))
+    await publish(harness, page(harness, "B", 2, 12))
+    assert (await publish(harness, page(harness, "A", 2, 7))).changes.unchanged == 1
     assert await stored(harness) == [("A", 1, 2), ("B", 2, None)]
 
 
@@ -314,6 +423,42 @@ async def test_a_version_that_the_source_withdrew_can_come_back(
     outcome = await publish(harness, page(harness, "A", 5))
     assert outcome.changes.new_versions == 1
     assert await shown(harness, 5) == ("A~2", TEXTS["A"])
+
+
+async def test_the_only_version_that_was_taken_down_stays_hidden(
+    harness: "PipelineHarness",
+) -> None:
+    await publish(harness, page(harness, "A", 1))
+    await take_down(harness, "A")
+    events = await harness.events()
+    for day in (3, 4):
+        assert (await publish(harness, page(harness, "A", day))).changes.skipped_withdrawn == 1
+    assert await harness.events() == events
+    assert await stored(harness) == [("A", 1, None)]  # the source still shows it
+
+
+async def test_the_only_version_that_the_source_withdrew_can_come_back(
+    harness: "PipelineHarness",
+) -> None:
+    await publish(harness, page(harness, "A", 1))
+    await harness.publish_items(
+        harness.withdrawal("P", expression_native_id="A", language="nl"), staged_at=at(4)
+    )
+    start = (await harness.events())[-1].id
+    late = await publish(harness, page(harness, "A", 3))  # read before the source withdrew it
+    assert (late.changes.skipped_withdrawn, await shown(harness, 5)) == (1, None)
+    assert await stored(harness) == [("A", 1, None)]
+
+    await publish(harness, page(harness, "A", 6))
+    assert await shown(harness, 6) == ("A~2", TEXTS["A"])
+    assert await feed(harness, start) == [(ChangeKind.ADDED, "A~2", None)]
+    assert (await publish(harness, page(harness, "A", 7))).changes.unchanged == 1
+
+    # We take the second one down. The first one, which the source withdrew, is no way around that.
+    await publish(harness, page(harness, "B", 8))
+    await take_down(harness, "A~2")
+    assert (await publish(harness, page(harness, "A", 9))).changes.skipped_withdrawn == 1
+    assert await stored(harness) == [("A", 1, 6), ("A~2", 6, 8), ("B", 8, 9)]
 
 
 async def test_a_withdrawn_page_that_comes_back(harness: "PipelineHarness") -> None:

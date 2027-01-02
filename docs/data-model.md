@@ -321,7 +321,9 @@ pgvector is installed by migration `0001` and unused until M1.1.
   autogenerate skip the `procrastinate_*` tables.
 - **A migration on a table in use.** `alembic upgrade head` runs beside the API and the worker. `0018` is the
   example: it takes its locks together, waits half a second at most for them, and tries again after a pause, so no
-  request waits longer. It fills nothing, and its checks are `NOT VALID`, because validating one reads the whole
+  request waits longer. An autovacuum gives way only to a session that waited `deadlock_timeout`, so the migration
+  sets that to 50 ms for itself. Only a superuser can: under another role it says so in its output, and waits until the
+  autovacuum is done. It fills nothing, and its checks are `NOT VALID`, because validating one reads the whole
   table. After its last try it ends with an error, and the database is as it was.
 - **The version before must still run.** Each migration is a transaction of its own, so a failure can leave the old API and
   worker on a newer database ([operations §2](operations.md#2-deploying-and-upgrading)). So a migration only adds: a column
@@ -353,8 +355,8 @@ Verified on 2027-01-02 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   text-valued check allowing exactly its model enum's values (`test_db_migrations.py`)
 - `0018` down to `0016` and back with rows in each table: nothing is filled, the checks hold for new rows, and the
   events stay. `0012` and `0018` beside a publish that holds the tables: both finish. A reader waits half a second at most for
-  `0018`. When it gives up, `alembic upgrade head` ends with an error and the schema is that of `0016`
-  (`test_migration_beside_publish.py`)
+  `0018`. It sets `deadlock_timeout`, and goes on without that right. When it gives up, `alembic upgrade head` ends with
+  an error and the schema is that of `0016` (`test_migration_beside_publish.py`)
 - `0016` down to `0015` and back: one empty table, and nothing else changed (`test_db_migrations.py`). Going down loses the
   releases, so a new source then has its limit again
 - `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better
