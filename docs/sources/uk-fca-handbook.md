@@ -164,7 +164,8 @@ Requests go one at a time, so a slow answer counts in full, and a higher rate he
 **The API has good and bad minutes.** In good ones an answer took 1 to 3 seconds, in bad ones 20 to 30, and after about 30 seconds came a
 504. The first 52 minutes of the first copy (03:13 to 04:06 CET) gave 246 answers, and the other 2 hours and 12 minutes nearly 2,100.
 Over the whole night 49 requests got a 502 or a 504, and the waits that went with them took 67 of the 184 minutes. After three of them the rate went
-from 60 to 30 a minute within 24 minutes, and it stayed there. Two requests failed for good, and no answer was a 429. The size of a
+from 60 to 30 a minute within 24 minutes, and it stayed there. Since 2 January 2027 such an
+answer is only waited for, and the rate stays ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)). Two requests failed for good, and no answer was a 429. The size of a
 chapter has no part in it: SUP 16, 4.1 MB, once took 0.4 seconds.
 
 **The rate is the limit itself: 60 a minute,** one request at a time. The owner chose it on 1 January 2027, in place of

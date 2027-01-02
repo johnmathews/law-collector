@@ -1490,7 +1490,7 @@ def heard(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> list[Answer]:
 
 @pytest.mark.parametrize("error", [*BROKEN, None], ids=lambda error: type(error).__name__)
 @pytest.mark.parametrize(("status", "headers", "seconds"), REST)
-async def test_a_host_that_asks_for_less_is_heard_without_the_end_of_its_answer(
+async def test_a_host_that_asks_to_wait_is_heard_without_the_end_of_its_answer(
     status: int,
     headers: dict[str, str],
     seconds: float | None,
@@ -1533,7 +1533,7 @@ async def test_an_answer_that_breaks_off_is_not_good_whatever_the_host_declares(
     assert (broken.outcome, broken.blob, broken.attempts) == (FetchOutcome.ERROR, None, 2)
     assert "RemoteProtocolError" in broken.reason
     assert [answer.outcome for answer in answers] == [FetchOutcome.ERROR] * 2
-    assert all(answer.asks_for_less for answer in answers)
+    assert all(answer.asks_to_wait for answer in answers)
     whole = await harness.fetcher.fetch(SRU_URL)
     assert (whole.outcome, whole.body) == (FetchOutcome.OK, b"<whole/>")
 

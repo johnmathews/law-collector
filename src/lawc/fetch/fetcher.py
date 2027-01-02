@@ -579,7 +579,7 @@ class Fetcher:
         """Send the request and read its body, up to the host's size limit.
 
         A refusal counts from its status and headers, or from the start of its page, and so
-        does an answer that asks for less (a 429, a Retry-After). What happens to the rest of
+        does an answer that asks to wait (a 429, a Retry-After). What happens to the rest of
         the body does not matter. `tell` is called here only when the fetch is cancelled
         meanwhile; the caller reports every answer that is returned.
 
@@ -634,7 +634,7 @@ class Fetcher:
                 said.outcome, said.retryable = FetchOutcome.ERROR, True
                 broken = self._without_keys(_named(broken_by))
                 said.reason = f"HTTP {raw.status_code} broke off in its body: {broken}"
-            if not (outcome is FetchOutcome.BLOCKED or _answer(said).asks_for_less):
+            if not (outcome is FetchOutcome.BLOCKED or _answer(said).asks_to_wait):
                 return None
             self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
             return said

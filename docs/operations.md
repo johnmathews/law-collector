@@ -514,6 +514,8 @@ every change, newest first (`--last N`, 20 by default):
   A trial counts only the busy slots, so its hours can be lower.
 - **`half within` and `95% within`** are times to the first byte, rounded up to 0.25, 0.5, 1, 2, 5, 10,
   30 or 60 seconds. A rate whose times are clearly longer than those of the rate below it is too fast.
+- **`told to wait`** counts the answers that named a time to come back. A server error that does so is not in `5xx`
+  (until 2 January 2027 it was in both), and does not slow the portal down.
 - **A rate that nobody set** belongs to a portal that is slowed: 38 or 24 of a rate of 48, say
   ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 
