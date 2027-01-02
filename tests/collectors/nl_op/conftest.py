@@ -14,6 +14,8 @@ project's User-Agent:
   (`h-tk-20252026-57-6`), and 5 decentralised publications;
 - `sru-national-2026-12-11-p1.xml`, `sru-national-2026-12-13-p1.xml`: the first page (5
   records) of the national SRU day slice of each day, 728 and 161 records in all;
+- `sru-identifier-<identifier>.xml`: SRU's answers to a query for one publication, recorded on
+  2027-01-02: `stcrt-2026-46054`, and a number that no publication has;
 - `metadata-<identifier>.xml`: the metadata manifestation of each golden fixture.
 
 `OpApi` serves them through an `httpx2.MockTransport`, so no test touches the network.
@@ -56,6 +58,7 @@ REPO_HOST = "repository.officiele-overheidspublicaties.nl"
 SRU_HOST = "repository.overheid.nl"
 REPO = f"https://{REPO_HOST}/officielepublicaties"
 DAY = date(2026, 12, 11)
+_IDENTIFIER_IN_QUERY = re.compile(r'dt\.identifier=="([^"]+)"')
 _DAY_IN_QUERY = re.compile(r"dt\.modified==(\d{4}-\d{2}-\d{2})")
 _NAME_IN_QUERY = re.compile(r'w\.publicatienaam=="([^"]+)"')
 
@@ -205,12 +208,14 @@ class OpApi:
     publication's XML raise that transport error (a refused connection, a timeout).
     `sru` maps `(day, name or None, startRecord)` to a body: `name` is the single
     publicatienaam of a per-collection query, None for the query over all seven.
+    `by_identifier` maps an identifier to the answer to a query for that one publication.
     Unscripted SRU queries answer an empty result.
     """
 
     events: dict[str, bytes] = field(default_factory=dict)
     event_status: dict[str, int] = field(default_factory=dict)
     sru: dict[tuple[str, str | None, int], bytes] = field(default_factory=dict)
+    by_identifier: dict[str, bytes] = field(default_factory=dict)
     sru_status: int = 200
     files: dict[str, bytes] = field(default_factory=dict)
     file_status: dict[str, int] = field(default_factory=dict)
@@ -290,6 +295,8 @@ class OpApi:
         assert params["operation"] == ["searchRetrieve"]
         assert params["version"] == ["2.0"]
         assert "c.product-area==officielepublicaties" in params["query"][0]
+        if (named := _IDENTIFIER_IN_QUERY.search(params["query"][0])) is not None:
+            return httpx2.Response(200, content=self.by_identifier.get(named.group(1), EMPTY_SRU))
         return httpx2.Response(200, content=self.sru.get(_sru_key(request), EMPTY_SRU))
 
     def transport(self) -> httpx2.MockTransport:

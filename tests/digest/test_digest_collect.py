@@ -376,12 +376,17 @@ def test_lawc_takes_the_command_that_starts_a_backfill_again(source: RegisteredS
         _row(1, key=source.key, route=check_arguments(source, RunKind.BACKFILL, None, WINDOW, name))
         for name in (None, *sorted(routes.backfill))
     ]
-    if isinstance(source.create(), CollectsNamedWorks):
-        rows.append(_row(1, key=source.key, route="sparql", window=None, works=[WORK]))
+    work = {"eu_cellar": WORK, "nl_op": "stcrt-2026-46054"}.get(source.key)
+    assert (work is not None) is isinstance(source.create(), CollectsNamedWorks)
+    if work is not None:
+        route = {"eu_cellar": "sparql", "nl_op": "sru"}[source.key]
+        rows.append(_row(1, key=source.key, route=route, window=None, works=[work]))
     for row in rows:
         row.window = row.window and days
         # The owner puts the works in the place of `SOME`: no UUID is in the email.
-        words = [WORK if word == SOME else word for word in shlex.split(_again(row, routes, AT))]
+        words = [
+            work if word == SOME and work else word for word in shlex.split(_again(row, routes, AT))
+        ]
         args = cli._parser().parse_args(["backfill", *words])
         window = (args.start, args.end) if args.works is None else None
         chosen = check_arguments(source, RunKind.BACKFILL, None, window, args.route, args.works)

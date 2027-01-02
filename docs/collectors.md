@@ -206,7 +206,8 @@ for an unknown one.
 
 A collector may implement `CollectsNamedWorks`: it can then collect works named by their
 ids, in place of a window (`lawc backfill --works`;
-[eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)).
+[eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51),
+[nl_op §4.2](sources/nl-op.md#42-collecting-named-publications)).
 
 A collector may also implement `CountsWorks` (`lawc.collectors.base`): the routes it can
 count (`countable_routes()`), `count_works(routes, start, end)` (the distinct works of

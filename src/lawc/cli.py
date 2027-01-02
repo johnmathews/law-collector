@@ -39,7 +39,7 @@ Sources:
                                  with --works only those documents of it, for the first
                                  batch of a new source (docs/collectors.md §6.7)
     lawc backfill <source> --route R --works ID [ID ...]
-                                 collect only the works named by id (eu_cellar)
+                                 collect only the works named by id (eu_cellar, nl_op)
     lawc backfill <source> --from DATE --to DATE [--route R] [--reuse-run N]
                                  collect a window; with --reuse-run, a backfill that died
                                  again, from the files it stored (docs/collectors.md §6.3)
@@ -371,7 +371,8 @@ def _parser() -> argparse.ArgumentParser:
         action="extend",  # argparse would keep the last of two lists only
         metavar="ID",
         help="collect only these works, by their ids in the source, in place of --from and "
-        "--to; needs --route, and runs in this process (eu_cellar's sparql, at most 100)",
+        "--to; needs --route, and runs in this process (eu_cellar's sparql or nl_op's sru, at "
+        "most 100)",
     )
     backfill.add_argument(
         "--route",

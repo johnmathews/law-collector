@@ -344,6 +344,6 @@ async def test_a_reparse_of_named_works_is_refused_with_the_way_back(
 
 
 def test_a_source_without_named_works_refuses_them() -> None:
-    nl_op = load_source_package(FIXTURES.parents[1] / "nl_op")
-    with pytest.raises(ValueError, match="nl_op cannot collect named works"):
-        check(nl_op, ["stb-2026-454"], route="sru")
+    nl_bwb = load_source_package(FIXTURES.parents[1] / "nl_bwb")
+    with pytest.raises(ValueError, match="nl_bwb cannot collect named works"):
+        check(nl_bwb, ["BWBR0001840"], route="sru")
