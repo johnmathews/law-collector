@@ -939,6 +939,46 @@ async def test_a_redirect_to_a_host_without_a_policy_is_not_followed() -> None:
     assert len(h.calls) == 1
 
 
+async def test_a_redirect_to_an_address_with_a_password_is_not_followed() -> None:
+    """It would go out as an Authorization header, and into our tables."""
+    h = Harness(respond(302, b"", {"location": "https://jan:geheim@zoekservice.overheid.nl/x"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "password" in result.reason
+    assert "geheim" not in result.reason and "jan" not in result.reason
+    assert len(h.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "location", "followed"),
+    [
+        ("https://portal.example.org/a", "https://portal.example.org:8443/b", False),
+        ("https://portal.example.org/a", "http://portal.example.org:8080/b", False),
+        ("https://portal.example.org/a", "https://other.example.org:8443/b", False),
+        ("https://portal.example.org:8443/a", "https://other.example.org:8443/b", False),
+        ("https://portal.example.org/a", "https://portal.example.org:443/b", True),
+        # The EU's portal sends every document on to http, on its own host.
+        ("https://portal.example.org/a", "http://portal.example.org/b", True),
+        ("https://portal.example.org/a", "http://portal.example.org:80/b", True),
+        ("http://portal.example.org:8080/a", "/b", True),
+        ("https://portal.example.org/a", "https://other.example.org/b", True),
+    ],
+)
+async def test_a_redirect_to_another_port_is_not_followed(
+    asked: str, location: str, *, followed: bool
+) -> None:
+    """Behind it is another server than the one that the source names."""
+    policies = dict.fromkeys(("portal.example.org", "other.example.org"), fast("application/json"))
+    moved = httpx2.Response(302, headers={"location": location})
+    h = Harness(sequence(moved, httpx2.Response(200, content=b"{}")), policies)
+    async with h.fetcher:
+        result = await h.fetcher.fetch(asked)
+    assert result.outcome is (FetchOutcome.OK if followed else FetchOutcome.ERROR)
+    assert ("another port" in result.reason) is not followed
+    assert len(h.calls) == (2 if followed else 1)
+
+
 ONLY = {"portal.example.org": fast("application/json", only_paths=("/api/list", "/api/content/"))}
 
 

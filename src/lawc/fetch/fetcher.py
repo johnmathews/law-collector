@@ -383,6 +383,15 @@ class Fetcher:
                 "is not sent on. If the portal has moved, correct the address in source.toml"
             )
             return
+        if following.userinfo:  # as in `_target`. The reason does not repeat it
+            response.reason = (
+                f"redirect to an address with a user name or a password (host {following.host})"
+            )
+            return
+        same_host = following.host.lower() == response.url.host.lower()
+        if following.port is not None and not (same_host and following.port == response.url.port):
+            response.reason = f"redirect to another port: {following}"
+            return
         policy = self._policies.get(following.host.lower())
         if policy is not None and policy.may_ask(following):
             response.following = following

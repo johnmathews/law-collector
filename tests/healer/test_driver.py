@@ -310,6 +310,13 @@ def mark_shown_after_many_lines(repo: Path) -> dict[str, str | None]:
     }
 
 
+def mark_shown_far_along_a_line(repo: Path) -> dict[str, str | None]:
+    """Two decisions in one line that is longer than the warning shows of a line."""
+    far = "'" + "x" * 400 + "': 1, "
+    line = f"KNOWN = {{{far}'struck': 'show', {far}'gone': 'show'}}\n"
+    return fix_with_fixture(repo) | {f"{PACKAGE}/helper.py": line}
+
+
 def helper_added(repo: Path) -> dict[str, str | None]:
     """A new file that names nothing of the checks, and which they could use."""
     return fix_with_fixture(repo) | {f"{PACKAGE}/helper.py": "KNOWN = {'struck': 'show'}\n"}
@@ -1399,6 +1406,19 @@ async def test_no_number_of_other_lines_pushes_a_decision_off_the_list(world: Wo
     listed = [line for line in warnings_section(pull["body"]).splitlines() if line.startswith("- ")]
     assert "['struck']" in listed[0].replace("`", "")
     assert listed[-1] == "- and 12 more"
+
+
+async def test_a_long_line_is_listed_by_the_parts_that_decide(world: World) -> None:
+    """Two decisions on one line, each too far along it to be shown if its end is cut off."""
+    world.agent.edit = mark_shown_far_along_a_line
+    await world.driver.heal(await world.incident())
+    (pull,) = world.github.pulls
+    listed = [line for line in warnings_section(pull["body"]).splitlines() if line.startswith("- ")]
+    assert len(listed) == 2
+    for line, mark in zip(listed, ("struck", "gone"), strict=True):
+        assert line.startswith("- `+ [part of a line of ")
+        assert f"'{mark}': 'show'" in line
+        assert len(line) < 300
 
 
 async def test_a_patch_to_the_reader_alone_has_no_such_warning(world: World) -> None:

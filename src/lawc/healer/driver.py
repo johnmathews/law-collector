@@ -817,6 +817,8 @@ _A_DECISION = re.compile(
     r"\b(?:Decision|SHOW|LEAVE_OUT|REFUSE)\b|[\"'](?:show|leave out|refuse)[\"']"
 )
 _MOST_DECISIONS = 20
+_LONG_LINE, _AROUND = 200, 80
+"""A longer line is listed in parts, with so many characters before and after each name."""
 
 
 def _changes_the_checks(source_key: str, proposal: PatchProposal) -> tuple[bool, list[str]]:
@@ -836,11 +838,31 @@ def _changes_the_checks(source_key: str, proposal: PatchProposal) -> tuple[bool,
     # Python reads a name in other forms of its letters as the same name. Decisions come first: a
     # patch can have more lines than are listed.
     decides = [line for line in plain if _A_DECISION.search(plain[line])]
-    names = decides + [
-        line for line in plain if line not in decides and _OF_THE_CHECKS.search(plain[line])
+    others = [line for line in plain if line not in decides and _OF_THE_CHECKS.search(plain[line])]
+    names = [
+        part
+        for lines, name in ((decides, _A_DECISION), (others, _OF_THE_CHECKS))
+        for line in lines
+        for part in _parts(line, plain[line], name)
     ]
     touched = any(patch.old_path is None or "second_reading" in patch.path for patch in code)
     return touched or bool(names), names
+
+
+def _parts(line: str, plain: str, name: re.Pattern[str]) -> list[str]:
+    """The line as it is, or of a long one each part with such a name in it: cut at its end, it
+    would be listed without the name that it is listed for."""
+    if len(line) <= _LONG_LINE:
+        return [line]
+    parts, shown = [], 0
+    for found in name.finditer(plain):
+        if found.end() <= shown:
+            continue
+        start, shown = max(found.start() - _AROUND, 0), found.end() + _AROUND
+        parts.append(
+            f"{plain[:1]} [part of a line of {len(plain)} characters] {plain[start:shown]}"
+        )
+    return parts
 
 
 def _warnings(

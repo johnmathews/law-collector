@@ -358,7 +358,7 @@ worker makes one run at a time, so all other sources wait. So a run gives a host
 | `not_found`, `gone` | 404, 410 | no |
 | `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose `Retry-After` is longer than the caller waits ([§3.3](#33-pauses)) | no |
 | `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
-| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy or to a path outside `only_paths`, any redirect of a POST, too many redirects, an answer that holds our key | no |
+| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy, to another port, to an address with a user name or a password, or to a path outside `only_paths`, any redirect of a POST, too many redirects, an answer that holds our key | no |
 
 Only `ok` and `not_modified` are successes (`FetchOutcome.is_success`). Three rules come
 from the sources' behaviour:
