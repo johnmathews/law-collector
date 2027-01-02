@@ -24,13 +24,16 @@ the table of good and bad answers, the costs and the commands are in `docs/sourc
 
 **After the review (2027-01-02):**
 
-- **The slow pass goes by the day of the list,** no longer by the start of the run. The start stands still while no copy is complete, so one file that
+- **The slow pass goes by the day on which the copy began,** no longer by the start of the discovery. (For some hours it went by the day of the list,
+  but a later reading gets the list with the time of the reading, and asked for other documents. Found in the review.) The start stands still while no copy is complete, so one file that
   failed every day kept the same part of the documents due for ever, and the other 29 parts never came.
 - **What had no good answer is asked again by the next copy** (#200): a document that was a redirect, a 404 or an old text for one day, and a
   file that was not there yet. For a file its document is asked, as that one can name another file by then. The other way was a gap for a file
   that is missing soon after a change. That makes a whole day's copy incomplete for something that the next day mends.
 - **All files of a type wrong, from 5 on, is a gap,** as for documents. A day asks for few regulations, so 20 would never be reached.
 - **The daily email names the first three documents that failed.** One that fails every day has to be left out by a person, who must know which.
+- **A document that the list has no more is not asked again.** It was removed. Asked each day for ever, 200 of them would have made every
+  copy incomplete. A page is asked through the document that names it, as a file is.
 
 ## Open
 

@@ -268,16 +268,16 @@ class GovUkCollector(CollectorWithoutReader):
         if ref.hints["type"] == FILE:
             return await self._fetch_file(ref, ref.url)
         kind, path = str(ref.hints["type"]), ref.native_id
-        listed = ref.source_modified
+        listed, parent = ref.source_modified, str(ref.hints["in"])
         answer = await self.http.get(
             ref.url, usable=lambda had: _is_document(had, path) and not _is_old(had, path, listed)
         )
         if answer.result.status in NOT_THERE:
-            self._note_not_there(kind, path)
+            self._note_not_there(kind, path, parent)
         snapshot = answer.snapshot(ref)
         item = _item(snapshot.body, path)
         if item["document_type"] in NO_DOCUMENT:
-            self._note_not_there(kind, path)
+            self._note_not_there(kind, path, parent)
             return snapshot
         self._count_what_it_holds(kind, item)
         if _is_old(answer, path, listed):
@@ -294,24 +294,27 @@ class GovUkCollector(CollectorWithoutReader):
                 continue
             address = _path(attachment.get("url")) if what == PAGE_KIND else None
             if address is not None:
-                if (page := self._ref(address, ATTACHMENT)) is not None:
+                if (page := self._ref(address, ATTACHMENT, parent=parent)) is not None:
                     self._attachments.append(page)
             elif what == PAGE_KIND:
                 self._cannot_ask(f"{attachment.get('url')!r} in {path}")
             else:
                 self._cannot_ask(f"an attachment of the unknown type {what!r} in {path}")
         if kind in self.config.files_of:
-            self._note_files(kind, item)
+            self._note_files(kind, item, parent)
         return snapshot
 
-    def _note_not_there(self, kind: str, path: str) -> None:
+    def _note_not_there(self, kind: str, path: str, parent: str) -> None:
         """One that was not there in the last copy either is counted apart. Each day asks for it,
         and on a quiet day for little else of its type, so it would be a gap on every one."""
-        self.ask_again[path] = kind
+        self.ask_again[path] = kind if path == parent else f"{kind} {parent}"
         self._count(kind, "still_not_there" if path in self._no_good_before else "not_there")
 
-    def _ref(self, path: str, kind: str, updated: datetime | None = None) -> DocRef | None:
-        """What to ask for, unless a person left it out. The run passes over one that it had."""
+    def _ref(
+        self, path: str, kind: str, updated: datetime | None = None, *, parent: str | None = None
+    ) -> DocRef | None:
+        """What to ask for, unless a person left it out. The run passes over one that it had.
+        `parent` is the document of the list through which an attachment came."""
         url = self._address(path)
         if url is None:
             self._cannot_ask(repr(path))
@@ -324,7 +327,7 @@ class GovUkCollector(CollectorWithoutReader):
             url=url,
             route=self._route,
             source_modified=updated,
-            hints={"type": kind},
+            hints={"type": kind, "in": parent or path},
         )
 
     def _address(self, path: str, endpoint: str = "content") -> str | None:
@@ -344,10 +347,12 @@ class GovUkCollector(CollectorWithoutReader):
         """What the copies lack, or have in an older form than the list names. `had` tells when
         each answer came, so it does not matter how late the list names a change, and a document
         of a new type is asked at once. What changed comes first: a run that breaks off then lacks
-        the least. The slice goes by the day of the list: `since` stands still while no copy is
-        complete, and one document that fails every day would keep all others from their turn."""
-        assert listing.read_at is not None  # noqa: S101 - a list without a good page is an error
-        turn = due_slice(listing.read_at)
+        the least. The slice goes by the day on which the copy began: `since` stands still while no
+        copy is complete, and one document that fails every day would keep all others from their
+        turn. And a later reading, for which the list comes now, has to ask the same."""
+        began = self.http.copy_began or listing.read_at
+        assert began is not None  # noqa: S101 - a list without a good page is an error
+        turn = due_slice(began)
         changed, rest = [], []
         for path, listed in listing.documents.items():
             last = had.get(self._address(path) or "")
@@ -364,22 +369,26 @@ class GovUkCollector(CollectorWithoutReader):
     def _again(
         self, listing: Listing, due: list[tuple[str, Listed]], before: Mapping[str, str]
     ) -> list[tuple[str, Listed]]:
-        """What the last complete copy had no good answer for, and nothing else asks for: a page
-        that the list never names, or a document that was a redirect for one day. For a file it is
-        the document that names it: that one can name another file by now."""
+        """What the last complete copy had no good answer for, and nothing else asks for, such as a
+        document that was a redirect for one day. For a file or a page it is the document that
+        names it: that one can name another by now. One that the list does not name any more was
+        removed: asked each day for ever, such documents would add up to a gap."""
         self._no_good_before = frozenset(before)
-        already, again = {path for path, _ in due}, {}
+        already, again, gone = {path for path, _ in due}, {}, 0
         for name, what in before.items():
-            kind, _, parent = what.partition(" ")
-            path = parent or name
-            if path not in already and kind in {ATTACHMENT, *self.config.document_types}:
-                listed = listing.documents.get(path)
-                again[path] = listed or Listed(kind, None, withdrawn=False)
+            path = what.partition(" ")[2] or name
+            listed = listing.documents.get(path)
+            if listed is None:
+                gone += 1
+            elif path not in already:
+                again[path] = listed
+        if gone:
+            log.info("%d that were not there are not asked again: the list has them no more", gone)
         return list(again.items())
 
     # --- files ---------------------------------------------------------------------------- #
 
-    def _note_files(self, kind: str, item: dict[str, Any]) -> None:
+    def _note_files(self, kind: str, item: dict[str, Any], parent: str) -> None:
         """Have the document's files asked for next, but for those that a person left out."""
         for each in _of_kind(item, FILE):
             address = self._file_address(each.get("url"))
@@ -399,7 +408,7 @@ class GovUkCollector(CollectorWithoutReader):
                     hints={
                         "type": FILE,
                         "of": kind,
-                        "in": item["base_path"],
+                        "in": parent,
                         "is_json": is_json,
                     },
                 )
@@ -698,10 +707,10 @@ def slice_of(path: str) -> int:
     return int.from_bytes(hashlib.sha256(path.encode()).digest()[:8]) % SLICES
 
 
-def due_slice(read_at: datetime) -> int:
-    """Whose turn it is on the day in London on which the list came. Never by the clock: a later
-    reading of the copy has to ask the same, and gets the list with the time at which it came."""
-    return read_at.astimezone(LONDON).date().toordinal() % SLICES
+def due_slice(began: datetime) -> int:
+    """Whose turn it is on the day in London on which the copy began. Never by the clock, nor by the
+    time of an answer, which is that of the reading when a copy is read later."""
+    return began.astimezone(LONDON).date().toordinal() % SLICES
 
 
 # --- reading the answers ------------------------------------------------------------------- #

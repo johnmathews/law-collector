@@ -82,7 +82,7 @@ search counts fell by more than 50, or fell so that the last page was not asked.
 
 1. each one that the copies lack, or have in an older form: no complete copy before this one has a file of it, or its `updated_at` is
    later than one hour before that file came. Also each one without a date, and each with an `updated_at` at or after `since`;
-2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date on which the list came. So the turns go on also while no copy is complete. It finds what
+2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date on which the copy began, also when it is read weeks later. So the turns go on also while no copy is complete. It finds what
    changes without `updated_at`. A day without a run skips its part until the next round, so a document is asked at least once in 60 days,
    as long as no part is skipped twice;
 3. after each document, its attachments that are pages, and then its files when its type is in `files_of` (§5). They come with their
@@ -131,8 +131,9 @@ copied. With no good page at all the run fails.
 also for each 404, 410 and redirect: a fault of the portal can look like that.
 
 **Without a good answer,** though the copy is complete: a few documents that are not there, and up to 20 old answers. The copy keeps them in
-`stats.copies.ask_again`, and the next one asks for each again, also for an attachment that the list never names. So a fault of one day
-costs one day. One that is still away is asked every day and counted as `still_not_there`. It counts only for the limit of 200 of all types
+`stats.copies.ask_again`, and the next one asks for each again; for an attachment, which the list never names, it asks the document that names it.
+A document that the list does not name any more was removed, and is not asked again. So a fault of one day
+costs one day. One that is still away and still listed is asked every day and counted as `still_not_there`. It counts only for the limit of 200 of all types
 together: on a quiet day almost nothing else of its type is asked. A copy made before this was built has no such list: what it
 lacks comes with the slow pass, within 30 days.
 
@@ -253,7 +254,8 @@ The route `files` lists only the types in `files_of`, and asks each document of 
 - **Run it after that day's copy is complete.** Otherwise the daily email names it as a copy that is not complete.
 - **It always ends with `"complete": false`** and exit code 1, because it does not list everything. **It is good when `why` holds one reason:** "only the primary
   route lists everything, and it took another route". With a second reason, give the command again on the same day: it asks only for what is missing.
-- **The daily copies go on as if it had not been:** it moves no start, and no daily run takes its answers over.
+- **The daily copies go on as if it had not been:** it moves no start, and no daily run takes its answers over. So a file that this run did
+  not get is not asked again the next day. Give the command again on the same day, which asks for what was not there.
 - **A later reading** reads it as a copy of its own, and asks the same.
 
 Why this way, and no other:

@@ -7,9 +7,9 @@ import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -570,9 +570,9 @@ def with_pages(api: GovUk, count: int) -> tuple[list[str], list[str]]:
 async def test_a_page_that_is_really_gone_is_asked_each_day_and_is_no_gap(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
 ) -> None:
-    """The search never names a page, so a copy asks for it without its parent. On such a day
+    """The search never names a page, so a copy asks for the document that does. On such a day
     nothing else of its type may be asked: that none is there says nothing then."""
-    _, pages = with_pages(quiet, 9)
+    parents, pages = with_pages(quiet, 9)
     gone = pages[:6]
     quiet.answers = {path: not_there() for path in gone}
     assert (await collect(env, govuk)).complete
@@ -580,14 +580,52 @@ async def test_a_page_that_is_really_gone_is_asked_each_day_and_is_no_gap(
         await next_day(env, quiet)
         outcome = await collect(env, govuk)
         assert outcome.complete, outcome.copies["why"]
-        assert sorted(quiet.asked) == sorted([MANUAL, *gone])
-        assert outcome.copies["ask_again"] == dict.fromkeys(gone, "html_publication")
+        assert sorted(quiet.asked) == sorted([MANUAL, *parents[:6], *gone])
+        assert outcome.copies["ask_again"] == {
+            page: f"html_publication {parent}" for page, parent in zip(gone, parents, strict=False)
+        }
         counted = (await stats(env, outcome))["counted"]
         assert counted["html_publication"] == {"still_not_there": 6}
     quiet.answers.clear()
     await next_day(env, quiet)
     assert "ask_again" not in (await collect(env, govuk)).copies
-    assert sorted(quiet.asked) == sorted([MANUAL, *gone])
+    assert sorted(quiet.asked) == sorted([MANUAL, *parents[:6], *gone])
+
+
+async def test_what_was_removed_is_not_asked_for_ever(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A document that the list has no more, the page of such a one, and a page that its document
+    names no more. Together they would make every later copy incomplete."""
+    monkeypatch.setattr(collector, "MOST_NOT_THERE_IN_ALL", 3)
+    parents, pages = with_pages(quiet, 3)
+    quiet.answers = {path: not_there() for path in (parents[0], pages[1], pages[2])}
+    first = await collect(env, govuk)
+    assert first.complete and len(first.copies["ask_again"]) == 3
+
+    await next_day(env, quiet)
+    del quiet.documents[parents[0]], quiet.documents[parents[1]]
+    quiet.documents[parents[2]].attachments = []
+    second = await collect(env, govuk)
+    assert second.complete, second.copies["why"]
+    assert sorted(quiet.asked) == sorted([MANUAL, parents[2]])
+    assert "ask_again" not in second.copies
+
+
+async def test_a_page_named_by_a_page_is_asked_through_the_document_of_the_list(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    [parent], [page] = with_pages(quiet, 1)
+    quiet.documents[page].attachments = [html(f"{page}/inner")]
+    quiet.answers[f"{page}/inner"] = not_there()
+    first = await collect(env, govuk)
+    assert first.copies["ask_again"] == {f"{page}/inner": f"html_publication {parent}"}
+    await next_day(env, quiet)
+    assert (await collect(env, govuk)).complete
+    assert sorted(quiet.asked) == sorted([MANUAL, parent, page, f"{page}/inner"])
 
 
 async def test_documents_that_stay_away_add_up_to_a_gap(
@@ -613,7 +651,7 @@ async def test_documents_that_stay_away_add_up_to_a_gap(
     await next_day(env, quiet)
     quiet.answers.clear()
     assert (await collect(env, govuk)).complete
-    assert set(quiet.asked) == {MANUAL, *pages[:4], *parents[4:7], *pages[4:7]}
+    assert set(quiet.asked) == {MANUAL, *parents[:7], *pages[:7]}
 
 
 async def test_what_had_no_good_answer_is_not_asked_when_its_type_is_no_longer_copied(
@@ -1627,6 +1665,7 @@ async def read_again(env: RunEnvironment, source: RegisteredSource) -> list[str]
         made = source.create(SourceHttp(fetcher, env.blobstore))
         made.http.last_answers = partial(last_answers, env.session_factory, source, copy.runs)
         made.http.to_ask_again = partial(to_ask_again, env.session_factory, source, copy.runs)
+        made.http.copy_began = copy.began
         refs = made.discover(copy.since)
         return [(await made.fetch(ref)).ref.native_id async for ref in refs]
 
@@ -1648,6 +1687,32 @@ async def test_a_later_reading_finds_every_document_of_a_copy(
     asked = list(api.asked)
     assert await read_again(env, govuk) == asked
     assert sorted(asked) == sorted([*WHOLE, *added])
+
+
+@pytest.mark.parametrize("days", [0, 1, 5, 14])
+async def test_a_copy_that_is_read_days_later_asks_for_the_same(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    monkeypatch: pytest.MonkeyPatch,
+    days: int,
+) -> None:
+    """The reading gets each answer with the time of now, so the slow pass cannot go by that."""
+    slow = [*paths_in({todays_slice(NOW)}, 3), *paths_in({(todays_slice(NOW) + days) % 30}, 5)]
+    for path in slow:
+        quiet.add(path)
+    await a_day_later(env, govuk, quiet)
+    assert (await collect(env, govuk)).complete
+    asked = list(quiet.asked)
+    assert set(slow[:3]) < set(asked)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return super().now(tz) + timedelta(days=days)
+
+    monkeypatch.setattr("lawc.fetch.fetcher.datetime", Later)
+    assert await read_again(env, govuk) == asked
 
 
 async def test_a_later_reading_asks_what_that_day_asked(

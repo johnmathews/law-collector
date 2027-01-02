@@ -1313,6 +1313,7 @@ async def run_source(
                 if env.copies is not None:
                     http.last_answers = env.copies.last_answers
                     http.to_ask_again = env.copies.to_ask_again
+                    http.copy_began = env.copies.began
                 collector = source.create(http)
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)

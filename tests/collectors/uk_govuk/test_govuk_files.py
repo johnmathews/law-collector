@@ -364,6 +364,19 @@ async def test_a_file_that_was_not_there_is_asked_again_by_the_next_copy(
     assert await read_again(env, filing) == asked
 
 
+async def test_a_file_of_a_page_is_asked_through_the_document_of_the_list(
+    env: RunEnvironment, filing: RegisteredSource, later: GovUk
+) -> None:
+    """Once the files of pages are copied too: the list does not name the page."""
+    config = filing.config.model_copy(update={"files_of": ("html_publication",)})
+    guidance = list(later.documents)[2]
+    lost = later.file("lost.pdf")
+    later.documents[PAGE].attachments = [lost]
+    later.file_answers = {lost["url"]: httpx2.Response(404)}
+    outcome = await collect(env, replace(filing, config=config))
+    assert outcome.copies["ask_again"] == {lost["url"]: f"html_publication {guidance}"}
+
+
 async def test_files_that_are_really_gone_are_no_gap_on_a_quiet_day(
     env: RunEnvironment, filing: RegisteredSource, later: GovUk
 ) -> None:

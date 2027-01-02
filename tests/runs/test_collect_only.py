@@ -1745,13 +1745,15 @@ async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
 ) -> None:
     """The types are in the address of the list, and the collector asks only what it never had, or
     what had no good answer in the copy before. A setting that changes later would leave every older
-    copy without its list."""
+    copy without its list. And each reading knows when its copy began."""
     site = "https://toy.example.test"
+    began: list[datetime | None] = []
     toy_api.add("A")
 
     async def discover(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
         types = ",".join(self.config.document_types)
         await self.http.get(f"{site}/changes?since=0&types={types}")
+        began.append(self.http.copy_began)
         had, again = await self.http.last_answers(), await self.http.to_ask_again()
         self.ask_again = {} if "two" in self.config.document_types else {"A": "no good"}
         for name in ("A", *(["B"] if "two" in self.config.document_types else [])):
@@ -1774,11 +1776,18 @@ async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
         copied = await collect(env, asking(**types))
         assert copied.complete
         assert copied.copies["document_types"] == list(types)
+    async with run_env.session_factory.begin() as session:  # one that went on from an older run
+        run = await session.get_one(Run, copied.run.run_id)
+        earlier = (run.started_at - timedelta(hours=1)).isoformat()
+        run.stats = {**run.stats, "copies": {**run.stats["copies"], "began": earlier}}
     reads = [(await read_copy(run_env, asking(two=9))).outcome.run for _ in range(2)]
     assert [(read.status, read.error, read.discovered) for read in reads] == [
         ("succeeded", None, 1),
         ("succeeded", None, 2),
     ]
+    first, second = began[:2]
+    assert first is not None and second is not None and first < second
+    assert began[2:] == [first, datetime.fromisoformat(earlier)]
     async with run_env.session_factory() as session:
         assert set(await session.scalars(select(Work.native_id))) == {"A", "B"}
 

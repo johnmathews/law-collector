@@ -353,6 +353,7 @@ class CopyReadingCollector(BaseCollector):
         sessions = plan.env.session_factory
         inner.http.last_answers = partial(last_answers, sessions, plan.source, plan.copy.runs)
         inner.http.to_ask_again = partial(to_ask_again, sessions, plan.source, plan.copy.runs)
+        inner.http.copy_began = plan.copy.began
 
     def routes(self) -> Sequence[Route]:
         return [replace(route, backfill=True) for route in self.inner.routes()]

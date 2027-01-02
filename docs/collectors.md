@@ -1107,6 +1107,9 @@ not count. It takes about 2 seconds for a year of copies of 118,000 documents. A
 200. The collector puts such a document in `BaseCollector.ask_again`, with what it needs to ask for it. A complete copy keeps that in its
 `ask_again`, and the next one gets it from `SourceHttp.to_ask_again()`. Only for a few: many are a gap.
 
+**What is asked by the day** goes by `SourceHttp.copy_began`, when the copy began. A later reading gets the same there. An answer's own
+`fetched_at` is then the time of the reading, so a request that went by that would differ.
+
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
 That holds too when the portal stayed silent ([fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)): the next
@@ -1197,7 +1200,7 @@ Refused, with exit `2` and nothing written:
 reading of older copies. It starts from the last complete copy that was read.
 
 **What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route,
-`[document_types]`, `last_answers()` and earlier answers, never on the clock. The reading gives it the types that the copy asked for, in their
+`[document_types]`, `last_answers()`, `to_ask_again()`, `copy_began` and earlier answers, never on the clock or on the time of an answer. The reading gives it the types that the copy asked for, in their
 order, those of them whose files it asked for, and the answers from before that copy. It also takes all it needs from an answer's body and its final address, because
 headers are not kept. A redirect is played again, so `final_url` and `source_url` are those of that day. Keep the host's
 `accept` and its policy for each host as they were until the copies are read: a request is found by what it asked.

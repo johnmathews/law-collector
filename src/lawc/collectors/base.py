@@ -662,6 +662,10 @@ class SourceHttp:
         later. Empty for a source that publishes."""
         self.to_ask_again: ToAskAgain = _nothing
         """`BaseCollector.ask_again` of the last complete copy before this one, in the same way."""
+        self.copy_began: datetime | None = None
+        """When the copy began that this run makes or reads. Whatever a collector asks by the day
+        goes by this: an answer's `fetched_at` is the time of the reading, which can be weeks
+        later. None for a source that publishes."""
 
     @classmethod
     def offline(cls) -> Self:
