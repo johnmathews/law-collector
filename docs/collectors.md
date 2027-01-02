@@ -539,7 +539,7 @@ succeeds.
 | `again_after` | only for a daily run made once more: the id of the run that got too little |
 | `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
 | `unpublished` | only when some did not come back: the documents that a held, quarantined or failed run had listed, as `count` and up to 1,000 ids under `missing` ([health §4](health.md#4-did-the-run-get-everything)) |
-| `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
+| `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`, and `name` where the source's list has one (`DocRef.name`). A character Postgres cannot store is written as `\ufffd` |
 | `failed_snapshots` | every `parse`, `invalid_document` and `unknown_mark` failure, and each stored file that a reader took for a web page (`web_page`), up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `failed_refs` | the first 5 files that could not be read (the same three stages): `raw_sha256` and what a golden fixture's `.meta.json` holds, with the whole reference and its hints. The repair agent makes a fixture from it ([repair agent §5](repair-agent.md#5-the-agents-tools)) |
 | `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description, and for an `unknown_mark` the list of marks (section 6.5) |

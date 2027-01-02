@@ -15,3 +15,14 @@ pace it takes 8 hours and more, and the worker makes one run at a time. So a dai
 
 Still to find out, from two whole copies: how often the tree's dates miss a change. Then the slow pass can become slower or must
 become faster.
+
+## The first copy, and revoked standards
+
+The first copy (03:13 to 06:17 CET, by hand) asked all 2,339 questions and was not complete. Two requests failed, and **76 standards answered with an
+empty list**, which our code called an error. They are no fault: the FCA's own list marks 74 of them as revoked or deleted. The Handbook
+says the same with a 404, so nobody had looked for it.
+
+- **Decision:** an empty standard that the list calls revoked or deleted is an answer, and does not count against a limit. A higher limit was the other way,
+  but their number grows with each instrument that the FCA revokes: from 67 allowed to 76 found, before the first day.
+- **An empty one without such a mark counts as not there.** Two are so. It is asked every day, as it can be a fault.
+- **Three standards are marked as revoked and do have a text.** So the mark alone does not decide, and each is asked all the same.

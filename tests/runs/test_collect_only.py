@@ -47,7 +47,7 @@ from lawc.pipeline.service import republish_run
 from lawc.pipeline.verdicts import default_verdict_provider
 from lawc.runs.cancel import CancelRefusedError, cancel_run
 from lawc.runs.close import CloseRefusedError, close_run
-from lawc.runs.collect_only import CollectOnlyError, collect
+from lawc.runs.collect_only import CollectOnlyError, NextTurn, collect, next_turn
 from lawc.runs.copies import answers_of, copies_of, last_answers
 from lawc.runs.jobs import (
     QUEUE,
@@ -1671,6 +1671,39 @@ async def test_a_turn_of_yesterday_that_kept_the_daily_run_out_makes_todays_copy
         assert (run.kind, run.stats["copies"]["goes_on_from"]) == (RunKind.SCHEDULED, [])
 
 
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ("2027-07-01T07:15+00:00", NextTurn.DAY_OVER),  # 09:15 in Amsterdam, in summer time
+        ("2027-07-01T07:45+00:00", NextTurn.TODAYS_COPY),
+        ("2027-06-30T22:15+00:00", NextTurn.DAY_OVER),  # 00:15: a new day there
+    ],
+)
+async def test_the_time_of_the_daily_run_is_that_of_the_schedules_own_zone(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    now: str,
+    expected: NextTurn,
+) -> None:
+    toy_api.add("A")
+    toy_api.add("B")
+    gave = (await collect(run_env, source, turn=timedelta(0))).run.run_id
+
+    class Then(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return datetime.fromisoformat(now).astimezone(tz)
+
+    monkeypatch.setattr("lawc.runs.collect_only.datetime", Then)
+    daily = source.config.schedule.model_copy(update={"cron": "30 9 * * *"})
+    config = source.config.model_copy(update={"schedule": daily, "enabled": True})
+    there = replace(source, config=config)
+    found = await next_turn(run_env, there, gave, kind=RunKind.SCHEDULED, route=None)
+    assert found is expected
+
+
 async def test_a_turn_ends_with_the_switch_of_its_source(
     fresh_database_url: str, run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -1753,6 +1786,32 @@ async def test_an_answer_that_the_collector_cannot_use_is_not_asked_in_every_tur
     assert not outcome.gave_way and not outcome.complete
     await collect(run_env, source, turn=timedelta(hours=1))
     assert [path for path in _asked(toy_api) if path != "/changes"] == docs * 2
+
+
+async def test_a_document_that_gave_no_use_and_then_failed_is_not_asked_in_every_turn(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its first answer, of a run before the turns, counts before the failure of a turn."""
+    for name in "ABC":
+        toy_api.add(name)
+    toy_api.statuses["C"] = 400
+    assert not (await collect(run_env, source)).complete
+    get = SourceHttp.get
+
+    async def picky(self: SourceHttp, url: str, **more: Any) -> Any:
+        return await get(self, url, **more, usable=lambda had: False)
+
+    monkeypatch.setattr(SourceHttp, "get", picky)
+    toy_api.statuses["A"] = 400
+    toy_api.requests.clear()
+    while (await collect(run_env, source, turn=timedelta(0))).gave_way:
+        assert _asked(toy_api).count("/docs/A.json") == 1
+    assert sorted(path for path in _asked(toy_api) if path != "/changes") == [
+        f"/docs/{name}.json" for name in "ABC"
+    ]
 
 
 async def test_a_failure_that_the_collector_bears_still_counts_after_a_turn(

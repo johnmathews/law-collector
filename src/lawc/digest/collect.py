@@ -183,9 +183,12 @@ def _copy(row: Row[*tuple[Any, ...]], source: RegisteredSource) -> CopyFact | No
         return None
     why = tuple(row.copies.get("why") or ())
     failed = tuple(dict.fromkeys(each["native_id"] for each in row.failed_in_copy or ()))
+    called = {
+        each["native_id"]: each["name"] for each in row.failed_in_copy or () if each.get("name")
+    }
     day = day_in(source, row.started_at)
     complete = bool(row.copies.get("complete"))
-    return CopyFact(complete, day, why, failed, gave_way=GAVE_WAY in why)
+    return CopyFact(complete, day, why, failed, called, gave_way=GAVE_WAY in why)
 
 
 def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None) -> RunFact:

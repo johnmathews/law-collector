@@ -35,9 +35,11 @@ NOT_THERE = httpx2.Response(404, json={"detail": "No provisions available"})
 FROM_THE_START = datetime(2005, 1, 1, tzinfo=UTC)
 
 
-def chapter(entity_id: str, dated: str | None = OLD, *below: dict[str, Any]) -> dict[str, Any]:
+def chapter(
+    entity_id: str, dated: str | None = OLD, *below: dict[str, Any], name: str = "x"
+) -> dict[str, Any]:
     return {
-        "name": f"{entity_id} x",
+        "name": f"{entity_id} {name}",
         "type": "chapter",
         "entityId": entity_id,
         "lastmodifieddate": dated,
@@ -82,7 +84,8 @@ async def asked(env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", **mor
 
 async def counted(env: RunEnvironment, outcome: CopyOutcome) -> Any:
     async with env.session_factory() as session:
-        return (await session.get_one(Run, outcome.run.run_id)).stats["counted"]
+        found = (await session.get_one(Run, outcome.run.run_id)).stats["counted"]
+    return {"chapters asked": found["chapters asked"]}
 
 
 @pytest.fixture
@@ -108,6 +111,26 @@ async def test_a_quiet_day_asks_for_the_lists_and_the_chapters_whose_turn_it_is(
     await asked(env, fca, quiet)
     await days_ago(env, 1)
     assert await asked(env, fca, quiet) == set(due)
+
+
+async def test_an_empty_standard_is_asked_every_day_unless_the_list_calls_it_revoked(
+    env: RunEnvironment, fca: RegisteredSource, quiet: "FcaApi"
+) -> None:
+    """A revoked one has its turn once a week, and a new date in the list brings it forward."""
+    gone, due, empty = (*turn_in(2, 1), *turn_in(0, 1), *turn_in(3, 5)[4:])
+    quiet.standards += [
+        chapter(gone, name="[revoked]"),
+        chapter(due, name="[revoked]"),
+        chapter(empty),
+    ]
+    nothing = httpx2.Response(200, json={"provision": []})
+    quiet.answers |= dict.fromkeys((gone, due, empty), nothing)
+    await asked(env, fca, quiet)
+    await days_ago(env, 1)
+    assert await asked(env, fca, quiet) == {due, empty}
+    await days_ago(env, 1)
+    quiet.standards[2]["lastmodifieddate"] = str(today())
+    assert await asked(env, fca, quiet) == {gone, due, empty}
 
 
 async def test_each_chapter_is_asked_once_in_a_week(

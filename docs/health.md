@@ -448,7 +448,7 @@ seconds, for every registered source, scheduled or not:
 
 | Metric | Labels | Value |
 | --- | --- | --- |
-| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`; for a source that only keeps copies `copied at 06:30`, `copied on a schedule` or `copied by hand`, so that no panel calls it late. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
+| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30` (with the zone when it is not Amsterdam: `daily at 08:30 London time`), `on a schedule` or `by hand`; for a source that only keeps copies `copied at 06:30`, `copied on a schedule` or `copied by hand`, so that no panel calls it late. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
 | `lawc_source_state_run_id` | `source` | the id of that run |
 | `lawc_source_last_published_timestamp_seconds` | `source` | when the latest published run finished, of any kind |
 | `lawc_source_last_daily_timestamp_seconds` | `source` | when the latest published *daily* run finished; a run by hand does not count |

@@ -863,13 +863,17 @@ def _no_copy(run: RunFact, made: CopyFact, *, over: bool) -> str:
 
 
 def takes_turns(facts: Facts, source: str) -> bool:
-    """Whether today's copy gave way to other runs and goes on by itself after them: its next turn
-    waits, or is going on."""
-    runs = [run for run in facts.runs if run.source == source and run.copy is not None]
-    newest = max(runs, key=lambda run: run.id, default=None)
-    if newest is None or newest.copy is None or source not in facts.queued:
-        return False
-    return newest.copy.gave_way and newest.copy.day == facts.at.astimezone(AMSTERDAM).date()
+    """Whether today's copy gave way to other runs and goes on by itself after them: a run of the
+    source waits, or is going on. A deploy can have cut the newest turn short; the next one goes on
+    all the same."""
+    today = facts.at.astimezone(AMSTERDAM).date()
+    made = [
+        run.copy
+        for run in facts.runs
+        if run.source == source and run.copy is not None and run.copy.day == today
+    ]
+    gave_way = any(copy.gave_way for copy in made) and not any(copy.complete for copy in made)
+    return gave_way and source in facts.queued
 
 
 def _without_turns(
@@ -933,7 +937,9 @@ def _failed_in(run: RunFact, made: CopyFact) -> tuple[About, ...]:
     if run.status is not RunStatus.SUCCEEDED:
         return ()
     return tuple(
-        About(named(run.source, document), "could not be collected.")
+        About(
+            named(run.source, document, title=made.called.get(document)), "could not be collected."
+        )
         for document in made.failed[:FAILED_NAMED]
     )
 

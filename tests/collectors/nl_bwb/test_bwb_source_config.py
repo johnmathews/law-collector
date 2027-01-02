@@ -20,9 +20,9 @@ def test_pin_enabled_after_the_backfill() -> None:
 
 def test_pin_the_enabled_sources() -> None:
     # nl_op was switched on by W44 (nl-op.md section 4.1), eu_cellar by W74 (eu-cellar.md
-    # section 4.6), each after its backfill.
+    # section 4.6), each after its backfill. uk_fca_handbook only keeps copies (W5).
     enabled = sorted(source.key for source in Registry.discover().enabled())
-    assert enabled == ["eu_cellar", "nl_bwb", "nl_op"]
+    assert enabled == ["eu_cellar", "nl_bwb", "nl_op", "uk_fca_handbook"]
 
 
 def test_pin_daily_schedule_and_first_run_lookback() -> None:

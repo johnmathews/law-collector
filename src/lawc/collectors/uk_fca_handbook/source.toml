@@ -4,8 +4,7 @@
 key = "uk_fca_handbook"
 name = "FCA Handbook"
 jurisdiction = "GB"
-# Waits for a first copy by hand.
-enabled = false
+enabled = true
 # The API refuses past dates, so the copies start before there is a reader.
 collect_only = true
 description = "The FCA's rules and guidance, the technical standards and the glossary, as they read each day."

@@ -443,8 +443,10 @@ def _collected(source: RegisteredSource) -> str:
     schedule = source.config.schedule
     minute, hour, *rest = schedule.cron.split()
     plain = minute.isdigit() and hour.isdigit() and rest == ["*"] * 3
-    if plain and schedule.timezone == AMSTERDAM.key:
-        return f"{copied or 'daily '}at {int(hour):02}:{int(minute):02}"
+    if plain:
+        zone = schedule.timezone
+        city = "" if zone == AMSTERDAM.key else f" {zone.rpartition('/')[2].replace('_', ' ')} time"
+        return f"{copied or 'daily '}at {int(hour):02}:{int(minute):02}{city}"
     return f"{copied}on a schedule"
 
 
