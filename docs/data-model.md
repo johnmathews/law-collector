@@ -323,6 +323,10 @@ pgvector is installed by migration `0001` and unused until M1.1.
   example: it takes its locks together, waits half a second at most for them, and tries again after a pause, so no
   request waits longer. It fills nothing, and its checks are `NOT VALID`, because validating one reads the whole
   table. After its last try it ends with an error, and the database is as it was.
+- **The version before must still run.** Each migration is a transaction of its own, so a failure can leave the old API and
+  worker on a newer database ([operations §2](operations.md#2-deploying-and-upgrading)). So a migration only adds: a column
+  that may be empty or has a default, a table, an index, a wider check. What the old code still reads or writes goes in a later release.
+  `0018` keeps to it: all its columns may be empty, and its check on `change_event` only allows one kind more.
 - **New models** go in a new module under `src/lawc/db/models/`; the package imports
   every module in it, so Alembic sees them.
 - **Writing.** The models declare no ORM relationships, so one flush does not order
