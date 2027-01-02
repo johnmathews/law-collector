@@ -41,8 +41,6 @@ ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 CONTAINERS = frozenset({"blocks", "sourcebook"})
 """The nodes above the chapters."""
 
-MOST_NOT_THERE = 20
-"""Chapters that answer 404. Two are known (the glossary's own, in the Handbook's tree)."""
 NAMED = 3
 """How many chapters a reason names. The log names all."""
 
@@ -60,20 +58,36 @@ class TreeError(CollectorError):
 @dataclass(frozen=True, slots=True)
 class Tree:
     """A list of chapters: what a person calls it, its endpoint, the field that holds it, the
-    endpoint that gives one of its chapters, and the fewest chapters that it names when it is
-    whole."""
+    endpoint that gives one of its chapters, the fewest chapters that it names when it is whole,
+    and the most of them that answer 404 for good."""
 
     name: str
     endpoint: str
     field: str
     chapters: str
     fewest: int
+    most_not_there: int
 
 
-# They named 979 and 1,357 chapters on 2027-01-01. One in twenty may go before a copy has a gap.
+# They named 979 and 1,357 chapters on 2027-01-01. One in twenty may go, or answer 404, before a
+# copy has a gap. About 23 of the Handbook's do for good, most of them old lists of powers.
 TREES = (
-    Tree("the Handbook's list", "handbook_tree", "tree", "handbook_chapter", fewest=930),
-    Tree("the list of standards", "standards_tree", "technical_standards", "standard", fewest=1290),
+    Tree(
+        "the Handbook's list",
+        "handbook_tree",
+        "tree",
+        "handbook_chapter",
+        fewest=930,
+        most_not_there=49,
+    ),
+    Tree(
+        "the list of standards",
+        "standards_tree",
+        "technical_standards",
+        "standard",
+        fewest=1290,
+        most_not_there=67,
+    ),
 )
 
 
@@ -85,7 +99,7 @@ class FcaHandbookCollector(CollectorWithoutReader):
         self._skipped: Counter[str] = Counter()
         self.skipped = self._skipped
         self._left_out: list[str] = []
-        self._not_there = 0
+        self._not_there: Counter[str | None] = Counter()
         self._no_glossary = False
 
     def routes(self) -> Sequence[Route]:
@@ -128,11 +142,13 @@ class FcaHandbookCollector(CollectorWithoutReader):
     def _note_what_is_missing(self) -> None:
         if self._no_glossary:
             self.gaps.append("the glossary is not there")
-        if self._not_there > MOST_NOT_THERE:
-            self.gaps.append(
-                f"{self._not_there} chapters are not there, and at most {MOST_NOT_THERE} are "
-                "expected"
-            )
+        for tree in TREES:
+            missing = self._not_there[self.config.endpoint(tree.chapters)]
+            if missing > tree.most_not_there:
+                self.gaps.append(
+                    f"{missing} chapters of {tree.name} are not there, and at most "
+                    f"{tree.most_not_there} are expected"
+                )
         if count := len(self._left_out):
             more = f" and {count - NAMED} more" if count > NAMED else ""
             self.gaps.append(
@@ -149,7 +165,7 @@ class FcaHandbookCollector(CollectorWithoutReader):
         answer = await self.http.post_json(ref.url, asked, usable=lambda had: _is_good(had, name))
         if answer.result.status in NOT_THERE:
             self._no_glossary |= whole
-            self._not_there += not whole
+            self._not_there[ref.url] += 1
         snapshot = answer.snapshot(ref)
         _entries(snapshot.body, name)
         return snapshot

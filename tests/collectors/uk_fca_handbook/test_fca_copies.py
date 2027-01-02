@@ -245,19 +245,34 @@ async def test_a_glossary_that_is_not_there_is_a_gap(
     assert api.asked_for() == WHOLE
 
 
-@pytest.mark.parametrize(("missing", "complete"), [(20, True), (21, False)])
-async def test_many_chapters_that_are_not_there_are_a_gap(
-    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", missing: int, complete: bool
+@pytest.mark.parametrize(
+    ("chapters", "standards", "why"),
+    [
+        (49, 67, []),
+        (50, 0, ["50 chapters of the Handbook's list are not there, and at most 49 are expected"]),
+        (
+            0,
+            68,
+            ["68 chapters of the list of standards are not there, and at most 67 are expected"],
+        ),
+    ],
+)
+async def test_more_than_one_in_twenty_chapters_that_are_not_there_are_a_gap(
+    env: RunEnvironment,
+    fca: RegisteredSource,
+    api: "FcaApi",
+    chapters: int,
+    standards: int,
+    why: list[str],
 ) -> None:
-    """Two are known to answer 404. A fault of the API can look the same."""
-    gone = [f"gone{n}" for n in range(missing)]
-    api.chapters += [chapter(each) for each in gone[:10]]
-    api.standards += [chapter(each) for each in gone[10:]]
-    api.answers |= dict.fromkeys(gone, NOT_THERE)
+    """Some answer 404 for good, as the old lists of powers do. A fault of the API can look the
+    same."""
+    gone = [f"gone{n}" for n in range(chapters)], [f"old{n}" for n in range(standards)]
+    api.chapters += [chapter(each) for each in gone[0]]
+    api.standards += [chapter(each) for each in gone[1]]
+    api.answers |= dict.fromkeys(gone[0] + gone[1], NOT_THERE)
     outcome = await collect(env, fca)
-    assert outcome.complete is complete
-    whys = [] if complete else [f"{missing} chapters are not there, and at most 20 are expected"]
-    assert outcome.copies["why"] == whys
+    assert (outcome.complete, outcome.copies["why"]) == (not why, why)
 
 
 @pytest.mark.parametrize(

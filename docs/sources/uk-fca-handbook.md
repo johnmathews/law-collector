@@ -1,6 +1,6 @@
 # The FCA Handbook
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§3 to §5: [the collector](../../tests/collectors/uk_fca_handbook/test_fca_copies.py), [its settings](../../tests/collectors/uk_fca_handbook/test_fca_source_config.py)). **Covers:** `src/lawc/collectors/uk_fca_handbook/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§3 to §5: [the collector](../../tests/collectors/uk_fca_handbook/test_fca_copies.py), [its settings](../../tests/collectors/uk_fca_handbook/test_fca_source_config.py)). **Covers:** `src/lawc/collectors/uk_fca_handbook/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -75,7 +75,7 @@ From fourteen requests, made between 19:05 and 19:14 CET:
   standard that was asked had none.
 - **The same question twice** gave the same bytes, some seconds apart. Only the Handbook's tree has `generated_at`.
 - **An unknown id is a 400** ("Invalid chapter_id"). **A chapter without provisions is a 404** ("No provisions available"):
-  `glossaryter` and `glossarydef`, the glossary's own two in the tree. So every copy has at least two requests `without_file`, and can
+  `glossaryter` and `glossarydef`, the glossary's own two in the tree. Such an answer is `without_file`, and the copy can
   be complete.
 - **A chapter can be a link only:** `iprufsoc-link` has one provision, which points to a PDF on the website.
 - **Small answers can be slow.** The first ten took 0.2 to 0.5 seconds, SUP 16 included. Five minutes later three small ones took about
@@ -108,7 +108,9 @@ depends on nothing but the trees, so the requests of two days are the same while
   - a chapter has no id, or one that does not fit the pattern. The run's `skipped` counts them, and the log names them.
     An id that is listed twice is asked once, and is no gap;
   - the glossary answers 404;
-  - more than 20 chapters answer 404. Two are known. The first copy tells whether the revoked standards add to them.
+  - more than 49 chapters of the Handbook or 67 of the standards answer 404: one in twenty of what each tree names. About 23 of
+    the Handbook's do so for good: the glossary's two, GEN TP 3, and the lists "Sch 4 Powers exercised" that are dated 2013-04-01
+    (the tree has 20, and the first six that were asked answered 404). The first copy tells how many of the standards do.
 - **A 404 is asked again** by the next try of the same day, like a broken answer: a fault of the API can look like it.
 - **A chapter that is marked as deleted is asked all the same.**
 
