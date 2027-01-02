@@ -22,9 +22,10 @@ The types to ask for are a setting, `[document_types]` in `source.toml`. Counted
 | `cma_case` | 2,603 | 0 |
 | `statutory_guidance` | 1,324 | 299 |
 | `regulation` | 813 | 94 |
-| `detailed_guide`, `manual_section`, `manual` | 10,665, 2,669 and 176 | not counted |
+| `detailed_guide` | 10,665 | 1,649 |
+| `manual_section`, `manual` | 2,669 and 176 | 0 |
 
-That is 112,746 documents, and an estimated 5,000 to 6,000 attachments that are pages of their own. "Regulation" is not law in
+The first copy, a day later, had 114,392 documents and 5,550 attachments that are pages of their own, 2,264 of all these withdrawn. "Regulation" is not law in
 general: the samples are articles on military aviation and rules for exams.
 
 **Left out:** `guidance` (25,539), `guide` (862), calls for evidence (756), `government_response` (642) and `statutory_instrument`
@@ -99,6 +100,8 @@ What follows from the first rule:
   than the answer, or newer. A later try of the same copy asks for that document again. Of a change from longer ago there is nothing newer to wait for: the list and the
   document disagree, and the run counts that as `listed_with_another_date`. In 48 documents of 1 January 2027 the list was never
   more than 26 minutes ahead.
+- **A small edit that the search never names** comes with the slow pass. In the first copy 417 documents had another date than the list. Of 170 guides
+  asked again, 2 were 7 and 56 days newer than the list, with no new date of publication.
 - **What can still come late,** until the slow pass: a change that the list never names.
 
 **Complete** ([collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) also takes that the collector found no gap. These are gaps:
@@ -185,7 +188,7 @@ SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
 | `without_text` | documents with an empty text |
 | `with_pages` | documents with an attachment that is a page |
 | `files` | the files that the documents name. One that two documents name counts twice |
-| `listed_with_another_date` | documents that are newer or older than the list says. It should stay near 0 |
+| `listed_with_another_date` | documents that are newer or older than the list says. 417 in the first copy, none of them HMRC's (§4) |
 | **Types in `files_of`** | |
 | `files_copied`, `files_copied_bytes` | the files that the copy has, each once, and their real size. Files that did not change are among them |
 | `files_not_there`, `files_of_another_size`, `files_elsewhere` | see above |
@@ -196,17 +199,18 @@ SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
 | `only_files_files`, `only_files_bytes`, `only_files_without_size` | the files of those |
 | `only_files_text` | the characters of text that those have on GOV.UK itself |
 
-The files of CMA cases have no size, so their bytes are not known.
+The files of CMA cases have no size. 59 of them, from 25 cases, had 0.63 MB on average and 0.22 MB in the middle. Some are on an older
+host, `assets.digital.cabinet-office.gov.uk`, which `[endpoints]` does not name: before `cma_case` goes in `files_of`, that host has to be added.
 
 ## 6. What it costs
 
 | | First copy | A day |
 | --- | --- | --- |
-| Requests, without files | about 119,000 | about 5,000: 78 lists, up to 1,000 changed, 3,700 of the slow pass, attachments |
+| Requests, without files | 120,024 | about 5,000: 78 lists, up to 1,000 changed, 3,700 of the slow pass, attachments |
 | At 60 a minute | 33 h | 1 h 25 min |
 | At 300 a minute | 6 h 40 min | 17 min |
-| At 600 a minute | 3 h 50 min | 10 min |
-| Size, unpacked | about 1.4 GB, and 2.6 GB if attachments are as large as the one seen | 43 MB of lists, and the changes |
+| At 600 a minute | 3 h 38 min, measured on the server | 10 min |
+| Size, unpacked | 1.64 GB | 43 MB of lists, and the changes |
 
 **The files of the two types come on top of that.** Estimates, from the attachments in the lists of 1 January 2027 and the sizes of 12 files:
 
@@ -221,7 +225,16 @@ The files of CMA cases have no size, so their bytes are not known.
   made-up answers of 0.1 second, the average that was seen. The times above use that.
 - **The file server gets 600 a minute too,** one request at a time. It publishes no limit, so this is the owner's choice. With 0.3 seconds for a
   file it is asked about 200 times a minute.
-- **The other types have far more files.** Consultations: about 30,000, near 14 GB. One CMA case has 177.
+- **The other types have far more files.** Counted in the first copy:
+
+| Type | Files | Size | Documents that are only files |
+| --- | --- | --- | --- |
+| `statutory_guidance`, `regulation`: copied | 5,921 | 2.98 GB | 1,770 of 2,530 |
+| the consultations | 24,908 | 29.6 GB | 4,725 of 7,641 |
+| `cma_case` | 20,693 | about 13 GB, from a sample | 1,949 of 2,603 |
+| `detailed_guide` | 36,111 | 57.6 GB | 2,594 of 12,312 |
+| `manual_section` | 2,162 | not stated | 331 of 2,668 |
+
 - **The search shares this rate,** as it is on the same host. Its pages take 0.5 to 1.7 seconds each, so one at a time is at most 120 a minute.
 - **After a 429** the host is asked 20% slower ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 - **A day on which HMRC publishes all its manuals again** has some 86,000 requests more, which is 2 h 50 min. The worker makes one run at a
@@ -273,13 +286,14 @@ Why this way, and no other:
 | Question | Answer |
 | --- | --- |
 | Memory limit | 1 GB, the limit of the `worker` service, which this container gets too |
-| Highest memory measured | 258 MB, with a made-up portal of 112,498 documents and 5,625 attachments, stopped after 60,000 and gone on with |
+| Highest memory measured | 232 MB on the server; on a Mac 258 MB, with a made-up portal of 112,498 documents and 5,625 attachments, stopped after 60,000 and gone on with |
 | Requests a minute | 600 at most, one at a time; about 515 in practice |
-| Time | 3 h 50 min at 600 a minute, 6 h 40 min at 300, 33 h at 60; the files take 35 to 55 minutes more |
+| Time | 3 h 38 min on the server at 600 a minute; the files take 35 to 55 minutes more |
 | Disk | §6 |
 | After a restart | the same command goes on: it reads the list again and asks for no document that it has, also on another day. Taking over 60,000 documents took about 6 minutes |
 
-It was measured on a Mac, with the database beside it and the files on its disk. The server and Garage were not measured. The made-up
+The first copy was made on the server on 2 January 2027, 07:50 to 11:28 CET: 120,024 requests, none failed, no 429 and no 5xx. The going on was measured on a Mac,
+with the database beside it and the files on its disk. The made-up
 documents were 9 kB each. The largest real one that was seen is 1.06 MB.
 
 **Memory with files.** Measured on the same Mac with made-up files, over real HTTP and with the real store client before a small S3 server:
@@ -300,13 +314,10 @@ high, the mended setting can come a day later, and nothing is asked twice.
 
 ## 8. What is not known
 
-- Whether the whole list can be read without a gap: no more than two pages that follow each other were read.
 - Whether an attachment that is a page can change while its parent does not. Then it waits for its parent's turn in the slow pass.
-- Whether a CMA case without attachments has an empty list or none. Each of the 300 attachments seen in 8 cases and 5 sections of manuals
-  names its type.
+- Whether a CMA case without attachments has an empty list or none.
 - How many documents change on a normal working day. The days that were seen are holidays.
 - The limit of the search, and what it does when it is asked too fast.
-- How many withdrawn documents the last three types of §1 have, and how large an attachment is on average.
 - How many of the files that documents name are dead, or have another size than stated: 4 of 4 were right. When more than one in 50 is really dead, the first
   copy stays incomplete. Then `ONE_IN` in the collector has to change.
 - What the file server does when it is asked fast. It took the `Accept` header of `source.toml` (3 of 3 files came).
