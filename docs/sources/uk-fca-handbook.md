@@ -1,6 +1,6 @@
 # The FCA Handbook
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§3 to §5: [the collector](../../tests/collectors/uk_fca_handbook/test_fca_copies.py), [its settings](../../tests/collectors/uk_fca_handbook/test_fca_source_config.py)). **Covers:** `src/lawc/collectors/uk_fca_handbook/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§3 to §5: [the collector](../../tests/collectors/uk_fca_handbook/test_fca_copies.py), [what a day asks](../../tests/collectors/uk_fca_handbook/test_fca_daily.py), [its settings](../../tests/collectors/uk_fca_handbook/test_fca_source_config.py)). **Covers:** `src/lawc/collectors/uk_fca_handbook/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -91,12 +91,33 @@ From fourteen requests, made between 19:05 and 19:14 CET:
   decides whether to leave it out.
 - SUSPECTED: the slow answers are of chapters that nobody had asked for lately. It may also have been a bad moment.
 - SUSPECTED: an answer stays the same from day to day when no rule changed.
-- Not known: whether `lastmodifieddate` moves with each change of a rule. So every chapter is read every day.
+- Not known: whether `lastmodifieddate` moves with each change of a rule. In PRIN 1, SUP 16 and `s17c122` the newest date in the
+  tree is also the newest date of the rules. But 55 of the 111 sections of SUP 16 have an older date than their newest rule. So
+  the tree's dates are not trusted alone (§4.1). Two whole copies, compared, will show how often they miss a change.
 
 ## 4. One copy
 
-`discover` asks for the glossary, the Handbook's tree and its chapters, then the tree of standards and its chapters. It
-depends on nothing but the trees, so the requests of two days are the same while the trees are.
+`discover` asks for the glossary, the Handbook's tree and its chapters, then the tree of standards and its chapters. The first
+copy asks for every chapter. After a complete copy, a day asks for the chapters that are due.
+
+### 4.1 Which chapters are due
+
+1. **Without a text so far:** a new chapter, and one that has answered 404 each time.
+2. **With a new date:** the newest date in the tree, of the chapter or of anything below it, is later than a week before our last
+   text. The week is there because a date is the day of a change, and a change can be entered later.
+3. **Not there last time:** it answered 404 in the last complete copy.
+4. **In the slow pass:** one in 7 of the others. A hash of the id says on which day, by the London date on which the copy began. A
+   chapter that missed its turn, because that day's copy was not complete, is asked the next day.
+
+**A change that the tree does not show is seen up to 7 days late.** So for such a change we know only that it came after the day
+on which the chapter was last asked. `fetch_copy` has a row for each question of each day, so a reader can tell which chapters
+were asked on a day, and must not give a change a surer date than that, unless the rule itself has one (`ProvisionDate`). The
+run's row counts why chapters were asked (`stats.counted`).
+
+**A whole copy by hand:** `lawc run uk_fca_handbook --since 2005-01-01`. That is the oldest date in the trees, so every chapter
+is due, and the copy counts as complete like any other.
+
+### 4.2 When a copy is not complete
 
 - **An empty or broken tree is an error,** and so is a sourcebook without chapters that is not marked as deleted. The run
   first collects all that the other lists name, and then fails. So the day is not lost, the copy is not complete, and the
@@ -116,18 +137,25 @@ depends on nothing but the trees, so the requests of two days are the same while
 
 ## 5. What a copy costs
 
+| | The first copy, or a whole one | A later day |
+| --- | --- | --- |
+| Requests | 2,339: 2 trees, 979 chapters, 1,357 standards, the glossary | about 360 to 400, an estimate |
+| Time at 60 a minute | 39 minutes at least | 7 minutes at least |
+| At the pace of the night of 2 January 2027 | 8 hours and more | about 80 minutes |
+
 | | |
 | --- | --- |
-| Requests | 2,339: 2 trees, 979 chapters, 1,357 standards, the glossary |
-| Time at 60 a minute | 39 minutes at least |
-| After a 429, at 48 a minute | 49 minutes at least |
-| If each answer takes 11 seconds | about 7 hours, at any rate |
 | Size, unpacked | 85 to 150 MB, an estimate; about an eighth of that over the line |
 | Largest answer seen | SUP 16, 4.1 MB |
 
 The size rests on few answers: PRIN 1 (20 kB a section), SUP 16 (36 kB) and one standard (3 kB an article). The first
 copy gives the real figure, and the real time. Requests go one at a time, so a slow answer counts in full, and a higher rate helps
 only as long as answers come faster than it asks.
+
+**The API has good and bad minutes.** In the first 52 minutes of the first copy (2 January 2027, 03:13 to 04:06 CET) 246 answers
+came. In good minutes an answer took 1 to 3 seconds. In bad ones, for minutes on end, it took 20 to 30 seconds, and after about 30
+seconds came a 504. Fifteen requests got a 502 or a 504 with a `Retry-After` of one or two minutes, which took 25 of the 52
+minutes, and each passed at a later try. The size of a chapter has no part in it: SUP 16, 4.1 MB, once took 0.4 seconds.
 
 **The rate is the limit itself: 60 a minute,** one request at a time. The owner chose it on 1 January 2027, in place of
 [80% of a published limit](README.md#31-how-fast-to-ask-the-portal). The limit counts for each route, and nearly all requests go
@@ -138,7 +166,7 @@ slower: at 48 a minute, and after a further 429 at 38, then 30. An hour without 
 
 - **The Handbook's tree is a new file every day,** because of `generated_at`: 1.1 MB a day, 390 MB a year, about 50 MB as
   Garage packs it. The date is not taken out: what is stored is what the FCA sent.
-- **Rows:** 854,000, about 265 MB in the database.
+- **Rows:** about 140,000, some 45 MB in the database.
 - **Changed chapters:** not known yet. In the trees, 63 chapters and 3 standards have a date in the last 30 days.
 
 **When.** 08:30 London time, which is 09:30 in Amsterdam all year. The other sources have finished by then, and the whole day is

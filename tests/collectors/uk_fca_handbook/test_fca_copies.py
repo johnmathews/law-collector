@@ -82,20 +82,6 @@ async def test_what_is_asked(env: RunEnvironment, fca: RegisteredSource, api: "F
     assert api.keys == {"Bearer MADE-UP-KEY.0123456789"}
 
 
-async def test_two_days_ask_the_same(
-    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
-) -> None:
-    first = await collect(env, fca)
-    before, api.asked = api.asked, []
-    api.day = "2027-01-02"
-    second = await collect(env, fca)
-    assert api.asked == before
-    keys = [{row.request_key for row in await rows(env, outcome)} for outcome in (first, second)]
-    assert keys[0] == keys[1]
-    # Only the tree with its date is a new file.
-    assert (second.complete, second.copies["new_files"]) == (True, 1)
-
-
 async def test_a_chapter_without_an_answer_of_its_own_is_no_gap(
     env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
 ) -> None:

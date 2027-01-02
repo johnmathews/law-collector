@@ -60,7 +60,8 @@ base_delay_seconds = 5.0
 # the London day on which it started, so the rest of the day is left to try again.
 cron = "30 8 * * *"
 timezone = "Europe/London"
-# Every run asks for everything, so these two change nothing here.
+# A date in the trees from a week before our last text counts as new, whatever these two say
+# (docs/sources/uk-fca-handbook.md §4.1). The first run asks for everything.
 overlap_hours = 48
 initial_lookback_days = 2
 
