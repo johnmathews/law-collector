@@ -1594,6 +1594,20 @@ async def test_a_copy_is_read_with_the_files_of_types_that_it_was_made_with(
     assert read == [(), ("act",), ("act", "notice")]
 
 
+async def test_reading_a_copy_publishes_no_more_than_the_first_batch(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi", batch_of_two: str
+) -> None:
+    """A run that reads a copy wraps the source, and takes its limit along."""
+    for name in "ABC":
+        toy_api.add(name)
+    copied = await collect(run_env, source)
+    await days_ago(run_env, copied.run.run_id, 1)
+    read = await read_copy(run_env, source)
+    assert read.outcome.publish.verdict is RunVerdict.HELD
+    assert read.outcome.publish.reason.startswith(batch_of_two)
+    assert await count(run_env, Expression) == 0
+
+
 async def test_day_two_is_not_read_before_day_one(
     run_env: RunEnvironment, source: RegisteredSource, two_days: tuple[int, int]
 ) -> None:

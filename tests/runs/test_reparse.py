@@ -216,6 +216,24 @@ async def test_a_stored_failure_is_reparsed_and_published_with_no_request(
     assert blobstore.writes == writes_before
 
 
+async def test_neither_a_backfill_nor_a_reparse_publishes_more_than_the_first_batch(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    batch_of_two: str,
+) -> None:
+    """The backfill published the two that it could read. Reading the third one again makes three,
+    and so does a second backfill of the same days."""
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    again = await reparse_run(run_env, toy, past)
+    backfill = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    for outcome in (again, backfill):
+        assert outcome.publish.verdict is RunVerdict.HELD
+        assert outcome.publish.reason.startswith(batch_of_two)
+    assert await _count(run_env, Expression) == 2
+
+
 async def test_the_reparse_keeps_the_failed_document_s_provenance(
     run_env: RunEnvironment,
     toy: RegisteredSource,

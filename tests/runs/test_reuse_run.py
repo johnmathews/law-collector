@@ -205,6 +205,17 @@ async def test_a_reused_document_is_staged_as_a_fetched_one_with_its_own_provena
     )
 
 
+async def test_going_on_from_a_dead_run_publishes_no_more_than_the_first_batch(
+    run_env: RunEnvironment, dated: RegisteredSource, toy_api: "ToyApi", batch_of_two: str
+) -> None:
+    for name in "ABC":
+        _add(toy_api, name)
+    dead = await _dead_run(run_env, dated)
+    outcome, _ = await rerun_reusing(run_env, dated, dead, window=WINDOW, route="all")
+    assert outcome.publish.verdict is RunVerdict.HELD
+    assert outcome.publish.reason.startswith(batch_of_two)
+
+
 @pytest.mark.parametrize(
     ("before", "now", "why"),
     [

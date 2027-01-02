@@ -1302,6 +1302,73 @@ async def test_the_texts_that_nothing_read_again_are_listed(
     assert await unread(run_env, checked) == 0
 
 
+def without_an_id(api: "ToyApi", document: str, text: str) -> bytes:
+    """A file that gives its version no id, as the contract allows."""
+    data = json.loads(api.document(document, text=text))
+    del data["version"]
+    return json.dumps(data).encode()
+
+
+async def test_a_text_without_an_id_of_its_own_stands_under_that_of_its_document(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi", command: Command
+) -> None:
+    """Else what is wrong with it is in the table, and in no alert, email or list."""
+    for document, text in {"A": "Is WRONG", "B": "Is BROKEN", "C": "On PAPER"}.items():
+        toy_api.add(document, without_an_id(toy_api, document, text))
+    await collect(run_env, checked)
+    async with run_env.session_factory() as session:
+        assert set(await session.scalars(select(Expression.native_id))) == {None}
+    assert await still_open(run_env) == ["A", "B"]
+    figures = await alerts(run_env, checked)
+    assert (figures["differing"], figures["uncompared"]) == (1, 1)
+    assert await unread(run_env, checked) == 1
+    code, printed, _ = await command("--not-checked")
+    assert (code, [line["document"] for line in printed]) == (0, ["C"])
+
+    checked.collector_class.right.update({"WRONG", "BROKEN"})  # type: ignore[attr-defined]
+    code, printed, _ = await command("--open")
+    assert (code, [line["state"] for line in printed]) == (0, ["right", "right"])
+    assert await still_open(run_env) == []
+
+
+async def test_the_id_of_a_document_is_not_that_of_a_text_that_has_its_own(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi", command: Command
+) -> None:
+    toy_api.add("A", toy_api.document("A", text="Is WRONG"))
+    await collect(run_env, checked)
+    async with run_env.session_factory.begin() as session:
+        await session.execute(update(TextCheck).values(native_id="A"))
+    assert await still_open(run_env) == []
+    _, printed, _ = await command("A")
+    assert [line["state"] for line in printed] == ["not_live"]
+
+
+async def test_a_file_that_is_no_longer_the_one_of_the_text_is_not_unread(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Nobody has to look at it: our text comes from another file by now."""
+    toy_api.add("A", toy_api.document("A", text="On PAPER"))
+    await collect(run_env, checked)
+    assert await unread(run_env, checked) == 1
+    async with run_env.session_factory.begin() as session:
+        await session.execute(update(TextCheck).values(raw_sha256="f" * 64))
+    assert await unread(run_env, checked) == 0
+
+
+async def test_one_text_that_is_not_live_hides_no_other(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Until 2027-01-02 one withdrawn version anywhere made the count 0."""
+    for document in "AB":
+        toy_api.add(document, toy_api.document(document, text="On PAPER"))
+    await collect(run_env, checked)
+    assert await unread(run_env, checked) == 2
+    async with run_env.session_factory.begin() as session:
+        gone = await session.scalar(select(Expression.id).where(Expression.native_id == name("B")))
+        session.add(Tombstone(expression_id=gone, reason=TombstoneReason.TAKEDOWN))
+    assert await unread(run_env, checked) == 1
+
+
 async def test_a_text_that_is_not_live_is_not_unread(
     run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
 ) -> None:

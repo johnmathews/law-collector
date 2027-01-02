@@ -26,6 +26,7 @@ _REJECTED = (
     (PUBLISH_DIED, r"its publish died \d+ times "),
 )
 _FAILED = "health checks failed: "
+_FIRST_BATCH = r"\d+ documents of \S+ would be public after this run, and a new source has "
 _UNVERIFIED = r"\d+ of \d+ fetched documents \(.+?\) are unverified: "
 _CHANGED = r"\d+ of \d+ published works changed or withdrawn "
 
@@ -51,6 +52,8 @@ def cause(verdict: RunVerdict, reason: str | None, *, corrects: bool) -> str:
     if verdict is RunVerdict.BLOCKED:
         return Check.BLOCKED.value
     if verdict is RunVerdict.HELD:
+        if re.match(_FIRST_BATCH, text):
+            return Check.FIRST_BATCH.value
         if re.match(_UNVERIFIED, text):
             return Check.UNVERIFIED.value
         if re.match(_CHANGED, text):

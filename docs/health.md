@@ -70,8 +70,9 @@ through `first_verdict`, in this order; the first rule that objects decides the 
 |   | `null_rate` | a required field's blank rate is above `health_null_rate_max` | `quarantined` |
 |   | `fetch_failures` | the fetch failure rate is above `health_fetch_failure_rate_max` | `quarantined` |
 |   | `volume` | the volume is below the floor of `source.toml`, `health.volume_min` (section 4) | `quarantined` |
-| 4 | `unverified` | the unverified rate is above `health_unverified_rate_max` (daily and manual runs) or `health_unverified_rate_max_backfill` (backfills) | `held` |
-| 5 | W6's `hold_rule` | the changed share is above `health.change_threshold`, or the run corrects published documents ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `held` |
+| 4 | `first_batch` | the run would make more documents of a new source public than its first batch may have, and the owner has not released that batch ([pipeline §2.2](pipeline.md#22-the-first-batch-of-a-new-source)) | `held` |
+| 5 | `unverified` | the unverified rate is above `health_unverified_rate_max` (daily and manual runs) or `health_unverified_rate_max_backfill` (backfills) | `held` |
+| 6 | W6's `hold_rule` | the changed share is above `health.change_threshold`, or the run corrects published documents ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `held` |
 | - | none of the above | | `publishable` |
 
 **One law does not stop a quiet day.** An act has a document per language, so on a day of 20
@@ -87,7 +88,7 @@ that failed, so the healer sees the whole picture.
 statistics and the baseline, so `HealthEvaluator.screen` judges them first, and a run
 they reject writes none of its documents ([pipeline
 §2.1](pipeline.md#21-rejecting-a-run-before-it-is-applied)). Every other run is applied,
-and `HealthEvaluator.judge` then goes through all five rules, because the summary of a
+and `HealthEvaluator.judge` then goes through all six rules, because the summary of a
 `held` run is what the owner reviews. Both use the same functions (`screen` and `assess`
 in `lawc.health.checks`), so the order and the reason text are the same either way.
 
@@ -104,6 +105,9 @@ Why this order:
 - **Quarantine before hold.** A broken parser that blanks every article also "changes"
   every work. Holding it would invite `lawc release`, which would publish the damage.
   Quarantined runs can never be released.
+- **First batch before the other holds.** `lawc release` cannot publish such a run, so the reason has to
+  name the command that the owner gives first. When another rule holds the run too, its reason follows after "There
+  is more to look at".
 - **Unverified holds, never quarantines.** An unverified document's text is what the
   source serves; only its declared hash is stale. Many of them at once (more than 5% by
   default) are worth a look before they publish, so the run waits for `lawc release`.
@@ -232,7 +236,7 @@ the evaluator's verdict is stored (section 7.1).
 | --- | --- | --- |
 | `publishable` | | none |
 | `publishable` | a daily run that is short because known documents are missing, or that found nothing on a weekday (section 4), without a request that ended refused or with a 429 | `retry`: once, after three hours |
-| `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
+| `held` | too much changed at once, too many unverified documents, a correction of published documents, or a new source over its first batch | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | a bot check, a login page, or a 401, 402 or 403 | `back_off_and_alert` |
 | `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`, `no_answer`, `key`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, a volume below the floor, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
@@ -739,7 +743,7 @@ resolved: not tried, as only eu_cellar has them today. Look at this before a sec
 | law-collector: portal key ends soon | days until `lawc_fetch_key_end_timestamp_seconds` | less than 14, also after the end | ask the portal for a new key, and give it to the worker ([operations §2.3](operations.md#23-a-portals-key)). It resolves ten minutes after the worker started with a key that ends later. A key that states no end has no alert: the first sign is then a 401 |
 | law-collector: daily email not sent | `lawc_digest_last_sent_timestamp_seconds` | more than 26 h ago, or no data for an hour | the worker's log says why a try failed ([daily email §6](daily-email.md#6-when-it-does-not-come)). Load this rule only after the first email was sent: before it, the rule fires |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
-| law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
+| law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | the daily email and the dashboard say why it waits. Check the run's change summary, then `lawc release <run_id>`; for a new source over its first batch, [operations §2.5](operations.md#25-the-first-batch-of-a-new-source) comes first |
 | law-collector: known documents missing | `lawc_source_lacking` | above 0 | nothing at once: what the run found is published, a daily run is made once more after three hours, and the next run reads the same days again. It resolves when a run is whole. When it stays for days, compare the source's list with the ids in the run's `stats.short` |
 | law-collector: nothing found for three weekdays | `lawc_source_empty_weekdays` | above 2 | look whether the source still answers as it did. In 2026 no source had more than two (the EU at Easter) |
 | law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4). A run by hand with a later `--since` does not move the start |
@@ -853,6 +857,7 @@ published, and **it stays open until the text is right**:
   queue, so that it does not take the three minutes each day;
 - a row that opens while a comparison goes stays open: it speaks of a newer text;
 - of two files of one document in one run the worst finding counts;
+- a text without an id of its own, for a source that gives its versions none, stands under the id of its document;
 - a document that stands under two laws can have two live texts (none had on 2027-01-01). When both differ, one
   word cannot cover them, and `--right` says so: correct the reader or the comparison, and compare again.
 
@@ -888,7 +893,9 @@ for it; a stop while the open texts are compared again leaves the run published 
   counted as `checked`, and shows as a failed document of the run (section 4);
 - a file above 128 MiB (`MAX_FILE`; 50 of 211,234 stored files on 2026-12-31, nearly all pictures). Its size is
   looked at before it is loaded, and it is written down as `not_checked`: a figure (`lawc_source_unread_texts`) and no alarm. The
-  figure began at 0 and grows only when a run or `check-texts` reads such a text again, so 0 does not say that
+  figure counts the texts that are live: a withdrawn one is not in it, and hides no other. (Until 2027-01-02 one withdrawn
+  version of any source made it 0, so it can go up when that version goes live.) It
+  began at 0 and grows only when a run or `check-texts` reads such a text again, so 0 does not say that
   every text was compared. After a change that makes such a file readable, `check-texts DOCUMENT` takes it out of
   the figure; a run does not;
 - more than 50 unknown names in one run: `unknown_left_out` in its row counts the times that a text had another
@@ -975,8 +982,8 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   (`test_health_grafana.py`)
 - `tests/runs/test_machine_metrics.py` and `tests/api/test_api_traffic.py`: the figures of section 7.4
 - `default_verdict_provider()` returns the health evaluator, and `held` results exactly
-  when W6's hold rule says so for a run without unverified documents
-  (`tests/pipeline/test_verdicts.py`)
+  when W6's hold rule says so for a run without unverified documents and within its first batch
+  (`tests/pipeline/test_verdicts.py`, `tests/pipeline/test_first_batch.py`)
 - 2026-12-18 (W34), `test_health_unverified.py`: unverified documents are not fetch
   failures; a rate at the limit publishes, one over it is `held` (never quarantined) with
   `await_release`; a quarantine still wins; backfills use the backfill limit and other

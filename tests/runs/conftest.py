@@ -198,6 +198,14 @@ def no_network(real_network: list[httpx2.Request]) -> NoNetwork:
     return NoNetwork()
 
 
+@pytest.fixture
+def batch_of_two(monkeypatch: pytest.MonkeyPatch) -> str:
+    """A new source may have two documents until its first batch is released (W8). Gives the start
+    of the reason of a run that would make it three."""
+    monkeypatch.setattr("lawc.pipeline.batch.MAX_FIRST_BATCH", 2)
+    return "3 documents of toy_source would be public after this run"
+
+
 MakeEnvironment = Callable[..., RunEnvironment]
 
 

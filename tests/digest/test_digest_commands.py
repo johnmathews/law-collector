@@ -24,6 +24,7 @@ from lawc.digest.facts import SOME, AlertFact, ClosedPortal, Facts, IncidentFact
 from lawc.digest.problems import RULES, SERVER_RULES, problems
 from lawc.digest.render import html, text
 from lawc.digest.view import build
+from lawc.pipeline.batch import OverFirstBatch
 
 if TYPE_CHECKING:
     from tests.digest.digest_helpers import AT, HOST, HOUR, facts, run
@@ -70,6 +71,7 @@ def _every_day() -> list[Facts]:
     return [
         facts(alerts=fired),
         facts(run(1, V.HELD, 9), run(2, V.QUARANTINED, 4)),
+        facts(run(1, V.HELD, 9, reason=OverFirstBatch("daily", 1, 201, 200, None).reason)),
         facts(run(1, V.BLOCKED, 9), closed=(ClosedPortal(HOST, AT - 9 * HOUR),)),
         facts(closed=(ClosedPortal(HOST, AT - 9 * HOUR),)),
         facts(run(1, None, 9, **killed), run(2, None, 8, **killed)),

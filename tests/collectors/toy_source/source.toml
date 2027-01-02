@@ -5,6 +5,7 @@ jurisdiction = "XX"
 enabled = false
 description = "A tiny JSON API used by the framework's own tests."
 schema_versions = ["toy-1", "toy-2"]
+first_batch = 200
 
 [about]
 name = "Toy laws"

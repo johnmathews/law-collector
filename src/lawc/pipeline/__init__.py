@@ -3,7 +3,9 @@
 - `normalize`: the normalised form of provision text and the hash that decides change;
 - `align`: which provisions were added, removed, modified or renumbered;
 - `staging`: `StagingSink`, the `DocumentSink` that keeps a run's finds in `staged_item`;
-- `verdicts`: the `VerdictProvider` seam and W6's rules (completion, hold);
+- `verdicts`: the `VerdictProvider` seam and the pipeline's own rules (completion, first batch,
+  hold);
+- `batch`: the limit of a new source until its first batch is released;
 - `publish`: applying a run against the published state, change events, tombstones,
   `release_run` for held runs and `takedown`;
 - `service`: `run_pipeline`, what scheduled jobs and the CLI call.

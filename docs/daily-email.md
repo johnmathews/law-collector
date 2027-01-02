@@ -140,6 +140,9 @@ when it tells that one too.
   The email has the command and what there is to compare with. After a rerun with `--reuse-run` that is how many
   of its files the rerun met; else the three largest one-time collections published since. While another run of
   the source is going on, `lawc runs cancel` is refused, so the email says to wait.
+- **A new source over its first batch** has a held run. The line says how many documents would be public and how many may be,
+  and the advice links to the checklist ([operations §2.5](operations.md#25-the-first-batch-of-a-new-source)). Once the
+  owner has released the batch, the advice gives `lawc release` for the run instead.
 - **A correction** is not resolved by a later one: the tables do not keep which documents each was about. Held
   corrections of one source are one line, with the commands in the order in which they can be released.
 - **What nobody needs** the owner closes with `lawc runs close`. The email has that command, except while a run
@@ -155,7 +158,8 @@ when it tells that one too.
   publishes nothing, so a complete copy has no line. All runs since the last complete copy are one line: why the newest
   is not complete, and the command that goes on from it. Before the first complete copy that command has a container of
   its own, as a first copy can take days. A run that fails on a day that has its copy already has no line. Reading a copy
-  later is a one-time collection, and `lawc read-copies` does it again.
+  later is a one-time collection, and `lawc read-copies` does it again. One that read a part of a copy is done by a later
+  reading of at least that part.
 - **A source that is not collected daily** never needs the owner for a daily run that failed.
 - **A source that is switched off** has its open runs in the email of the next day only, also one that is held.
 - **Every missing document stays in** until it arrives. Those of a source are one problem, with a line for each of

@@ -182,7 +182,7 @@ async def test_the_published_run_agrees_with_the_health_gauge(
     [
         (RunVerdict.PUBLISHABLE, RunStatus.SUCCEEDED, "were published"),
         (RunVerdict.QUARANTINED, RunStatus.FAILED, "last published data"),
-        (RunVerdict.HELD, RunStatus.SUCCEEDED, "held for review"),
+        (RunVerdict.HELD, RunStatus.SUCCEEDED, "The run's changes are held for review before they"),
         (RunVerdict.BLOCKED, RunStatus.FAILED, "refused"),
         (None, RunStatus.SUCCEEDED, "waiting for its verdict"),
         (None, RunStatus.FAILED, "failed before its health checks"),

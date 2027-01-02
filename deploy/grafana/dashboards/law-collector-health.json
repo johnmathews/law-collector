@@ -336,6 +336,10 @@
                       "no figures": {
                         "text": "The worker does not answer or cannot read the database, so nothing here is known. Look at its log",
                         "index": 17
+                      },
+                      "first_batch": {
+                        "text": "A new source is over its first batch. Check that batch, then release it: docs/operations.md section 2.5",
+                        "index": 18
                       }
                     }
                   }

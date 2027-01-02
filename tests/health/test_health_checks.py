@@ -9,6 +9,7 @@ from lawc.collectors.source_config import Health
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.health import Baseline, Check, HealthThresholds, assess
 from lawc.pipeline import completion_rule, hold_rule
+from lawc.pipeline.batch import OverFirstBatch
 
 if TYPE_CHECKING:
     from tests.health.conftest import MakeReview, MakeStats
@@ -54,6 +55,48 @@ def test_quarantine_wins_over_hold(make_review: "MakeReview", make_stats: "MakeS
     assessment = assess(review, BASELINE)
     assert assessment.verdict.verdict is RunVerdict.QUARANTINED
     assert Check.HOLD in _checks(assessment)
+
+
+OVER = OverFirstBatch("toy_source", run_id=42, works=201, limit=200, batch_run=7)
+
+
+def test_a_run_over_the_first_batch_is_held_and_says_what_to_do(make_review: "MakeReview") -> None:
+    assessment = assess(make_review(over_batch=OVER), BASELINE)
+    assert assessment.verdict.verdict is RunVerdict.HELD
+    assert assessment.verdict.reason == OVER.reason
+    assert [cause.check for cause in assessment.causes] == [Check.FIRST_BATCH]
+
+
+def test_quarantine_wins_over_the_first_batch(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    """A held run can be released later. One that a broken reader made may never be."""
+    for bad in (
+        {"stats": make_stats(blank=ALL_BLANK)},
+        {"status": RunStatus.FAILED, "error": "broke off"},
+        {"stats": make_stats(outcomes={"ok": 100, "blocked": 1})},
+    ):
+        verdict = assess(make_review(over_batch=OVER, **bad), BASELINE).verdict
+        assert verdict.verdict in (RunVerdict.QUARANTINED, RunVerdict.BLOCKED)
+        assert "first batch" not in verdict.reason
+
+
+def test_the_first_batch_hides_no_other_reason_to_look(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    """Once the batch is released, `lawc release` publishes the run. So whoever does that has to
+    have read all that is wrong with it."""
+    stats = make_stats() | {"unverified": 40}
+    plain = make_review(stats=stats, changed=600, published_works=1000)
+    both = make_review(stats=stats, changed=600, published_works=1000, over_batch=OVER)
+    unverified = assess(plain, BASELINE).verdict.reason
+    share = hold_rule(plain)
+    assert share is not None
+    assessment = assess(both, BASELINE)
+    assert assessment.verdict.reason.startswith(OVER.reason)
+    assert unverified in assessment.verdict.reason and share.reason in assessment.verdict.reason
+    assert [cause.check for cause in assessment.causes] == [Check.FIRST_BATCH]
+    assert set(_checks(assessment)) == {Check.FIRST_BATCH, Check.UNVERIFIED, Check.HOLD}
 
 
 @pytest.mark.parametrize("changed", [0, 499, 500, 501, 1000])

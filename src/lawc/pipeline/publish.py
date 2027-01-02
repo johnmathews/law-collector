@@ -15,7 +15,9 @@
 4. ask the `VerdictProvider`, inside the savepoint (it may read the applied state). An
    item that cannot be applied, or a provider that raises (here or in step 2), makes the
    run `quarantined`;
-5. keep the savepoint only for `publishable`, else roll it back;
+5. hold a `publishable` run all the same when it would make more documents of a new source
+   public than its first batch may have (`lawc.pipeline.batch`). Keep the savepoint only for
+   `publishable`, else roll it back;
 6. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
    for a publishable run only, write down the versions it could not collect
    (`lawc.db.missing`) and append the change events, last, so the change-event
@@ -28,10 +30,10 @@ it merges the full-text index's pending list (`_merge_pending_list`), so searche
 fast (docs/pipeline.md §1.2).
 
 `release_run` publishes a held run the same way, against the state current at release,
-without asking for a verdict again. `quarantine_unpublished` gives the verdict
-`quarantined`, without applying anything, to a run whose publish died too often
-(`lawc.pipeline.service.republish_run`). `takedown` withdraws a work or an expression on
-request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
+without asking for a verdict again. It refuses one over the limit of step 5.
+`quarantine_unpublished` gives the verdict `quarantined`, without applying anything, to a run
+whose publish died too often (`lawc.pipeline.service.republish_run`). `takedown` withdraws a
+work or an expression on request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
 """
 
 import logging
@@ -59,8 +61,8 @@ from lawc.db.models import (
     TombstoneReason,
     Work,
 )
-from lawc.db.repository import work_is_visible
 from lawc.pipeline.apply import Applier, ApplyError, PendingEvent, short_error, withdrawn_event
+from lawc.pipeline.batch import over_first_batch, published_works
 from lawc.pipeline.errors import (
     PublishFailedError,
     ReleaseRefusedError,
@@ -79,6 +81,7 @@ from lawc.pipeline.verdicts import (
     ScreeningProvider,
     Verdict,
     VerdictProvider,
+    first_batch_rule,
 )
 from lawc.runs.copies import kept_copies, what_to_do
 
@@ -245,16 +248,6 @@ async def _merge_pending_list(
         )
 
 
-async def _published_works(session: AsyncSession, source_id: int) -> int:
-    """The source's works visible now: the hold rule's denominator."""
-    count = await session.scalar(
-        select(func.count())
-        .select_from(Work)
-        .where(Work.source_id == source_id, work_is_visible(Work.id))
-    )
-    return int(count or 0)
-
-
 async def _apply_all(publisher: Applier, run_id: int) -> str | None:
     """Apply a run's staged items, streamed one at a time; return why it failed, or None.
 
@@ -399,7 +392,7 @@ async def publish_run(
         run = await _lock_to_judge(session, run_id)
         await source_publish_lock(session, run.source_id)
 
-        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+        changes = ChangeSummary(published_works=await published_works(session, run.source_id))
         publisher = Applier(session, run, changes)
         savepoint = await session.begin_nested()
         screening = RunScreening(run=run, config=config, session=session)
@@ -416,8 +409,19 @@ async def publish_run(
                     f"{failure}; nothing was published and the raw data stays staged",
                 )
             else:
-                review = RunReview(run=run, config=config, changes=changes, session=session)
+                over = await over_first_batch(
+                    session,
+                    source_id=run.source_id,
+                    source_key=run.source_key,
+                    run_id=run_id,
+                    config=config,
+                )
+                review = RunReview(
+                    run=run, config=config, changes=changes, session=session, over_batch=over
+                )
                 verdict, failed_closed = await _fail_closed(lambda: provider.judge(review), run_id)
+                if verdict.verdict is RunVerdict.PUBLISHABLE:  # whatever provider says so
+                    verdict = first_batch_rule(review) or verdict
         if verdict.verdict is RunVerdict.PUBLISHABLE:
             await savepoint.commit()
         else:
@@ -461,7 +465,7 @@ async def quarantine_unpublished(
     async with session_factory() as session, session.begin():
         run = await _lock_to_judge(session, run_id)
         await source_publish_lock(session, run.source_id)
-        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+        changes = ChangeSummary(published_works=await published_works(session, run.source_id))
         verdict = Verdict(RunVerdict.QUARANTINED, reason)
         written, finished_at = await _record(session, run, verdict, changes, [])
 
@@ -543,13 +547,16 @@ async def release_run(
 ) -> PublishOutcome:
     """Publish a held run against the state current now (`lawc release`).
 
-    The hold rule is not applied again: a person reviewed the run. After the commit the
+    The hold rule is not applied again: a person reviewed the run. The limit of a new source's
+    first batch is, against what is public now: the run can have been held for another reason, or
+    before another run was published. After the commit the
     last-good gauge advances, and the verdict gauge shows `publishable` if it showed
     this run (docs/health.md §7.1). Raises
-    `ReleaseRefusedError` for a run that is not held and for a correction older than a
-    published one, and `PublishFailedError` when a
+    `ReleaseRefusedError` for a run that is not held, for a correction older than a
+    published one and for a run over that limit, and `PublishFailedError` when a
     staged item cannot be applied (the run stays held, nothing is published).
     """
+    applied = False
     try:
         async with session_factory() as session, session.begin():
             locked = await _lock_run(session, run_id)
@@ -562,18 +569,25 @@ async def release_run(
                 raise ReleaseRefusedError(run_id, refusal)
             await _raise_write_settings(session)
 
-            changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+            changes = ChangeSummary(published_works=await published_works(session, run.source_id))
             publisher = Applier(session, run, changes)
+            applied = True
             failure = await _apply_all(publisher, run_id)
             if failure is not None:
                 raise PublishFailedError(run_id, failure)
+            over = await over_first_batch(
+                session, source_id=run.source_id, source_key=run.source_key, run_id=run_id
+            )
+            if over is not None:
+                raise ReleaseRefusedError(run_id, over.reason)
             released = f"released by hand: {reason}" if reason else "released by hand"
             verdict = Verdict(
                 RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
             )
             written, finished_at = await _record(session, run, verdict, changes, publisher.events)
-    except PublishFailedError:  # rolled back, but its entries are still in the list
-        await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
+    except (PublishFailedError, ReleaseRefusedError):
+        if applied:  # rolled back, but its entries are still in the list
+            await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
         raise
 
     outcome = PublishOutcome(

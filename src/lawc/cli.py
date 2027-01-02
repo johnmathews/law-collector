@@ -33,10 +33,11 @@ Sources:
                                  for a source that only keeps daily copies: go on from run N,
                                  and ask only for what it has no answer to
                                  (docs/collectors.md §6.6)
-    lawc read-copies <source> [--day DATE] [--skip-earlier]
+    lawc read-copies <source> [--day DATE] [--skip-earlier] [--works ID [ID ...]]
                                  read the oldest copy that is not read yet, or that of a day,
-                                 with no request to the source, and publish it as any run
-                                 (docs/collectors.md §6.7)
+                                 with no request to the source, and publish it as any run;
+                                 with --works only those documents of it, for the first
+                                 batch of a new source (docs/collectors.md §6.7)
     lawc backfill <source> --route R --works ID [ID ...]
                                  collect only the works named by id (eu_cellar)
     lawc backfill <source> --from DATE --to DATE [--route R] [--reuse-run N]
@@ -53,6 +54,13 @@ Sources:
                                  --record writes down what is missing, for the API
     lawc release <run_id>        publish a run the pipeline held for review, and heal the
                                  source's open incident (docs/operations.md §2)
+    lawc batch release <source> --run N --by WHO --why TEXT
+                                 record that the owner released the first batch of a new
+                                 source, so that it may have more than 200 documents; only
+                                 the owner gives the word for it (docs/operations.md §2.5)
+    lawc batch show <source> [--json]
+                                 the documents of that batch by name, each with its link, one
+                                 a line, for whoever checks them (docs/operations.md §2.5)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
     lawc reparse <source> --expressions FILE
                                  read published documents again from their stored raw
@@ -104,7 +112,8 @@ could not be healed), an OpenAPI description that could not be built, or a `runs
 `runs close` refused because the source's run lock is held (the run or its publish is still
 going); 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route
 that cannot count or be compared or that is for backfill only in `lawc run`, a run that is
-not held, a run already judged for `runs cancel`, a published one for `runs close`, a
+not held or that a new source's first batch has no room for, a `batch release` that is
+refused, a run already judged for `runs cancel`, a published one for `runs close`, a
 `check-texts --right` with nothing open, a run `reparse` or `--reuse-run` refuses, a copy
 `read-copies` refuses, a backfill of a source that only keeps copies, `keys demo` without
 LAWC_ENV=local, an account command refused: a taken email, an unknown one, a password too
@@ -177,6 +186,8 @@ from lawc.fetch.shared import is_answer
 from lawc.healer.agent_cli import add_parser as add_agent_parser
 from lawc.healer.agent_cli import run_agent
 from lawc.healer.incidents import IncidentRecord, IncidentTracker, SqlIncidentStore
+from lawc.health.causes import cause
+from lawc.health.checks import Check
 from lawc.health.known_again import shortfall
 from lawc.health.triage import TriageDecision
 from lawc.logging import configure_logging
@@ -192,6 +203,7 @@ from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
+from lawc.runs.batch_release import BatchReleaseRefusedError, release_batch, show_batch
 from lawc.runs.cancel import (
     Cancelled,
     CancelRefusedError,
@@ -333,6 +345,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="leave the copies before that day unread for good",
     )
+    copies.add_argument(
+        "--works",
+        nargs="+",
+        action="extend",
+        metavar="ID",
+        help="read only these documents of the copy, by their ids in the source: the first batch "
+        "of a new source. The copy does not count as read, and is read whole after the release",
+    )
 
     backfill = commands.add_parser("backfill", help="collect a source's history for a window")
     backfill.add_argument("source")
@@ -434,6 +454,32 @@ def _parser() -> argparse.ArgumentParser:
     release = commands.add_parser("release", help="publish a run held for review")
     release.add_argument("run_id", type=int, help="the held run's id (`lawc run` prints it)")
     release.add_argument("--reason", help="why it is released, kept in the run's verdict_reason")
+
+    batch = commands.add_parser("batch", help="the first batch of a new source")
+    batch_commands = batch.add_subparsers(dest="batch_command", required=True)
+    about = (
+        "record that the owner has released the first batch of a new source, which ends its limit "
+        "of documents. Only the owner gives the word for it, after the checks in "
+        "docs/operations.md section 2.5"
+    )
+    batch_release = batch_commands.add_parser("release", help=about, description=about)
+    batch_release.add_argument("source")
+    batch_release.add_argument(
+        "--run",
+        dest="run_id",
+        type=int,
+        required=True,
+        metavar="N",
+        help="the run that published the batch",
+    )
+    batch_release.add_argument("--by", required=True, metavar="WHO", help="who released it")
+    batch_release.add_argument(
+        "--why", required=True, metavar="TEXT", help="what was checked, and how it came out"
+    )
+    about = "list the documents of a first batch that is not released, by name and with a link"
+    batch_show = batch_commands.add_parser("show", help=about, description=about)
+    batch_show.add_argument("source")
+    batch_show.add_argument("--json", action="store_true", help="as JSON, for a program")
 
     publish = commands.add_parser("publish", help="publish again a run whose publish died")
     publish.add_argument("run_id", type=int, help="the run's id: succeeded, with no verdict")
@@ -709,7 +755,9 @@ async def _read_copies(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     environment = open_environment(settings)
     try:
-        read = await read_copy(environment, source, day=args.day, skip_earlier=args.skip_earlier)
+        read = await read_copy(
+            environment, source, day=args.day, skip_earlier=args.skip_earlier, works=args.works
+        )
     except SourceBusyError as error:
         _error(str(error))
         return EXIT_BUSY
@@ -725,6 +773,18 @@ async def _read_copies(args: argparse.Namespace, settings: Settings) -> int:
         _error(
             f"the copy of {read.copy.day} is not published. `lawc read-copies {source.key}` reads "
             f"it again, and `lawc runs close {read.outcome.run.run_id} --reason TEXT` leaves it out"
+            if read.works is None
+            else f"those documents of the copy of {read.copy.day} are not published. Give the same "
+            "command again when what was wrong is mended"
+        )
+    elif (
+        read.works is None
+        and _is_first_batch(read.outcome.publish)
+        and not read.outcome.publish.changes.published_works
+    ):
+        _error(
+            f"`lawc read-copies {source.key} --works ID ...` publishes some documents of this same "
+            "copy as the first batch. Do not close this run: it is released after the batch"
         )
     return _judged(source.key, read.summary(), read.outcome.run, read.outcome.publish)
 
@@ -757,11 +817,20 @@ async def _reusing_backfill(
     return _judged(source.key, summary, outcome.run, outcome.publish)
 
 
+def _is_first_batch(publish: PublishOutcome) -> bool:
+    """Whether the run is held because a new source's first batch has no room for it."""
+    found = cause(publish.verdict, one_line(publish.reason), corrects=False)
+    return publish.verdict is RunVerdict.HELD and found == Check.FIRST_BATCH
+
+
 def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: PublishOutcome) -> int:
     """Print a pipeline run's summary and why it is not published; its exit code. The reason
     comes last, on one line."""
     _print_json(summary)
     verdict, reason = publish.verdict, one_line(publish.reason)
+    if _is_first_batch(publish):
+        _error(f"run {run.run_id} of {key} is held. {reason}")
+        return EXIT_OK
     if verdict is RunVerdict.HELD:
         _error(
             f"run {run.run_id} of {key} is held for review. Nothing is published until you run "
@@ -1138,6 +1207,33 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
         await environment.aclose()
     _print_json({**outcome.summary(), "incident": incident})
     return EXIT_OK if healed else EXIT_FAILED
+
+
+async def _batch(args: argparse.Namespace, settings: Settings) -> int:
+    """`lawc batch release` and `show`: a new source's first batch (`lawc.runs.batch_release`)."""
+    environment = open_environment(settings)
+    try:
+        source = load_registry().get(args.source)
+        if args.batch_command == "show":
+            batch = await show_batch(environment.session_factory, source)
+            if args.json:
+                _print_json(batch.summary())
+            else:
+                print("\n".join(batch.lines()))
+        else:
+            released = await release_batch(
+                environment.session_factory, source, args.run_id, by=args.by, why=args.why
+            )
+            _print_json(released.summary())
+    except UnknownSourceError as error:
+        _error(str(error.args[0]))
+        return EXIT_USAGE
+    except BatchReleaseRefusedError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    finally:
+        await environment.aclose()
+    return EXIT_OK
 
 
 async def _runs(args: argparse.Namespace, settings: Settings) -> int:
@@ -1592,9 +1688,20 @@ async def main_async(argv: Sequence[str] | None = None) -> int:
 
 
 LOGGED_ONE_OFFS = frozenset(
-    {"run", "backfill", "read-copies", "release", "reparse", "publish", "compare", "check-texts"}
+    {
+        "run",
+        "backfill",
+        "read-copies",
+        "release",
+        "batch",
+        "reparse",
+        "publish",
+        "compare",
+        "check-texts",
+    }
 )
-"""The commands that work long in their own process, as a one-off container does."""
+"""The commands that work long in their own process, as a one-off container does, and `batch`:
+who released a first batch, and why, goes into the log."""
 
 
 def _log_to_stderr(settings: Settings) -> None:
@@ -1668,6 +1775,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await run_check_texts(args, settings, load_registry(), open_environment, _error)
     if args.command == "publish":
         return await _publish(args, settings)
+    if args.command == "batch":
+        return await _batch(args, settings)
     if args.command == "runs":
         return await _runs(args, settings)
     if args.command == "agent":

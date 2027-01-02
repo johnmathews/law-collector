@@ -11,6 +11,7 @@ from lawc.db.models import RunStatus, RunVerdict
 from lawc.health import Baseline, Check, assess
 from lawc.health.causes import CAUSES, cause, failed_checks
 from lawc.pipeline import publish, service
+from lawc.pipeline.batch import OverFirstBatch
 from lawc.pipeline.verdicts import CORRECTS, RunReview
 
 MakeReview = Callable[..., RunReview]
@@ -39,6 +40,7 @@ def _cases(stats: MakeStats) -> dict[Check, dict[str, Any]]:
         },
         Check.VOLUME: {"volume": 1, "volume_min": 60},
         Check.UNVERIFIED: {"stats": stats() | {"unverified": 40}},
+        Check.FIRST_BATCH: {"over_batch": OverFirstBatch("toy_source", 42, 201, 200, None)},
         Check.HOLD: {"changed": 900},
     }
 

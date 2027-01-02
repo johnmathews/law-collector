@@ -655,8 +655,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the latest run changes more of the collection than its change threshold allows, so it is held. Check its change summary (run.stats publish), then publish it with `lawc release RUN_ID`",
-            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is held (W6's hold rule). A held run publishes nothing until the owner releases it. law-collector docs/pipeline.md section 8."
+            "summary": "{{ $labels.source }}: the latest run waits for you, so nothing of it is published. The daily email and the dashboard say why, and what to do",
+            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is held: too much changed, a correction, too many unverified files, or a new source over its first batch. A held run publishes nothing until the owner releases it. law-collector docs/pipeline.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover"

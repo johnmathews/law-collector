@@ -24,6 +24,7 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.collectors.source_config import SourceConfig
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
 from lawc.health import HealthMetrics
+from lawc.pipeline.batch import OverFirstBatch
 from lawc.pipeline.verdicts import ChangeSummary, RunFacts, RunReview
 from lawc.runs.service import RunEnvironment, ensure_source
 
@@ -112,7 +113,7 @@ def make_review(toy: RegisteredSource) -> MakeReview:
     `fetched`, `failed` (default: all of `volume`, and 0 failed), `status`, `error`,
     `kind`, `stats` (default `run_stats(documents=parsed)`), `config`, `volume_min` (the
     source's floor, in place of the toy source's 0), and the change summary's `changed`
-    (works changed) and `published_works`.
+    (works changed) and `published_works`. `over_batch`: the run passes the limit of a new source.
     """
 
     def build(
@@ -129,6 +130,7 @@ def make_review(toy: RegisteredSource) -> MakeReview:
         volume_min: int | None = None,
         changed: int = 0,
         published_works: int = 1000,
+        over_batch: OverFirstBatch | None = None,
     ) -> RunReview:
         parsed = volume if parsed is None else parsed
         fetched = parsed if fetched is None else fetched
@@ -157,6 +159,7 @@ def make_review(toy: RegisteredSource) -> MakeReview:
             config=config,
             changes=changes,
             session=cast(AsyncSession, None),
+            over_batch=over_batch,
         )
 
     return build

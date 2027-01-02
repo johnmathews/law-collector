@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([reader](../tests/pipeline/test_read_again.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([reader](../tests/pipeline/test_read_again.py), [first batch](../tests/pipeline/test_first_batch.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -26,7 +26,9 @@ publishes nothing do not: they are never staged or judged
    provider** whether the run's own statistics are enough to reject it (section 2.1). If
    they are, nothing is applied. Otherwise it applies every staged item, in order, inside
    a savepoint, which computes the run's change set against the state published at that
-   moment, and asks the provider for the verdict.
+   moment, and asks the provider for the verdict. A `publishable` run that would make more
+   documents of a new source public than its first batch may have is `held` all the same
+   (section 2.2).
 3. **Publish or discard.** For `publishable` it keeps the savepoint's writes, writes
    the verdict, and only then appends the change events, at the end of the
    transaction. For any other verdict it rolls the savepoint back and writes only the
@@ -83,6 +85,7 @@ nothing about the run: it is published and its job ends as done.
 
 **The code.** `lawc.pipeline` holds `normalize` (section 4), `align` (section 5),
 `staging` (`StagingSink`, `stream_staged`, `load_staged`), `verdicts` (section 2),
+`batch` (section 2.2),
 `apply` (the rules of section 3), `publish` (`publish_run`, `release_run`,
 `quarantine_unpublished`, `takedown`), `service` (`run_pipeline`, `published_since`,
 `republish_run`) and `errors`. Scheduled and queued jobs (`lawc.runs.jobs`) and `lawc
@@ -168,13 +171,15 @@ A verdict provider is anything with `async judge(review: RunReview) -> Verdict`
 | `config` | the source's `SourceConfig` (`health.change_threshold` among it) |
 | `changes` | the `ChangeSummary` (section 6) the run would publish |
 | `session` | the publish transaction's session, for reads such as a 28-day baseline |
+| `over_batch` | the numbers, when the run would pass the first batch of a new source (section 2.2), else None |
 
-W6's own provider, `DefaultVerdictProvider`, applies W6's two rules in order. The first
-rule that returns a verdict wins; if neither does, the run is `publishable`.
+The pipeline's own provider, `DefaultVerdictProvider`, applies three rules in order. The first
+rule that returns a verdict wins; if none does, the run is `publishable`.
 
 | Rule | Function | Verdict |
 | --- | --- | --- |
 | The run did not succeed (status `failed`; a `cancelled` run is never judged, section 8) | `completion_rule` | `quarantined` |
+| The run would make more documents of a new source public than its first batch may have (section 2.2) | `first_batch_rule` | `held` |
 | The changed share is above `health.change_threshold`, or the run corrects published documents (`stats.corrects`, [collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `hold_rule` | `held` |
 
 **The changed share** is `works changed or withdrawn by the run / the source's works
@@ -197,11 +202,11 @@ strictly above the threshold to hold.
 
 `lawc.pipeline.default_verdict_provider()`, which scheduled jobs, `lawc run` and
 `lawc backfill` use, returns W10's health evaluator (`lawc.health.HealthEvaluator`,
-[health checks](health.md)). It composes these two rules with its own through
+[health checks](health.md)). It composes these rules with its own through
 `first_verdict(...)`: `blocked` first, then `completion_rule`, then its health checks
-(`quarantined`), then `hold_rule`, so `held` results exactly when the hold rule says so
-and no health check failed. `DefaultVerdictProvider` stays for tests and for running
-W6's rules alone. A provider that raises, or a staged item that cannot be applied,
+(`quarantined`), then the rules that hold: `first_batch_rule`, its own for unverified
+documents, and `hold_rule`. So a run is `held` only when no health check failed. `DefaultVerdictProvider` stays for tests and for running
+these rules alone. A provider that raises, or a staged item that cannot be applied,
 fails closed: the run is `quarantined` and the reason names the error.
 
 `run.verdict`, `run.verdict_reason`, `run.changed_count` (changed documents plus
@@ -243,6 +248,31 @@ The health evaluator screens with its first three rules ([health
 `completion_rule`. A `held` run is still applied and rolled back, because its change
 summary is what the owner reviews before `lawc release`. When a run is rejected here and
 also has an item that cannot be applied, the verdict and reason are the rejecting rule's.
+
+### 2.2 The first batch of a new source
+
+An error of a new reader can be in every document. So a new source has at most `first_batch` public documents
+(`source.toml`, 200 at most) until the owner has checked these and recorded a release
+([operations §2.5](operations.md#25-the-first-batch-of-a-new-source)). `lawc.pipeline.batch` has the rule.
+
+- **What counts:** the source's works that clients can see, after the run was applied and before anything is kept. So
+  new works count, a withdrawn or taken-down one does not, and a restored one counts again. Versions and aliases add
+  nothing. A work with the same law under another native id is another work. Each source counts alone.
+- **Where it is checked:** in `publish_run` and in `release_run`, in the transaction that publishes and under the
+  source's publish lock. Nothing else makes a work public, and a test keeps it so. `publish_run` checks after the
+  verdict provider, whichever it is, so no provider can publish past the limit. `release_run` raises
+  `ReleaseRefusedError`, and the run stays held.
+- **The count is made at the publish.** So a run judged days ago is counted with what is public now, and two runs of one
+  source that end together cannot each take the same room.
+- **The limit is found by the source's key in the database** and is never above 200, whatever settings a run brings along.
+- **Sources without a limit** are the three in `WITHOUT_FIRST_BATCH` (`nl_bwb`, `nl_op`, `eu_cellar`), which were public
+  before the rule. A publish of theirs makes no extra query. A test pins the list.
+
+A source that kept daily copies takes the batch out of its oldest copy, and reads that copy whole after the release
+([collectors §6.7](collectors.md#67-reading-the-copies-later-lawc-read-copies)).
+
+A held run is applied and rolled back, so a very large run over the limit writes much for nothing. Collect the batch with a
+run of its own size.
 
 ## 3. Publishing a staged document
 
@@ -598,7 +628,8 @@ consumer that validates kinds.
   cannot be applied, nothing is published, the run stays held, and the error names the
   staged item. Release refuses, and says why, a run that is unknown, still running,
   already published, quarantined, blocked, or never judged, and a correction older than a
-  published one of its source.
+  published one of its source. It also refuses a run over the first batch of a new source while no release of
+  that batch is recorded (section 2.2), and names the command.
 - **Never judged.** A run cancelled mid-way (the worker stopped, or a person used `lawc runs
   cancel`) keeps verdict NULL and its staged rows; nothing is published from it, and
   `publish_run` refuses it (`RunCancelledError`). The next run discovers its items again.
@@ -694,6 +725,12 @@ publishes (W26) on 2026-12-16:
   (`tests/e2e/test_restore_withdrawn.py`): the real nl_op collector and the health
   evaluator on a `Verwijderd` whose XML answers 404, then the `Toegevoegd` of the same
   day: withdrawn, collected again, restored and served, and after a takedown never again
+
+- the first batch of a new source (section 2.2, 2027-01-01): what counts, a run over the limit held and refused by
+  `lawc release`, a run judged before another published, two publishes at once, a publish and a release that died, a
+  provider that always publishes, nothing else that makes a work public, and no change for the three sources without a limit,
+  with more than 200 new works each (`test_first_batch.py`). Every way to start a run is tried in `tests/runs`, and the
+  release itself in `tests/runs/test_batch_release.py`
 
 - end to end (W20, `tests/e2e/test_no_false_changes.py`): the real nl_bwb collector,
   the health evaluator and this pipeline on seven recorded BWB files. A parser that

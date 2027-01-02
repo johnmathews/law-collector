@@ -14,6 +14,7 @@ from lawc.collectors.contract import (
 )
 from lawc.collectors.registry import Registry, load_source_package
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
+from lawc.collectors.source_config import MAX_FIRST_BATCH
 from lawc.runs.replay import replay_source
 
 AUTHOR = Path(__file__).resolve().parent / "invented_source"
@@ -35,6 +36,11 @@ def test_the_scaffold_is_disabled_until_its_author_enables_it(tmp_path: Path) ->
     assert source.config.enabled is False
     assert source.collector_class.__name__ == "NlExampleCollector"
     assert Registry.discover_dir(tmp_path).enabled() == []
+
+
+def test_the_scaffold_has_a_first_batch(tmp_path: Path) -> None:
+    source = load_source_package(scaffold_source("gb_example", tmp_path))
+    assert source.config.first_batch == MAX_FIRST_BATCH
 
 
 def test_the_scaffold_has_no_template_names_left(tmp_path: Path) -> None:

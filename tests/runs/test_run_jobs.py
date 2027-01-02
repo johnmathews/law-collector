@@ -229,6 +229,31 @@ async def test_the_scheduled_task_runs_as_scheduled(
     assert [(run.kind, run.verdict) for run in runs] == [("scheduled", "publishable")]
 
 
+@pytest.mark.parametrize("scheduled", [True, False])
+async def test_a_job_publishes_no_more_than_the_first_batch(
+    app: RunApp,
+    run_env: RunEnvironment,
+    toy_api: "ToyApi",
+    batch_of_two: str,
+    scheduled: bool,
+) -> None:
+    """A run on schedule, and one that somebody queued (`lawc run --defer`)."""
+    for name in "ABC":
+        toy_api.add(name)
+    if scheduled:
+        task = app.tasks[SCHEDULED_TASK]
+        await task.configure(
+            lock=run_lock("toy_source"), task_kwargs={"source": "toy_source"}
+        ).defer_async(timestamp=1_800_000_000)
+    else:
+        await defer_run(app, "toy_source")
+    await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
+    async with run_env.session_factory() as session:
+        [run] = list((await session.scalars(select(Run))).all())
+        assert list((await session.scalars(select(ChangeEvent))).all()) == []
+    assert run.verdict == "held" and (run.verdict_reason or "").startswith(batch_of_two)
+
+
 async def test_the_app_uses_the_verdict_provider_it_is_given(
     fresh_database_url: str,
     run_env: RunEnvironment,

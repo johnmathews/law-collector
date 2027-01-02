@@ -31,6 +31,7 @@
 | `lawc.runs.copies` | the table `fetch_copy`: who writes it, and which copies a source has (section 6.6) |
 | `lawc.runs.collect_only` | the run of a source that only keeps daily copies (section 6.6) |
 | `lawc.runs.read_copies` | `lawc read-copies`: reads a day's copies with today's reader, as a new run (section 6.7) |
+| `lawc.runs.batch_release` | `lawc batch release`: the owner's word that a first batch is right (section 8) |
 | `lawc.runs.rates` | what `lawc rates` shows and changes, and the gauge of closed portals (section 8) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.look_back` | a daily run's second look at works that changed some time ago (section 6.5) |
@@ -68,6 +69,7 @@ jurisdiction = "NL"
 enabled = false                    # the worker schedules enabled sources only
 collect_only = false               # true: keep each day's answers and publish nothing (section 6.6)
 read_copies = false                # true, only beside collect_only: the copies are read and published (section 6.7)
+first_batch = 200                  # the most public documents until the owner has released them (pipeline §2.2)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 # [document_types]                 # optional: the portal's own types to ask for, and the fewest of each
@@ -109,6 +111,10 @@ url = "https://creativecommons.org/publicdomain/zero/1.0/"
 attribution = "Bron: overheid.nl"
 takedown = "Withdrawn regulations become tombstones in the next run."
 ```
+
+`first_batch` is a number from 1 to 200. Each source that publishes needs it, and a file without it does not load. A source with
+`collect_only = true` needs it from the moment that `read_copies = true` is set. Three sources may leave it out, by name:
+`WITHOUT_FIRST_BATCH` in `lawc.collectors.source_config`. A higher limit needs a change to that code.
 
 Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
 other host. Sources that share a host must agree about its rate, ceiling and concurrency (a test
@@ -1162,7 +1168,7 @@ mode.
 
 ### 6.7 Reading the copies later (`lawc read-copies`)
 
-`lawc read-copies <key> [--day D] [--skip-earlier]` (`lawc.runs.read_copies.read_copy`) reads one copy with the
+`lawc read-copies <key> [--day D] [--skip-earlier] [--works ID ...]` (`lawc.runs.read_copies.read_copy`) reads one copy with the
 source's reader, as a new `backfill` run through the pipeline: staged, judged and published as any run. It sends no
 request. Discovery runs again from the `since` of the copy's run, and each request gets the answer of that day. When it
 failed that day, it gets the one that a run before it in the same copy had, with the time of that one. A
@@ -1170,6 +1176,7 @@ document was seen when its answer came, so `retrieved_at`, `observed_at` and the
 change event's `recorded_at` stays the time of its publish, because clients read the change feed from there.
 
 **It needs `read_copies = true`** beside `collect_only = true` in `source.toml`: the copies are being read and published.
+So it also needs `first_batch`, and its reading is held at that limit as any run ([pipeline §2.2](pipeline.md#22-the-first-batch-of-a-new-source)).
 Clients then see the source as any other, in each list, filter and guide, and the contract suite asks for its reader and
 its fixtures. Its daily runs still only keep copies. Without the setting `read-copies` is refused, as it would publish
 documents and events of a source that no client can find. The setting alone, or with a `CollectorWithoutReader`, is an
@@ -1183,6 +1190,14 @@ itself, only as part of the run that went on from it.
 **Oldest first.** Without `--day` it takes the oldest copy that is not read yet. A copy counts as read once its
 reading is published. A reading that was quarantined or cancelled leaves its copy to be read again, for example after the
 reader was mended.
+
+**A part of a copy, for the first batch.** `--works ID ...` reads only those documents, by their ids in the source. The
+copy does not count as read, so it is read whole later. That is how a new source with more documents than its first batch
+may have starts with its oldest copy, and loses nothing ([operations §2.5](operations.md#25-the-first-batch-of-a-new-source)).
+The run's row names the documents (`stats.read_copies.works`), and `left` counts the copy itself too. A document that the
+copy does not list ends the run as failed, with nothing published. While a reading of the whole copy is held, a part of
+that same copy can still be read, and of no other. Closing the run of a part leaves the copy to be read. When the oldest
+copy was given up, `--works` without `--day` is refused: a batch from a later one would put it out of reach.
 
 **Giving a copy up.** `lawc runs close N`, with N the run that read it, leaves the copy out, and the next one is read. The
 command lists such copies under `given_up`. `--day D` reads one all the same, as long as nothing newer is published.
@@ -1390,6 +1405,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc compare <key> --route R [--record [--remove-dropped DOCUMENT ...] [--dry-run]]` | compares, per work and language, a route's list with the published documents: what is missing, what was refused before, what gives no document, and what is gone with the reason found; ends with the `lawc backfill --works` commands for what is missing. Collects nothing and writes no document, run or staged row; `--record` writes down in `missing_version` what is missing, and `--dry-run` with it only prints that; exit `1` when the result is incomplete, `2` for a source or route that cannot be compared, `3` while a run holds the source ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)) |
 | `lawc rates` | lists each portal's rate, the rate reached, its ceiling and its state; `lawc rates show <host>` gives its record per rate, its problems and its history; `lawc rates set <host> <rate>`, `close <host>`, `open <host> --rate N`, `resume <host>` (ends a pause) and `note <host>` change it while runs collect and ask `--by` and `--why`; exit `2` for a change the rules refuse ([operations §2.1](operations.md#21-a-portals-request-rate)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
+| `lawc batch release <key> --run N --by WHO --why TEXT` | records that the owner has released the first batch of a new source, which run N published, and prints the record. Only the owner gives the word for it, after the checklist of [operations §2.5](operations.md#25-the-first-batch-of-a-new-source). Exit `2` when it refuses: nothing published, a run of another source or one that does not hold the batch, an earlier release, an empty name or reason, or a second reading with something open |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |
 | `lawc reparse <key> --expressions FILE` | reads the published documents named in FILE again from storage, as a new run that is always held for `lawc release` (section 6.4); exit `2` for a list it refuses, `3` while the source is busy |
@@ -1408,7 +1424,7 @@ JSON lines the worker writes; stdout carries the outcome alone.
 `--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A later one than the automatic
 start publishes what it finds, and the next daily run still reads all the days. A held run
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
-it; a quarantined one why it is quarantined. Exit codes:
+it, or that the first batch of a new source has to be released first; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held, or its copy is complete); `1` a failed or quarantined
 run, a copy that is not complete, a replay mismatch, a discovery or count that broke off, a release that could
 not publish, or a `runs cancel` or `runs close` while the source's run lock is held; `2` a usage error,

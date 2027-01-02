@@ -350,6 +350,9 @@ def test_a_held_reading_keeps_its_words_and_another_is_read_again() -> None:
             "It read a daily copy, and nothing reads that again by itself. To read it once more:"
         )
     assert close(1) in only(copies(run(1, V.QUARANTINED, 4, **reading))).other
+    part = only(copies(run(1, V.QUARANTINED, 4, **reading, reads_part=True)))
+    assert part.command == lawc("read-copies", "daily", "--works", "ID")
+    assert "in the row of run 1, in stats.read_copies.works" in part.text
 
 
 # --- from the tables ---------------------------------------------------------------------- #
@@ -443,6 +446,25 @@ async def test_a_run_that_never_came_ends_with_the_next_complete_copy(
     last = await _run(sessions, source_id, 2)
     found = await _read(sessions, source)
     assert last and [missed.ended for missed in found.missed] == [AT - 1.9 * HOUR]
+
+
+async def test_a_part_of_a_copy_is_done_by_that_part_or_by_the_whole(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    async def read(ago: int, *works: str) -> int:
+        reading = {"run": 7, "day": "2026-12-28"} | ({"works": list(works)} if works else {})
+        stats = {"read_copies": reading}
+        return await _run(
+            sessions, source_id, ago, verdict=V.QUARANTINED, kind=K.BACKFILL, stats=stats
+        )
+
+    whole, part = await read(9), await read(8, "A", "B")
+    less, more = await read(7, "A"), await read(6, "A", "B", "C")
+    again = await read(5)
+    found = {fact.id: fact for fact in (await _read(sessions, source)).runs}
+    assert found[whole].redone_by == (again,) and found[part].redone_by == (more, again)
+    assert found[less].redone_by == (more, again)
+    assert [found[n].reads_part for n in (whole, part, again)] == [False, True, False]
 
 
 async def test_a_reading_is_done_when_the_same_copy_is_published_later(

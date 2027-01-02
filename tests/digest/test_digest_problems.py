@@ -26,6 +26,7 @@ from lawc.digest.facts import (
 )
 from lawc.digest.names import Named
 from lawc.digest.problems import RULES, SERVER_RULES, Problem, problems
+from lawc.pipeline.batch import OverFirstBatch
 
 if TYPE_CHECKING:
     from tests.digest.digest_helpers import AT, HOST, HOUR, SINCE, alert, facts, run
@@ -575,6 +576,36 @@ def test_too_many_changes_are_counted() -> None:
     problem = only(facts(run(1, V.HELD, 4, reason=reason)))
     assert problem.text.startswith("It changes 7,371 of 46,632 published documents.")
     assert only(facts(run(1, V.HELD, 4, reason="something new"))).needs
+
+
+OVER = OverFirstBatch("daily", run_id=8, works=1201, limit=200, batch_run=7).reason
+
+
+def test_a_new_source_over_its_first_batch_says_what_the_owner_has_to_do() -> None:
+    """`lawc release` refuses the run until the batch is released, so the email does not ask for
+    it. It gives the page with the checklist and the command."""
+    waiting = facts(run(8, V.HELD, 4, reason=OVER))
+    problem = only(waiting)
+    assert (problem.name, problem.what) == ("Dutch laws", "daily run held for review")
+    assert problem.needs and not problem.resolved
+    assert problem.text == (
+        "With this run the source would have 1,201 documents. It is new, so it has at most 200 "
+        "until you have released its first batch. What to check, and how to release it:"
+    )
+    assert problem.command.endswith("docs/operations.md#25-the-first-batch-of-a-new-source")
+    runbook = (REPO / "docs" / "operations.md").read_text(encoding="utf-8")
+    assert "\n### 2.5 The first batch of a new source\n" in runbook
+
+    problem = only(replace(waiting, batch_released=frozenset({"daily"})))
+    assert problem.command == lawc("release", "8")
+    assert problem.text == (
+        "With this run the source would have 1,201 documents. You have released its first batch. "
+        "Look at the changes of this run, then release it too:"
+    )
+    assert problem.other == close(8)
+
+    done = replace(waiting.runs[0], verdict=V.PUBLISHABLE, released=True, published=AT - HOUR)
+    assert only(facts(done)).text.endswith("You released it.")
 
 
 def test_a_reason_without_numbers_leaves_the_sentence_out() -> None:

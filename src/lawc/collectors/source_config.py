@@ -37,6 +37,12 @@ _STRICT = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 SOURCE_KEY_PATTERN = r"^[a-z][a-z0-9_]*$"
 OTHER_TYPE = "other"
 """What the dashboards call every work type that `about.types` does not name."""
+MAX_FIRST_BATCH = 200
+"""The most documents that a new source may publish before the owner has released its first batch
+(`lawc.pipeline.batch`). No `source.toml` can ask for more."""
+WITHOUT_FIRST_BATCH = frozenset({"nl_bwb", "nl_op", "eu_cellar"})
+"""The sources of milestone 1, which were published before there was a first batch. A test pins the
+three: a new source never comes on this list."""
 _Text = Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
 
 
@@ -208,6 +214,9 @@ class SourceConfig(BaseModel):
     read_copies: bool = False
     """Only beside `collect_only`: its copies are being read and published (`lawc read-copies`), so
     clients see it. Its daily runs still only keep copies."""
+    first_batch: int | None = Field(default=None, strict=True, ge=1, le=MAX_FIRST_BATCH)
+    """How many documents clients can see of it until the owner has released its first batch
+    (`lawc batch release`). Every source that publishes has it, except `WITHOUT_FIRST_BATCH`."""
     description: str | None = None
     schema_versions: tuple[str, ...]
     """What `parse` understands. Empty only for a source that is not read yet."""
@@ -268,6 +277,17 @@ class SourceConfig(BaseModel):
             msg = (
                 "schema_versions is empty: name each file format that the reader understands. Only "
                 "a source with collect_only = true and without read_copies can come without"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _a_source_that_publishes_has_a_first_batch(self) -> Self:
+        if self.is_public and self.first_batch is None and self.key not in WITHOUT_FIRST_BATCH:
+            msg = (
+                f"first_batch is missing: say how many documents (at most {MAX_FIRST_BATCH}) the "
+                "source publishes before the owner has released its first batch "
+                "(docs/operations.md section 2.5)"
             )
             raise ValueError(msg)
         return self
