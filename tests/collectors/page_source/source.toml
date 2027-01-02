@@ -19,6 +19,9 @@ website = "https://pages.example.invalid"
 [about.types]
 act = "Invented act"
 
+[classes]
+act = "legislation"
+
 [endpoints]
 list = "https://pages.example.invalid/list"
 

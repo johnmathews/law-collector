@@ -30,6 +30,7 @@ from pydantic import (
 
 from lawc.collectors.base import REQUIRED_FIELD_PATHS
 from lawc.fetch import HostPolicy
+from lawc.vocabulary import DocumentClass, ProvisionKind
 
 # The outermost model decides whether an error repeats what the file says: it does not
 # (`lawc.fetch.policy`).
@@ -173,6 +174,20 @@ class Licence(BaseModel):
     takedown: str = Field(min_length=1)
 
 
+class ClassByLabel(BaseModel):
+    """The class of a type that mixes two: the source's own label on each document decides.
+
+    `label` is the label's place in the work's metadata. A document whose label begins with
+    `starts_with` is of class `then`; every other one, also without the label, is `otherwise`."""
+
+    model_config = _STRICT
+
+    label: tuple[_Text, ...] = Field(min_length=1)
+    starts_with: _Text
+    then: DocumentClass
+    otherwise: DocumentClass
+
+
 class LeftOut(BaseModel):
     """A document that a collector does not ask for, as it fails every day and would keep each
     daily copy incomplete. A person adds it, and takes it away when the portal is mended.
@@ -232,6 +247,14 @@ class SourceConfig(BaseModel):
     reads it."""
     leave_out: tuple[LeftOut, ...] = ()
     """Only for a collector that reads it."""
+    classes: dict[_Text, DocumentClass | ClassByLabel] = Field(default_factory=dict)
+    """The class of each type in `about.types` (`lawc.collectors.classes`). Every source that
+    publishes has it."""
+    extents: dict[_Text, _Text] = Field(default_factory=dict)
+    """The parts of the country that the source's texts can apply to: its codes, and their names.
+    ISO 3166-2 codes where they exist. Empty: the source does not say where a text applies."""
+    provision_kinds: tuple[ProvisionKind, ...] = ()
+    """The kinds that its reader gives to provisions. Empty: the class of the document says it."""
     about: About
     endpoints: dict[str, str] = Field(default_factory=dict)
     hosts: dict[str, HostPolicy] = Field(min_length=1)
@@ -278,6 +301,17 @@ class SourceConfig(BaseModel):
                 "schema_versions is empty: name each file format that the reader understands. Only "
                 "a source with collect_only = true and without read_copies can come without"
             )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _each_type_has_a_class(self) -> Self:
+        types, classes = self.about.types.keys(), self.classes.keys()
+        if unknown := sorted(classes - types):
+            msg = f"[classes] names types that [about.types] does not: {', '.join(unknown)}"
+            raise ValueError(msg)
+        if self.is_public and (without := sorted(types - classes)):
+            msg = f"[classes] has no class for {', '.join(without)}"
             raise ValueError(msg)
         return self
 

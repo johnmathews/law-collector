@@ -28,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lawc.db.models.base import Base, text_enum
+from lawc.vocabulary import DocumentClass
 
 ENDPOINT_ID_PATTERN = "^ep_[a-z2-7]{26}$"
 MESSAGE_ID_PATTERN = "^msg_[a-z2-7]{26}$"
@@ -62,6 +63,7 @@ class Watch(Base):
     jurisdiction: Mapped[str | None]
     source_key: Mapped[str | None]
     work_type: Mapped[str | None]
+    work_class: Mapped[DocumentClass | None] = mapped_column(text_enum(DocumentClass, "work_class"))
     work_ids: Mapped[list[int] | None] = mapped_column(ARRAY(BigInteger))
     # Matching starts after this change event: the dispatcher's cursor at creation.
     starts_after_event_id: Mapped[int] = mapped_column(server_default="0")

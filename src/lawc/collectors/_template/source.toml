@@ -31,6 +31,11 @@ website = "https://example.invalid"
 [about.types]
 act = "TODO: act"
 
+# What each of those types is: "legislation", "regulator_rules", "guidance" or "publication". For a
+# type that mixes two, the source's own label decides (docs/collectors.md section 2.3).
+[classes]
+act = "legislation"  # TODO: choose
+
 # Named API endpoints. Every endpoint's host needs a [hosts] policy below.
 [endpoints]
 changes = "https://api.example.invalid/changes"

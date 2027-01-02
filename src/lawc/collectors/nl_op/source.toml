@@ -83,6 +83,17 @@ handelingen = "Record of a parliamentary debate"
 aanhangsel = "Parliamentary questions with their answers"
 kamervragen = "Parliamentary questions"
 
+# The class of each type (docs/collectors.md section 2.3). One type mixes law and notices: the
+# label that the source puts on each document decides.
+[classes]
+staatsblad = "legislation"
+staatscourant = { label = ["document_types", "OVERHEIDop.Rubriek"], starts_with = "algemeen verbindend voorschrift", then = "legislation", otherwise = "publication" }
+tractatenblad = "legislation"
+kamerstuk = "publication"
+handelingen = "publication"
+aanhangsel = "publication"
+kamervragen = "publication"
+
 [endpoints]
 # Event files (<repository>/_events/<day>.xml) and each publication's xml and metadata.
 repository = "https://repository.officiele-overheidspublicaties.nl/officielepublicaties"

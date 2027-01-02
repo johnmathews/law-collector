@@ -20,6 +20,10 @@ website = "https://www.toy.example.test"
 act = "Toy act"
 gazette_publication = "Toy gazette item"
 
+[classes]
+act = "legislation"
+gazette_publication = "publication"
+
 [endpoints]
 changes = "https://toy.example.test/changes"
 all = "https://toy.example.test/all"

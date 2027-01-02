@@ -87,7 +87,9 @@ def test_a_type_without_an_english_name_breaks_the_contract(
     check_types_are_named(source)
     path = source.path / "source.toml"
     path.write_text(
-        path.read_text().replace('gazette_publication = "Toy gazette item"', 'law = "Toy law"')
+        path.read_text()
+        .replace('gazette_publication = "Toy gazette item"', 'law = "Toy law"')
+        .replace('gazette_publication = "publication"', 'law = "legislation"')
     )
     with pytest.raises(ContractError, match=r"no name for \['gazette_publication'\]"):
         check_types_are_named(toy_copy())

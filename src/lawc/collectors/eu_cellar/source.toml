@@ -32,6 +32,13 @@ resource_legal = "EU act: regulation, directive or decision"
 official-journal-act = "Official Journal act or notice"
 act_consolidated = "Consolidated text"
 
+# The class of each type (docs/collectors.md section 2.3). One type mixes law and notices: the
+# label that the source puts on each document decides.
+[classes]
+resource_legal = "legislation"
+official-journal-act = { label = ["sector"], starts_with = "3", then = "legislation", otherwise = "publication" }
+act_consolidated = "legislation"
+
 [endpoints]
 # The ingestion notification feed (Atom, 1,000 work notifications a page).
 feed = "https://publications.europa.eu/webapi/notification/ingestion"

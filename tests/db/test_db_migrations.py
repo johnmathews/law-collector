@@ -615,12 +615,21 @@ def _diff(connection: Connection, metadata: MetaData) -> list[object]:
     return list(compare_metadata(context, metadata))
 
 
+# SQLAlchemy reads a NOT VALID check (0018) and hands the word on in a form its own class does not
+# know. Only the name of an option is lost, and this comparison does not look at checks.
+not_valid_checks = pytest.mark.filterwarnings(
+    "ignore:Can't validate argument 'dialect_options':sqlalchemy.exc.SAWarning"
+)
+
+
+@not_valid_checks
 async def test_models_and_migrations_agree(engine: AsyncEngine) -> None:
     async with engine.connect() as conn:
         diff = await conn.run_sync(_diff, Base.metadata)
     assert diff == []
 
 
+@not_valid_checks
 async def test_the_comparison_sees_a_drifted_model(engine: AsyncEngine) -> None:
     drifted = MetaData(naming_convention=Base.metadata.naming_convention)
     for table in Base.metadata.sorted_tables:

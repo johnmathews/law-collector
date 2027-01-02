@@ -19,16 +19,18 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    Text,
     UniqueConstraint,
     func,
 )
 from sqlalchemy import text as sql_text
-from sqlalchemy.dialects.postgresql import REGCONFIG, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, REGCONFIG, TSVECTOR
 from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lawc.db.models.base import Base, text_enum
 from lawc.db.search import search_config_for
+from lawc.vocabulary import ProvisionKind, ProvisionState, VersionState
 
 _SHA256_HEX = "~ '^[0-9a-f]{64}$'"
 _LANGUAGE_CODE = "~ '^[a-z]{2,3}$'"
@@ -74,6 +76,7 @@ class ChangeKind(StrEnum):
     REMOVED = "removed"
     RENUMBERED = "renumbered"
     WITHDRAWN = "withdrawn"
+    STATE_CHANGED = "state_changed"  # a version got a mark of the source, or lost it
 
 
 class TombstoneReason(StrEnum):
@@ -266,6 +269,13 @@ class Expression(Base):
     schema_version: Mapped[str | None]
     run_id: Mapped[int | None] = mapped_column(ForeignKey("run.id"), index=True)
     source_metadata: Mapped[dict[str, Any]] = mapped_column(server_default=_EMPTY_JSON)
+    # Where it applies: codes of the source's own list. NULL: the source does not say.
+    extent: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    # The source's own date of last change, beside the day we first saw the version.
+    source_changed_on: Mapped[date | None]
+    state: Mapped[VersionState | None] = mapped_column(text_enum(VersionState, "state"))
+    state_since: Mapped[date | None]
+    page_url: Mapped[str | None]  # the official page, for people
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
@@ -285,6 +295,7 @@ class Expression(Base):
             "efficacy_to IS NULL OR efficacy_to > COALESCE(efficacy_from, valid_from)",
             name="efficacy_ends_after_start",
         ),
+        CheckConstraint("state_since IS NULL OR state IS NOT NULL", name="state_since_a_state"),
     )
 
 
@@ -364,6 +375,13 @@ class ExpressionProvision(Base):
     work_id: Mapped[int]
     language: Mapped[str]
     ordinal: Mapped[int] = mapped_column(Integer)
+    # Here and not in `provision_version`, which equal texts share: the same words can be a rule
+    # in one version and guidance in the next.
+    kind: Mapped[ProvisionKind | None] = mapped_column(text_enum(ProvisionKind, "kind"))
+    # NULL: the version's own extent holds.
+    extent: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    source_changed_on: Mapped[date | None]
+    state: Mapped[ProvisionState | None] = mapped_column(text_enum(ProvisionState, "state"))
 
     __table_args__ = (
         ForeignKeyConstraint(

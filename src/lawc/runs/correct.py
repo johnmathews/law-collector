@@ -79,10 +79,12 @@ MAX_NAMED = 10_000
 """How many documents each list in the run's stats names; the counts are always whole."""
 _FROM_THE_FILE = frozenset({"raw_sha256", "source_url", "retrieved_at"})
 """Fields that `CorrectedDocuments.fetch` already takes from the published row."""
+_NO_COLUMN = frozenset({"first_seen"})
+"""What the reader says to publishing and nobody stores: it comes from the new reading."""
 _COLUMNS = {
     name: "source_metadata" if name == "metadata" else name
     for name in NormalizedExpression.model_fields
-    if name not in _FROM_THE_FILE
+    if name not in _FROM_THE_FILE | _NO_COLUMN
 }
 """The published column of every other field of a document."""
 

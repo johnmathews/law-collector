@@ -19,7 +19,7 @@ from lawc.collectors.base import (
     RawSnapshot,
     blank_counts,
 )
-from lawc.db.models import Expression, ProvisionVersion, Work
+from lawc.db.models import Expression, ExpressionProvision, ProvisionVersion, Work
 
 BODY = b"<doc/>"
 SHA = hashlib.sha256(BODY).hexdigest()
@@ -128,7 +128,8 @@ def test_expression_fields_match_the_expression_table() -> None:
     pipeline_owned = {"id", "work_id", "observed_at", "run_id", "updated_at"}
     renamed = {"source_metadata": "metadata"}
     expected = {renamed.get(name, name) for name in columns - pipeline_owned}
-    assert set(NormalizedExpression.model_fields) == expected
+    # `first_seen` tells publishing how to date a version; nothing stores it.
+    assert set(NormalizedExpression.model_fields) - {"first_seen"} == expected
 
 
 def test_work_and_provision_fields_match_their_tables() -> None:
@@ -139,7 +140,10 @@ def test_work_and_provision_fields_match_their_tables() -> None:
     }
     provision_fields = {"number", "heading", "text"}
     assert provision_fields <= set(ProvisionVersion.__table__.columns.keys())
-    assert set(NormalizedProvision.model_fields) == provision_fields | {"path"}
+    # What equal texts can differ in stands at the link to the version, not at the text.
+    of_the_link = {"kind", "extent", "source_changed_on", "state"}
+    assert of_the_link <= set(ExpressionProvision.__table__.columns.keys())
+    assert set(NormalizedProvision.model_fields) == provision_fields | of_the_link | {"path"}
 
 
 @pytest.mark.parametrize(
