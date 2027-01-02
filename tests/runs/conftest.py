@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx2
 import pytest
+from procrastinate.periodic import PeriodicDeferrer
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -32,6 +33,14 @@ TESTS = Path(__file__).resolve().parents[1]
 TOY_DIR = TESTS / "collectors" / "toy_source"
 TOY_FIXTURES = TOY_DIR / "fixtures"
 TOY_HOST = "toy.example.test"
+
+
+@pytest.fixture(autouse=True)
+def no_job_by_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker queues what its schedules had due in the last 10 minutes. The toy source is due at
+    04:30 in Amsterdam, so until 04:40 each test with a worker would get a run that it did not
+    ask for."""
+    monkeypatch.setattr(PeriodicDeferrer, "get_previous_tasks", lambda self, at: ())
 
 
 @pytest.fixture(autouse=True)
