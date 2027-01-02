@@ -42,7 +42,7 @@ def _lines(found: Facts) -> dict[str, tuple[State, str]]:
 
 def test_a_day_with_nothing_to_do_says_so_in_its_subject() -> None:
     email = build(facts(run(1, V.PUBLISHABLE, 4.5)))
-    assert email.subject == "[Constanto] Tue 29 Dec: Nothing needs you"
+    assert email.subject == "[Constanto] Tue 29 Dec: No open problems"
     assert email.covers == "Mon 28 Dec 11:00 to Tue 29 Dec 11:00 CET"
     assert (email.needs, email.others) == ((), ())
     assert [(line.state, line.name, line.text) for line in email.board] == [
@@ -69,14 +69,44 @@ def test_the_reader_sees_the_products_name_and_the_old_one_only_in_links() -> No
 def test_what_needs_the_owner_is_counted_and_comes_first() -> None:
     held = [run(number, V.HELD, number * 4) for number in range(1, 6)]
     email = build(facts(*held, run(9, V.QUARANTINED, 3, source="eu", kind=RunKind.MANUAL)))
-    assert email.title == "5 things need you"
+    assert email.title == "6 problems open, 5 need you"
     assert len(email.needs) == 3 and all(item.red for item in email.needs)
     # The other two are in the list: in red, and in words for who sees no colour.
     assert [item.red for item in email.others] == [True, True, False]
-    assert [item.status for item in email.others] == [*["Unresolved, needs you"] * 2, "Unresolved"]
-    assert text(email).count("[Unresolved, needs you]") == 2
-    assert email.others_title == "Also"
-    assert build(facts(held[0])).title == "1 thing needs you"
+    assert [item.you == "Nothing." for item in email.others] == [False, False, True]
+    assert email.others_title == "Also open" and email.solved == ()
+    assert text(email).count("What you do: Look at its changes, then release it:") == 5
+    assert build(facts(held[0])).title == "1 problem needs you"
+    assert build(facts(held[0], run(2, V.HELD, 4, source="eu"))).title == (
+        "2 problems open, 2 need you"
+    )
+
+
+def test_an_open_problem_is_in_the_subject_also_when_nobody_has_to_act() -> None:
+    """The owner read "Nothing needs you" beside three open problems as a contradiction."""
+    lost = tuple(
+        MissingDocument(source, "a", AT - HOUR, Why.NOT_DELIVERED) for source in ("daily", "eu")
+    )
+    email = build(facts(run(1, V.PUBLISHABLE, 4), missing=lost))
+    assert email.subject == ("[Constanto] Tue 29 Dec: 2 problems open, nothing for you to do")
+    assert email.others_title == "Open problems" and email.needs == ()
+    assert all(item.you == "Nothing." for item in email.others)
+    assert text(email).count("\n  What you do: Nothing.\n") == 2
+    lines = {line.name: (line.state, line.text) for line in email.board}
+    assert lines["Dutch laws"] == (State.OK, "Published 07:00. 1 problem open")
+    assert lines["EU law"] == (State.NONE, "No daily run yet. 1 problem open")
+
+
+def test_what_was_solved_is_apart_from_what_is_open() -> None:
+    came = MissingDocument("daily", "a", AT - 30 * HOUR, Why.UNREADABLE, AT - HOUR)
+    email = build(facts(run(1, V.PUBLISHABLE, 4), missing=(came,)))
+    assert email.title == "No open problems"
+    assert (email.needs, email.others) == ((), ())
+    (item,) = email.solved
+    assert item.solved == "It came in." and not (item.now or item.you or item.commands)
+    plain = text(email)
+    assert "\nSOLVED\n\nDutch laws: 1 document missing\n" in plain
+    assert "How it was solved: It came in." in plain and "Whose fault" not in plain
 
 
 def test_a_line_of_the_board_that_needs_the_owner_is_red_and_last() -> None:
@@ -93,11 +123,11 @@ def test_the_board_says_also_what_went_well_of_a_source_that_needs_the_owner() -
     good = run(2, V.PUBLISHABLE, 4)
     going = (GoingOn("daily", RunKind.SCHEDULED, AT - HOUR / 2),)
     for found, said in (
-        (facts(good, alerts=(texts,)), "Published 07:00. 1 thing needs you"),
-        (facts(good, held, alerts=(texts,)), "Published 07:00. 2 things need you"),
+        (facts(good, alerts=(texts,)), "Published 07:00. 1 problem needs you"),
+        (facts(good, held, alerts=(texts,)), "Published 07:00. 2 problems open, 2 need you"),
         (
             facts(good, alerts=(texts,), going_on=going),
-            "Published 07:00, next run still going since 10:30. 1 thing needs you",
+            "Published 07:00, next run still going since 10:30. 1 problem needs you",
         ),
     ):
         assert _lines(found)["Dutch laws"] == (State.ACT, said)
@@ -120,10 +150,13 @@ def test_a_grafana_that_did_not_answer_never_reads_as_a_quiet_day() -> None:
     silent = replace(quiet, alerts=Alerts(gap=SILENT))
     email = build(silent)
     assert email.title == "Could not check everything"
-    assert "Nothing needs you" not in html(email) + text(email)
+    assert "No open problems" not in html(email) + text(email)
+    lost = MissingDocument("daily", "a", AT - HOUR, Why.NOT_DELIVERED)
+    open_ = build(replace(silent, missing=(lost,)))
+    assert open_.title == "Could not check everything, 1 problem open"
     assert _lines(silent)["Server"] == (State.ACT, f"Not known: {SILENT}")
     both = replace(facts(run(1, V.HELD, 4)), alerts=Alerts(gap=SILENT))
-    assert build(both).title == "1 thing needs you" and SILENT in text(build(both))
+    assert build(both).title == "1 problem needs you" and SILENT in text(build(both))
 
 
 def test_the_server_line_names_what_fires() -> None:
@@ -181,7 +214,7 @@ def test_times_are_short_and_never_of_another_day() -> None:
     assert clock(AT - 400 * 24 * HOUR, AT) == "Mon 24 Nov 2025 11:00"
     when = {
         (began, ended): build(facts(alerts=(alert("portals not read", began, ended),)))
-        .others[0]
+        .solved[0]
         .when
         for began, ended in ((3, 2), (25, 24.5), (26, 3), (50, 20))
         if ended < 24
@@ -219,10 +252,10 @@ def test_days_without_an_email_are_named() -> None:
 
 def test_a_problem_of_a_day_without_an_email_is_told() -> None:
     fired = (alert("portals not read", 40, 39),)
-    assert build(facts(alerts=fired)).others == ()
+    assert build(facts(alerts=fired)).solved == ()
     since = start_of(AT, AT.date() - timedelta(days=2))
     late = replace(facts(run(1, V.PUBLISHABLE, 30), alerts=fired), since=since)
-    assert [item.status for item in build(late).others] == ["Resolved"]
+    assert [item.solved for item in build(late).solved] == ["The alert stopped."]
     # A run of the day before yesterday is not today's good news.
     assert _lines(late)["Dutch laws"] == (State.NONE, "Last published Mon 05:00")
 
@@ -255,7 +288,7 @@ def _busy() -> Facts:
         run(1, V.HELD, 4),
         run(2, V.QUARANTINED, 3, source="eu", kind=RunKind.MANUAL),
         missing=(nasty,),
-        alerts=tuple(alert(rule, 2) for rule in RULES),
+        alerts=(*(alert(rule, 2) for rule in RULES), alert("portals not read", 9, 8)),
     )
 
 
@@ -264,7 +297,7 @@ def test_the_html_loads_nothing_and_has_no_style_sheet() -> None:
     page.feed(html(build(_busy())))
     assert {tag for tag, _ in page.tags} <= {
         *("html", "head", "meta", "title", "body", "h1"),
-        *("div", "span", "table", "tr", "td", "code", "a"),
+        *("div", "span", "table", "tr", "td", "code", "a", "b", "ul", "li"),
     }
     assert not any({"src", "background"} & attrs.keys() for _, attrs in page.tags)
     assert {tag for tag, attrs in page.tags if "href" in attrs} <= {"a"}
@@ -279,10 +312,15 @@ def test_both_copies_say_the_same() -> None:
     words, plain = " ".join(page.words), text(email)
     said = [email.title, email.covers]
     said += [part for line in email.board for part in (line.name, line.text)]
-    for item in (*email.needs, *email.others):
-        said += [item.title, item.status, item.when, item.text, *item.commands]
+    items = (*email.needs, *email.others, *email.solved)
+    for item in items:
+        said += [item.title, item.when, *item.wrong, *item.commands]
+        if item.solved:
+            said.append(item.solved)
+        else:
+            said += [item.fault, item.because, item.now, item.you, item.other_text, *item.others]
         said += [part for entry in item.entries for part in (entry.name, entry.text)]
-    assert len(email.needs) + len(email.others) == len(problems(found))
+    assert len(items) == len(problems(found)) and email.solved
     for part in said:
         assert part in words and part in plain, part
     assert unescape("&lt;img src=x&gt;") in plain
@@ -322,17 +360,17 @@ def test_each_document_is_a_link_and_no_id_for_machines_is_to_be_read() -> None:
     page.feed(html(email))
     links = [attrs["href"] for tag, attrs in page.tags if tag == "a"]
     assert links == [
-        f"https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELLAR:{ID}",
-        "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32027R0012",
         "https://wetten.overheid.nl/BWBR0030197",
         "https://zoek.officielebekendmakingen.nl/stcrt-2026-46054.html",
+        f"https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELLAR:{ID}",
+        "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32027R0012",
     ]
     plain = text(email)
     for read in (email.subject, " ".join(page.words), plain):
         assert not has_id(read)
     assert "a document without a number is not needed" in plain
-    assert [link for link in links if f"\n  {link}\n" in plain] == links[1:]
-    assert "\n  An EU document without a number: is too large for our reader." in plain
+    assert [link for link in links if f"\n      {link}\n" in plain] == [*links[:2], links[3]]
+    assert "\n    - An EU document without a number.\n" in plain
 
 
 def test_an_id_in_the_name_of_an_alert_is_not_to_be_read() -> None:
@@ -347,11 +385,11 @@ def test_an_id_in_the_name_of_an_alert_is_not_to_be_read() -> None:
 def test_the_text_marks_the_board_without_colours() -> None:
     plain = text(build(facts(run(1, V.HELD, 4))))
     assert plain.startswith(
-        "1 thing needs you\nMon 28 Dec 11:00 to Tue 29 Dec 11:00 CET\n\nok  Server "
+        "1 problem needs you\nMon 28 Dec 11:00 to Tue 29 Dec 11:00 CET\n\nok  Server "
     )
     assert "\n--  EU law " in plain and "\n!!  Dutch laws " in plain
-    assert "\n\nDutch laws: daily run held for review [Unresolved]\n  since 07:00\n" in plain
-    assert f"\n  {lawc('release', '1')}\n" in plain
+    assert "\n\nDutch laws: daily run held for review\n  since 07:00\n  What is wrong: " in plain
+    assert f"\n    {lawc('release', '1')}\n" in plain
 
 
 def test_the_period_is_a_day() -> None:

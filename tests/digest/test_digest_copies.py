@@ -25,7 +25,7 @@ from lawc.digest.facts import (
     RunFact,
     SourceInfo,
 )
-from lawc.digest.problems import Problem, problems
+from lawc.digest.problems import Fault, Problem, problems
 from lawc.digest.render import html, text
 from lawc.digest.view import State, build
 from lawc.runs.copies import GAVE_WAY, LATE_START, NOT_ENDED, OTHER_ROUTE
@@ -39,8 +39,11 @@ else:  # pytest puts this folder on the path, not the repository
 V, K, S = RunVerdict, RunKind, RunStatus
 Sessions = async_sessionmaker[AsyncSession]
 SOURCES = (SourceInfo("daily", "UK handbook", (HOST,), copies=True),)
-LOST = "What the portal changes before the next complete copy is lost."
-GOES_ON = "This goes on from it, and asks only for what is missing:"
+LOST = "What the portal changes until a copy is complete is lost."
+GOES_ON = "Try again now. This command asks only for what is missing:"
+ANEW = "Try again now. This command starts today's copy:"
+STRANGE = "1 document failed (hash_mismatch 1)"
+"""A reason that the next run can meet again."""
 NOW = lawc("run", "daily", "--defer")
 
 
@@ -70,7 +73,7 @@ def board(found: Facts) -> tuple[State, str]:
 def test_complete_copies_are_no_problem_and_the_board_says_that_nothing_is_published() -> None:
     found = copies(*(copied(n, 124 - 24 * n) for n in range(1, 6)))
     assert problems(found) == []
-    assert build(found).title == "Nothing needs you"
+    assert build(found).title == "No open problems"
     assert board(found) == (State.OK, "Copied, not published (07:00)")
 
 
@@ -103,8 +106,8 @@ def test_a_complete_copy_by_hand_of_a_source_that_is_switched_off_is_no_problem(
         ),
         (
             copies(copied(1, 28), copied(2, 4, "1 request got no answer")),
-            State.ACT,
-            "No complete copy since 07:00",
+            State.NONE,
+            "Last copied Mon 07:00, not published. 1 problem open",
         ),
         (
             # Red, also on a day with a complete copy.
@@ -122,26 +125,42 @@ def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said
 
 
 @pytest.mark.parametrize(
-    ("newest", "says"),
+    ("newest", "wrong", "fault", "because", "needs"),
     [
         (
             copied(2, 4, "2 requests got no answer"),
-            "Today's copy is not complete: 2 requests got no answer.",
+            ("2 documents are missing.",),
+            Fault.PORTAL,
+            "It gave an error or did not answer.",
+            False,
         ),
         (
+            # The request without an answer is one of the three documents.
             copied(
                 2, 4, "1 request got no answer", "3 documents failed (fetch 1, hash_mismatch 2)"
             ),
-            "Today's copy is not complete: 1 request got no answer and 3 documents could not be "
-            "collected.",
+            (
+                "3 documents are missing:",
+                "1: the portal gave an error or did not answer.",
+                "2: the portal's answer was not what we expected.",
+            ),
+            Fault.UNCLEAR,
+            "Somebody has to check whether the portal has a text for them.",
+            True,
         ),
         (
             copied(2, 4, NOT_ENDED, "1 request got no answer", status=S.FAILED),
-            "Today's copy stopped on an error before it was done.",
+            ("It stopped on an error before it was done.",),
+            Fault.UNCLEAR,
+            "The worker's log has the error.",
+            True,
         ),
         (
             copied(2, 4, NOT_ENDED, status=S.FAILED, unreachable=True),
-            "Today's copy stopped: the portal gave an error or did not answer.",
+            ("It stopped before it was done.",),
+            Fault.PORTAL,
+            "It gave an error or did not answer.",
+            False,
         ),
         (
             copied(
@@ -153,26 +172,63 @@ def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said
                 silent_host="portal.example",
                 silent_requests=5,
             ),
-            "Today's copy stopped: the portal (portal.example) gave an error or no answer to 5 "
-            "requests in a row.",
+            ("It stopped after 5 requests in a row without a good answer.",),
+            Fault.PORTAL,
+            "portal.example gave an error or did not answer.",
+            False,
         ),
         (
             copied(2, 4, status=S.FAILED),
-            "Today's copy was cut off before it was done, for example by a restart.",
+            ("It did not finish.",),
+            Fault.OURS,
+            "It was cut off, for example by a restart of our server.",
+            False,
         ),
         (
             copied(2, 4, NOT_ENDED, status=S.CANCELLED),
-            "Today's copy was cancelled before it was done.",
+            ("It was cancelled before it was done.",),
+            Fault.NOBODY,
+            "A person cancelled the run.",
+            True,
         ),
     ],
     ids=["incomplete", "two reasons", "failed", "no answer", "silent", "cut off", "cancelled"],
 )
-def test_a_copy_that_is_not_complete_says_why_and_how_to_go_on(newest: RunFact, says: str) -> None:
+def test_a_copy_that_is_not_complete_says_why_and_whose_fault_it_is(
+    newest: RunFact, wrong: tuple[str, ...], fault: Fault, because: str, needs: bool
+) -> None:
     problem = only(copies(copied(1, 28), newest))
-    assert (problem.name, problem.what) == ("UK handbook", "no complete copy today")
-    assert problem.needs and not problem.resolved
-    assert problem.text == f"{says} {LOST} {GOES_ON}"
-    assert problem.command == NOW and not problem.other
+    assert (problem.name, problem.what) == ("UK handbook", "today's copy is not complete")
+    assert (problem.wrong, problem.fault, problem.because) == (wrong, fault, because)
+    assert not problem.resolved and problem.needs is needs
+    if needs:
+        assert LOST in problem.now and (problem.you, problem.command) == (GOES_ON, NOW)
+    else:
+        assert problem.now == "The next daily run asks for what is missing."
+        assert not problem.command
+    # On the second day without a complete copy it needs the owner, whoever is at fault.
+    late = only(copies(copied(0, 52), copied(1, 28, "1 request got no answer"), newest))
+    assert late.needs and late.command == NOW
+
+
+@pytest.mark.parametrize("chapters", ["chapters", "chapters of The Handbook: 2"])
+def test_the_copy_of_2_january_2027_counts_each_chapter_once(chapters: str) -> None:
+    """The owner asked what its three numbers meant: 2, 78 and 24. The 2 were two of the 78."""
+    why = (
+        "2 requests got no answer",
+        "78 documents failed (fetch 78)",
+        f"24 {chapters} are not there, and at most 20 are expected",
+    )
+    problem = only(copies(copied(1, 28), copied(2, 4, *why, listed=2337)))
+    assert problem.wrong == (
+        "102 of 2,337 documents are missing:",
+        "2: the portal gave an error or did not answer.",
+        "76: the portal's answer was not what we expected.",
+        "24: the portal says that they do not exist. Up to 20 of these is normal.",
+    )
+    alone = only(copies(copied(1, 28), copied(2, 4, why[2], listed=2337)))
+    assert alone.wrong == ("24 of 2,337 documents are missing.",)
+    assert "up to 20 is normal" in alone.because
 
 
 def test_no_word_says_that_something_was_to_be_published() -> None:
@@ -185,13 +241,11 @@ def test_several_in_a_row_are_one_line_that_a_later_copy_closes() -> None:
     bad = [copied(n, 76 - 24 * n, f"{n} requests got no answer") for n in (2, 3)]
     problem = only(copies(copied(1, 52), *bad))
     assert (problem.began, problem.runs) == (AT - 28 * HOUR, frozenset({2, 3}))
-    assert problem.text.startswith("Today's copy is not complete: 3 requests")
+    assert problem.wrong == ("3 documents are missing.",)
     closed = only(copies(copied(1, 52), *bad, copied(4, 2)))
     assert closed.resolved and not closed.needs and not closed.command
     assert (closed.what, closed.ended) == ("daily copy not complete (2 times)", AT - 2 * HOUR)
-    assert closed.text == (
-        "It was not complete: 3 requests got no answer. A later copy is complete."
-    )
+    assert closed.text == "3 documents are missing. A later copy is complete."
     # Told once, in the email of the day on which it ended.
     assert problems(copies(copied(1, 99), copied(2, 75, "x"), copied(3, 51))) == []
 
@@ -205,49 +259,50 @@ def test_the_first_daily_run_that_publishes_closes_the_line_too() -> None:
     problem = only(copies(copied(1, 28, "1 request got no answer"), run(2, V.PUBLISHABLE, 4)))
     assert (problem.ended, problem.text) == (
         AT - 4 * HOUR,
-        "It was not complete: 1 request got no answer. A later run was published.",
+        "1 document is missing. A later run was published.",
     )
 
 
 def test_a_copy_of_an_earlier_day_is_not_gone_on_from() -> None:
     problem = only(copies(copied(1, 52), copied(2, 28, "1 request got no answer")))
-    assert problem.what == "no complete copy"
-    assert problem.text == (
-        "The copy of Mon 28 Dec is not complete: 1 request got no answer. "
-        f"{LOST} This starts today's copy:"
-    )
+    assert problem.what == "no complete copy, the last try was of Mon 28 Dec"
+    assert LOST in problem.now and problem.you == ANEW
     assert problem.command == NOW
 
 
 @pytest.mark.parametrize(
     ("why", "says"),
     [
-        (OTHER_ROUTE, "it took a route that does not list everything"),
-        (LATE_START, "it was started from a later time than was due"),
+        (OTHER_ROUTE, "It took a route that does not list everything."),
+        (LATE_START, "It was started from a later time than was due."),
     ],
 )
 def test_a_run_that_never_could_be_complete_is_not_gone_on_from(why: str, says: str) -> None:
     problem = only(copies(copied(1, 28), copied(2, 4, why, kind=K.MANUAL)))
-    assert problem.text == (
-        f"Today's copy is not complete: {says}. {LOST} This starts today's copy:"
-    )
+    assert problem.wrong == (says,) and problem.fault is Fault.NOBODY
+    assert problem.now == f"The next daily run tries again. {LOST}"
+    assert problem.you == ANEW and problem.command == NOW
 
 
 def test_the_email_says_what_a_collector_found_missing() -> None:
     """Each request had its answer, so the run succeeded (`BaseCollector.gaps`)."""
     gaps = ("the glossary is not there", "the list names 1 chapters, and at least 9 are expected")
     problem = only(copies(copied(1, 28), copied(2, 4, *gaps)))
-    assert problem.text.startswith(f"Today's copy is not complete: {gaps[0]} and {gaps[1]}. ")
+    assert problem.wrong == (
+        "It lacks something:",
+        "The glossary is not there.",
+        "The list names 1 chapters, and at least 9 are expected.",
+    )
 
 
 def test_a_first_copy_has_a_container_of_its_own_and_goes_on_on_any_day() -> None:
     """It can take days, and the worker makes one run at a time."""
-    found = copies(copied(1, 4, status=S.FAILED))
+    found = copies(copied(1, 4, STRANGE))
     assert only(found).command == copy("daily")
     assert only(found).command == f"{COMPOSE} run --detach worker run daily"
     earlier = only(copies(copied(1, 28, "1 request got no answer")))
     assert earlier.command == copy("daily", goes_on_from=1)
-    assert earlier.text.endswith(GOES_ON)
+    assert earlier.you == GOES_ON
     parser = cli._parser()
     for command in (only(found).command, earlier.command):
         words = shlex.split(command)
@@ -262,8 +317,8 @@ def test_a_first_copy_has_a_container_of_its_own_and_goes_on_on_any_day() -> Non
 def test_a_copy_by_hand_of_a_source_that_is_switched_off() -> None:
     off = {"sources": (replace(SOURCES[0], enabled=False),), "scheduled": frozenset[str]()}
     problem = only(copies(copied(1, 4, "1 request got no answer", kind=K.MANUAL), **off))
-    assert problem.what == "no complete copy today" and not problem.needs
-    assert problem.command == copy("daily")
+    assert problem.what == "today's copy is not complete" and not problem.needs
+    assert not problem.command and "still being set up" in problem.now
     assert problems(copies(copied(1, 28, "1 request got no answer", kind=K.MANUAL), **off)) == []
 
 
@@ -297,15 +352,15 @@ def test_after_a_deploy_cut_a_turn_short_nothing_needs_a_person() -> None:
     found = copies(copied(1, 28), turn(2, 4), cut, queued=frozenset({"daily"}))
     line = only(found)
     assert not line.needs and line.runs == {3}
-    assert line.text.endswith("Another run is going on now.")
-    assert only(replace(found, queued=frozenset())).needs
+    assert line.now == "Another run is going on now."
+    assert only(replace(found, queued=frozenset())).now.startswith("The next daily run tries")
 
 
 def test_a_copy_that_gave_way_and_has_no_next_turn_needs_a_person() -> None:
     line = only(copies(copied(1, 28), turn(2, 4), turn(3, 2)))
     assert line.needs and line.runs == {3}
-    assert "is not done. It gave way to other runs, and nothing goes on from it." in line.text
-    assert GOES_ON in line.text and line.command == NOW
+    assert line.wrong == ("It is not done. It gave way to other runs.",)
+    assert line.you == GOES_ON and line.command == NOW
 
 
 def test_only_the_runs_that_failed_between_the_turns_are_told() -> None:
@@ -319,14 +374,14 @@ def test_a_copy_that_was_not_done_by_midnight_is_one_line() -> None:
     late = (copied(1, 52), turn(2, 28), turn(3, 26), turn(4, 24))
     line = only(copies(*late))
     assert line.needs and line.runs == {4}
-    assert "was not done by midnight. It takes turns with the other runs" in line.text
+    assert line.wrong == ("It was not done by midnight.",) and "takes turns" in line.because
     assert LOST in line.text
     # Today's copy goes on by itself, so there is nothing to do.
     line = only(copies(*late, turn(5, 2), queued=frozenset({"daily"})))
     assert not line.needs and not line.resolved and line.runs == {4}
-    assert line.text.endswith("Another run is going on now.")
+    assert line.now == "Another run is going on now."
     line = only(copies(*late, turn(5, 2), copied(6, 1)))
-    assert line.resolved and line.text.endswith("A later copy is complete.")
+    assert line.resolved and line.solved == "A later copy is complete."
 
 
 def test_while_another_run_goes_on_there_is_nothing_to_do() -> None:
@@ -334,8 +389,8 @@ def test_while_another_run_goes_on_there_is_nothing_to_do() -> None:
     found = copies(copied(1, 28), copied(2, 4, "1 request got no answer"), going_on=going)
     problem = only(found)
     assert not problem.needs and not problem.command
-    assert problem.text.endswith("got no answer. Another run is going on now.")
-    assert board(found) == (State.NONE, "Still going since 10:30")
+    assert problem.now == "Another run is going on now."
+    assert board(found) == (State.NONE, "Still going since 10:30. 1 problem open")
 
 
 def test_a_closed_portal_comes_first() -> None:
@@ -350,10 +405,10 @@ def test_a_closed_portal_comes_first() -> None:
     )
     problem = only(found)
     assert problem.needs and problem.command.splitlines() == [lawc("rates", "show", HOST), NOW]
-    assert problem.text == (
-        "Today's copy is not complete: 1 request got no answer. We stopped asking this portal for "
-        "documents after it refused. The first command shows why, and how to start again. Then the "
-        "second makes the copy:"
+    assert "we ask this portal for nothing" in problem.now
+    assert problem.you == (
+        "Find out why it refused, then open it again. The first command shows why, and how to "
+        "open it. Then the second makes the copy:"
     )
 
 
@@ -361,7 +416,7 @@ def test_a_copy_that_a_person_closed() -> None:
     bad = copied(2, 28, "1 request got no answer", closed=AT - HOUR, closed_why="a trial")
     problem = only(copies(copied(1, 52), bad))
     assert problem.resolved and problem.closed
-    assert problem.text == "It was not complete: 1 request got no answer. Your reason: a trial"
+    assert problem.text == "1 document is missing. You closed it. Your reason: a trial"
 
 
 def test_a_daily_run_that_did_not_start() -> None:
@@ -369,7 +424,7 @@ def test_a_daily_run_that_did_not_start() -> None:
     problem = only(copies(missed=(MissedRun("daily", AT - 30 * HOUR, None),), alerts=late))
     assert (problem.what, problem.command) == ("daily run did not start", NOW)
     problem = only(copies(missed=(MissedRun("daily", AT - 30 * HOUR, AT - HOUR),)))
-    assert problem.text == "A later copy is complete."
+    assert problem.solved == "A later copy is complete."
 
 
 # --- the alerts ----------------------------------------------------------------------- #
@@ -382,7 +437,7 @@ def test_the_alert_about_a_missed_copy_adds_nothing_to_the_line_of_the_copy() ->
     # Without such a line, or behind one that is resolved, it has its own.
     alone = only(copies(alerts=late))
     assert (alone.what, alone.needs) == ("no complete copy for more than a day", True)
-    assert alone.text == "What the portal changed meanwhile is lost. To make today's copy now:"
+    assert LOST in alone.now and alone.you == "Make today's copy now:"
     assert alone.command == NOW
     assert len(problems(copies(*bad, copied(3, 2), alerts=late))) == 2
 
@@ -391,9 +446,9 @@ def test_the_alert_about_a_key_says_where_a_new_one_goes() -> None:
     ends = (alert("portal key ends soon", 4, portal=HOST, setting="LAWC_X", ends="14 Jan"),)
     problem = only(copies(alerts=ends))
     assert (problem.name, problem.what) == ("UK handbook", "our key for the portal ends soon")
-    assert problem.needs and problem.text == (
-        "Without a new one the portal refuses us. Ask the portal for it, and put it in the "
-        "worker's settings. How:"
+    assert problem.needs and "Without a new one the portal refuses us." in problem.because
+    assert problem.you == (
+        "Ask the portal for a new key, and put it in the worker's settings. How:"
     )
     assert problem.command.endswith("docs/operations.md#23-a-portals-key")
 
@@ -409,9 +464,8 @@ def test_a_held_reading_keeps_its_words_and_another_is_read_again() -> None:
     for verdict, status in ((V.QUARANTINED, S.SUCCEEDED), (None, S.FAILED)):
         problem = only(copies(run(1, verdict, 4, status=status, **reading)))
         assert problem.command == lawc("read-copies", "daily")
-        assert problem.text.endswith(
-            "It read a daily copy, and nothing reads that again by itself. To read it once more:"
-        )
+        assert problem.now == "Nothing by itself."
+        assert problem.you == "Read the daily copy once more:"
     assert close(1) in only(copies(run(1, V.QUARANTINED, 4, **reading))).other
     part = only(copies(run(1, V.QUARANTINED, 4, **reading, reads_part=True)))
     assert part.command == lawc("read-copies", "daily", "--works", "ID")
@@ -483,7 +537,7 @@ async def test_a_copy_that_runs_and_one_whose_process_died(
     assert [going.started for going in found.going_on] == [AT - 4.5 * HOUR]
     assert problems(found) == []
     (problem,) = problems(await _read(sessions, source))
-    assert "was cut off before it was done" in problem.text and problem.needs
+    assert problem.because.startswith("It was cut off") and not problem.needs
 
 
 async def test_an_incomplete_copy_and_the_day_it_is_of(
@@ -591,11 +645,11 @@ def test_the_first_documents_that_fail_are_named_with_a_link() -> None:
     """One that fails every day keeps each copy from being complete, until it is left out."""
     found = copies(failing("/guidance/vat", FILE, "/a", "/b"), sources=PORTAL)
     problem = only(found)
-    assert "4 documents could not be collected" in problem.text
+    assert problem.wrong == ("4 documents are missing.",)
     assert [(each.named.name, each.named.url, each.text) for each in problem.about] == [
-        ("guidance/vat", "https://www.gov.uk/guidance/vat", "could not be collected."),
-        ("towing.pdf", FILE, "could not be collected."),
-        ("a", "https://www.gov.uk/a", "could not be collected."),
+        ("guidance/vat", "https://www.gov.uk/guidance/vat", ""),
+        ("towing.pdf", FILE, ""),
+        ("a", "https://www.gov.uk/a", ""),
     ]
     assert FILE in html(build(found)) and "towing.pdf" in text(build(found))
 

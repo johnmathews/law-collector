@@ -178,11 +178,12 @@ async def _lines(connection: AsyncConnection, query: str) -> Iterable[str]:
     return (await connection.exec_driver_sql(query)).scalars().all()
 
 
-async def test_a_refused_file_can_come_when_the_portal_changes_it(eu: Portal) -> None:
-    """The look-back tries it again when the portal describes it in another way."""
+async def test_a_refused_file_needs_a_repair_of_our_reader(eu: Portal) -> None:
+    """Nobody works on it, so the owner decides."""
     await eu.ran(4.5, in_languages(["en"], "2026-11-01"), 1)
     said = await eu.email()
-    assert "by itself" not in said and f"could not be read. {REFUSED}" in said
+    assert "Our software. The portal sent the file, and our reader cannot read it." in said
+    assert "No repair is planned yet." in said and "1 problem needs you" in said
 
 
 async def test_a_version_of_a_day_to_come_makes_nothing_out_of_date(eu: Portal) -> None:
@@ -206,7 +207,7 @@ async def test_a_law_is_one_line_also_when_we_never_had_some_languages(eu: Porta
     await eu.ran(4.5, in_languages(["en", "nl", "de", "fr"], "2026-11-01"), 4)
     said = await eu.email()
     assert said.count(NAME) == 1 and "a newer version of 1 document is missing" in said
-    assert "in 4 languages could not be read." in said and "that we have" not in said
+    assert "in 4 languages.\n" in said and "that we have" not in said
 
 
 @pytest.mark.parametrize(
@@ -235,7 +236,7 @@ async def test_a_document_that_came_has_the_name_of_its_law(eu: Portal) -> None:
     await eu.ran(28.5, {"unpublished": {"missing": [f"{ID}.en"]}})
     await eu.have(LAW, (f"{ID}.en", "en", date(2026, 11, 1)), ago=3)
     said = await eu.email()
-    assert "[Resolved]" in said and "without a number" not in said
+    assert "\nSOLVED\n" in said and "without a number" not in said
     assert f"{NAME}: we have the version of 1 November 2026 in English now." in said
 
 
@@ -247,8 +248,8 @@ async def test_a_document_that_we_have_and_that_was_listed_once_may_have_changed
     said = await eu.email()
     assert "1 document may have changed" in said
     which = "the version of 1 November 2026 in English"
-    listed = "was listed by the portal once, and not since; it may have changed."
-    assert f"{NAME}: {which} {listed}" in said
+    assert f"{NAME}: {which} may have changed.\n" in said
+    assert "The portal. It listed the document once, and not since." in said
 
 
 async def test_of_a_withdrawn_law_we_have_nothing(eu: Portal) -> None:
@@ -270,12 +271,12 @@ async def test_a_second_text_of_one_day_is_newer(
     await laws.ran(4.5, failed, 1)
     said = await laws.email()
     assert "a newer version of 1 document is missing" in said
-    assert "the version of 1 November 2026 could not be read." in said
+    assert "the version of 1 November 2026.\n" in said
     assert "that we have" not in said
     two = failed["failed_expressions"] + [["BWBR0030197_2027-01-01_0", "parse", "d"]]
     await laws.ran(4, {"failed_expressions": two}, 2)
     said = await laws.email()
-    assert "2 versions, the newest of 1 January 2027, could not be read." in said
+    assert "2 versions, the newest of 1 January 2027. " in said
     assert "The newest version that we have is of 1 November 2026." in said
 
 
@@ -303,11 +304,12 @@ async def test_the_portal_is_named_only_for_what_it_did(
     told = {"native_id": LAW, "expression_native_id": f"{ID}.en", "stage": stage, "reason": reason}
     await eu.ran(4.5, failed | {"failed_documents": [told]}, 1)
     said = await eu.email()
-    assert ("was not delivered by the portal" in said) is portal
-    assert ("could not be collected" in said) is not portal
+    assert ("Whose fault: The portal." in said) is portal
+    assert ("Whose fault: Not clear yet." in said) is not portal
 
 
-AGAIN = "We ask for it again."
+AGAIN = "The next daily run asks for it again."
+UNSURE = "It is not certain that a next run asks for it again."
 PUBLICATION = ("stcrt-2026-46054", "stcrt-2026-46054", "nl", "2026-12-01")
 VERSION = (f"{ID}.en", LAW, "en", "2026-11-01")
 
@@ -332,11 +334,11 @@ async def test_a_document_that_we_have_and_could_not_get_again(eu: Portal) -> No
     said = await eu.email()
     which = "the version of 1 November 2026 in English"
     assert "1 document may have changed" in said and AGAIN not in said
-    assert f"{NAME}: {which} could not be downloaded again; it may have changed.\n" in said
+    assert f"{NAME}: {which} may have changed.\n" in said
     async with eu.sessions.begin() as session:
         await session.execute(update(Expression).values(retrieved_at=AT - 2 * HOUR))
     said = await eu.email()
-    assert "[Resolved]" in said and f"{NAME}: {which} was downloaded again.\n" in said
+    assert "\nSOLVED\n" in said and f"{NAME}: {which} was downloaded again.\n" in said
     assert "newer" not in said and "now" not in said
 
 
@@ -345,7 +347,7 @@ async def test_a_publication_that_we_have_and_could_not_get_again(dutch: Portal)
     await _downloads_fail(dutch, PUBLICATION, 4.5)
     said = await dutch.email()
     assert "1 document may have changed" in said
-    assert "European Parliament: could not be downloaded again; it may have changed.\n" in said
+    assert "European Parliament: may have changed.\n" in said
 
 
 async def test_a_law_that_failed_as_a_whole_is_one_that_we_have(
@@ -358,7 +360,7 @@ async def test_a_law_that_failed_as_a_whole_is_one_that_we_have(
     await laws.ran(4.5, {"failed_documents": [failed]}, 1)
     said = await laws.email()
     assert "1 document may have changed" in said
-    assert "(BWBR0030197): could not be downloaded again; it may have changed.\n" in said
+    assert "(BWBR0030197): may have changed.\n" in said
 
 
 async def test_a_language_that_we_never_had_is_missing(eu: Portal) -> None:
@@ -366,13 +368,13 @@ async def test_a_language_that_we_never_had_is_missing(eu: Portal) -> None:
     await eu.ran(4.5, in_languages(["en", "de"], "2026-11-01"), 2)
     said = await eu.email()
     assert "1 document missing" in said and "may have changed" not in said
-    assert "the version of 1 November 2026 in 2 languages could not be read.\n" in said
+    assert "the version of 1 November 2026 in 2 languages.\n" in said
 
 
 async def test_the_next_run_asks_again_for_what_failed_in_the_last_one(dutch: Portal) -> None:
     """It starts two days before the last one did. After a day more that is not certain."""
     await _downloads_fail(dutch, PUBLICATION, 28.5)
-    assert f"could not be collected. {AGAIN}\n" in await dutch.email()
+    assert AGAIN in await dutch.email()
     await dutch.ran(4.5, _since(4.5))
     assert AGAIN not in await dutch.email()
     await _downloads_fail(dutch, PUBLICATION, 4.4)
@@ -395,7 +397,7 @@ async def test_of_a_run_that_is_not_like_others_nothing_follows(
 ) -> None:
     await _downloads_fail(dutch, PUBLICATION, 4.5, **more)
     said = await dutch.email()
-    assert "could not be collected.\n" in said and AGAIN not in said
+    assert UNSURE in said and AGAIN not in said
 
 
 @pytest.mark.parametrize("stage", ["host_not_allowed", "x"])
@@ -477,7 +479,7 @@ async def test_what_failed_in_the_look_back_changed_on_a_day_that_is_not_known(
     back = WHOLE | failures(VERSION, stage="fetch") | {"failed": 1}
     await eu.ran(4.5, _since(4.5) | {"look_back": back})
     said = await eu.email()
-    assert "could not be collected.\n" in said and AGAIN not in said
+    assert UNSURE in said and AGAIN not in said
 
 
 @pytest.mark.parametrize("published", [True, False])
@@ -488,14 +490,14 @@ async def test_what_was_refused_is_not_asked_for_again(eu: Portal, published: bo
     await _downloads_fail(eu, VERSION, 76.5)
     await eu.ran(4.5, _since(4.5) | {"look_back": WHOLE})
     said = await eu.email()
-    assert "could not be collected.\n" in said and AGAIN not in said
+    assert UNSURE in said and AGAIN not in said
 
 
 async def test_refused_yesterday_and_not_delivered_today(eu: Portal) -> None:
     await eu.ran(28.5, _since(28.5) | failures(VERSION), 1)
     await _downloads_fail(eu, VERSION, 4.5, look_back=WHOLE)
     said = await eu.email()
-    assert "could not be collected.\n" in said and AGAIN not in said
+    assert UNSURE in said and AGAIN not in said
 
 
 async def test_what_is_withdrawn_is_not_asked_for_again(eu: Portal) -> None:
@@ -511,4 +513,4 @@ async def test_nothing_is_promised_when_only_some_are_asked_for(eu: Portal) -> N
     await _downloads_fail(eu, VERSION, 20 * 24)
     await _downloads_fail(eu, (f"{ID}.nl", LAW, "nl", "2026-11-01"), 4.5, look_back=WHOLE)
     said = await eu.email()
-    assert "in 2 languages could not be collected.\n" in said and "again" not in said
+    assert "in 2 languages.\n" in said and AGAIN not in said and UNSURE in said

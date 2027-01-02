@@ -79,6 +79,14 @@ async def eu(sessions: Sessions, source: RegisteredSource) -> Texts:
     return texts
 
 
+def _is_open(said: str, words: str) -> bool:
+    return f": {words}\n" in said.partition("\nSOLVED\n")[0]
+
+
+def _is_solved(said: str, words: str) -> bool:
+    return f": {words}\n" in said.partition("\nSOLVED\n")[2]
+
+
 def firing(state: CheckState, **more: Any) -> AlertFact:
     return AlertFact(RULE[state], {"source": "eu_cellar"}, AT - HOUR, None, **more)
 
@@ -89,10 +97,10 @@ async def test_an_alert_that_still_fires_asks_nothing_once_the_text_is_settled(
 ) -> None:
     await eu.found(state)
     said = await eu.said(firing(state))
-    assert "1 thing needs you" in said and f"{SAYS[state]} [Unresolved]" in said
+    assert _is_open(said, SAYS[state]) and "1 problem needs you" in said
     await eu.settle()
     said = await eu.said(firing(state))
-    assert "Nothing needs you" in said and f"{SAYS[state]} [Resolved]" in said
+    assert "No open problems" in said and _is_solved(said, SAYS[state])
 
 
 @BOTH
@@ -100,17 +108,17 @@ async def test_a_text_is_told_before_its_alert_fires(eu: Texts, state: CheckStat
     assert "compared" not in await eu.said()
     await eu.found(state)
     said = await eu.said()
-    assert "1 thing needs you" in said and f"{SAYS[state]} [Unresolved]" in said
+    assert _is_open(said, SAYS[state]) and "1 problem needs you" in said
     over = replace(firing(state), ended=AT - HOUR / 2)  # an earlier text, settled since
     said = await eu.said(over)
-    assert "1 thing needs you" in said and said.count(SAYS[state]) == 2
+    assert _is_open(said, SAYS[state]) and _is_solved(said, SAYS[state])
 
 
 async def test_each_alert_has_its_own_figure(eu: Texts) -> None:
     await eu.found(CheckState.FAILED)
     said = await eu.said(firing(CheckState.DIFFERS), firing(CheckState.FAILED))
-    assert f"{SAYS[CheckState.DIFFERS]} [Resolved]" in said
-    assert f"{SAYS[CheckState.FAILED]} [Unresolved]" in said
+    assert _is_solved(said, SAYS[CheckState.DIFFERS])
+    assert _is_open(said, SAYS[CheckState.FAILED])
 
 
 async def test_a_finding_that_a_run_could_not_save_counts(eu: Texts) -> None:
@@ -118,7 +126,7 @@ async def test_a_finding_that_a_run_could_not_save_counts(eu: Texts) -> None:
     unsaved = {"second_reading": {"unsaved": {ID: ["a" * 64, "differs"]}}}
     await eu.ran(3, unsaved)
     said = await eu.said(firing(CheckState.FAILED))
-    assert f"{SAYS[CheckState.FAILED]} [Unresolved]" in said
+    assert _is_open(said, SAYS[CheckState.FAILED])
 
 
 async def test_the_alert_decides_when_the_tables_cannot_be_asked(
@@ -130,7 +138,7 @@ async def test_the_alert_decides_when_the_tables_cannot_be_asked(
 
     monkeypatch.setattr(collect, "open_text_figures", fails)
     said = await eu.said(firing(CheckState.FAILED))
-    assert f"{SAYS[CheckState.FAILED]} [Unresolved]" in said
+    assert _is_open(said, SAYS[CheckState.FAILED])
     assert any(r.levelname == "ERROR" and r.exc_info for r in caplog.records)
 
 
@@ -138,7 +146,7 @@ async def test_an_old_day_and_a_silent_grafana_are_left_as_they_are(eu: Texts) -
     """The tables know only now. And without Grafana nobody knows since when: the email says that
     alerts are missing."""
     later = AT + timedelta(days=2)
-    assert "[Unresolved]" in await eu.said(firing(CheckState.FAILED), now=later)
+    assert "FOR YOU TO DO" in await eu.said(firing(CheckState.FAILED), now=later)
     await eu.found(CheckState.FAILED)
     assert SAYS[CheckState.FAILED] not in await eu.said(gap="Grafana did not answer")
 
@@ -149,7 +157,7 @@ async def test_a_source_without_figures_in_the_metrics_keeps_its_alerts(
 ) -> None:
     """The worker gives the figures of a source that is switched on and public, and of no other."""
     eu.source = replace(eu.source, config=eu.source.config.model_copy(update=config))
-    assert "[Unresolved]" in await eu.said(firing(CheckState.FAILED))  # though the figure is 0
+    assert "FOR YOU TO DO" in await eu.said(firing(CheckState.FAILED))  # though the figure is 0
     await eu.found(CheckState.FAILED)
     assert SAYS[CheckState.FAILED] not in await eu.said()
 
@@ -160,4 +168,4 @@ async def test_a_source_that_compares_nothing_keeps_its_alert(
     monkeypatch.setattr(source.collector_class, "checks", None)
     plain = Texts(sessions, source, "eu_cellar")
     await plain.add()
-    assert "[Unresolved]" in await plain.said(firing(CheckState.FAILED))
+    assert "FOR YOU TO DO" in await plain.said(firing(CheckState.FAILED))

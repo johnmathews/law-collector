@@ -25,7 +25,7 @@ from lawc.digest.facts import (
     Why,
 )
 from lawc.digest.names import Named
-from lawc.digest.problems import RULES, SERVER_RULES, Problem, problems
+from lawc.digest.problems import PLANNED, RULES, SERVER_RULES, Fault, Problem, problems
 from lawc.pipeline.batch import OverFirstBatch
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ def test_a_held_run_waits_for_the_owner() -> None:
     assert (problem.name, problem.what) == ("Dutch laws", "daily run held for review")
     assert problem.needs and not problem.resolved
     assert problem.command == lawc("release", "52")
-    assert problem.text.startswith("3 of 37 documents did not match the size and checksum")
+    assert problem.text.startswith("3 of 37 documents are not the same as the portal says")
 
 
 def test_a_later_run_does_not_resolve_a_held_one_unless_it_read_the_same_days() -> None:
@@ -67,7 +67,7 @@ def test_a_later_run_does_not_resolve_a_held_one_unless_it_read_the_same_days() 
     overtaken = run(1, V.HELD, 30, overtaken_by=2)
     problem = only(facts(overtaken, later))
     assert problem.ended == later.published
-    assert problem.text == "A later run was published."
+    assert problem.solved == "A later run was published."
 
 
 def test_a_released_run_is_resolved_when_it_was_released() -> None:
@@ -86,9 +86,9 @@ def test_a_run_released_the_day_before_is_in_the_email_of_that_day_only() -> Non
 def test_a_rejected_run_is_resolved_by_a_later_one_of_its_kind(verdict: RunVerdict | None) -> None:
     status = RunStatus.FAILED
     bad = run(1, verdict, 4.25, status=status, reason=BROKEN_OFF, unreachable=True)
-    assert only(facts(bad)).needs
+    assert not only(facts(bad)).resolved
     backfill = run(2, V.PUBLISHABLE, 3, kind=K.BACKFILL)
-    assert only(facts(bad, backfill)).needs  # it does not do the daily run's work
+    assert not only(facts(bad, backfill)).resolved  # it does not do the daily run's work
     good = run(3, V.PUBLISHABLE, 3.75, kind=K.MANUAL)
     problem = only(facts(bad, good))
     assert problem.ended == good.published and not problem.needs
@@ -101,11 +101,9 @@ def test_a_silent_portal_is_named_with_the_number_of_requests() -> None:
     bad = run(1, V.QUARANTINED, 4.25, status=RunStatus.FAILED, reason=reason, **silent)
     problem = only(facts(bad))
     assert problem.what == "daily run failed"
-    assert problem.text == (
-        "The portal (portal.example) gave an error or no answer to 5 requests in a row, so the "
-        "run stopped. The next daily run tries again. To try now:"
-    )
-    assert problem.needs
+    assert problem.wrong == ("The run stopped after 5 requests in a row without a good answer.",)
+    assert problem.fault is Fault.PORTAL
+    assert problem.because == "portal.example gave an error or did not answer."
 
 
 def test_only_a_run_that_did_its_work_resolves_a_backfill() -> None:
@@ -118,7 +116,7 @@ def test_only_a_run_that_did_its_work_resolves_a_backfill() -> None:
     redone = replace(bad, redone_by=(2,))
     resolved = only(facts(redone, *others))
     assert resolved.ended == AT - 5 * HOUR
-    assert resolved.text.endswith("A later run did the same work.")
+    assert resolved.solved == "A later run did the same work."
     # Itself rejected, and then its files were read again.
     second = run(2, V.QUARANTINED, 5, kind=K.BACKFILL)
     third = run(3, V.PUBLISHABLE, 4, kind=K.BACKFILL, rereads=2, whole=True)
@@ -284,7 +282,7 @@ def test_another_correction_does_not_resolve_a_correction(verdict: RunVerdict) -
     later = run(2, V.PUBLISHABLE, 5, kind=K.BACKFILL, corrects=True)
     problem = only(facts(correction, later))
     assert problem.needs and problem.command == correct("daily")
-    assert "Nothing shows whether another correction did its work." in problem.text
+    assert "Check whether another correction did its work." in problem.text
 
 
 def test_a_backfill_that_goes_on_says_nothing_about_a_daily_run() -> None:
@@ -293,14 +291,14 @@ def test_a_backfill_that_goes_on_says_nothing_about_a_daily_run() -> None:
 
 
 def test_everything_that_needs_the_owner_says_what_to_do() -> None:
-    needing = {name: rule for name, rule in (RULES | SERVER_RULES).items() if rule.needs}
+    needing = {name: rule for name, rule in (RULES | SERVER_RULES).items() if rule.you}
     fired = [
         AlertFact(name, {"source": "daily", "role": "worker"}, AT - HOUR, None) for name in needing
     ]
     found = problems(facts(alerts=tuple(fired)))
     assert len(found) == len(needing)
     for problem in found:
-        assert problem.needs and problem.text.endswith(":"), problem
+        assert problem.needs and problem.you.endswith(":"), problem
         assert problem.command and "{" not in problem.command + problem.what, problem
 
 
@@ -357,7 +355,8 @@ def test_the_alert_about_a_run_that_was_closed_is_explained(rule: str, verdict: 
     for closed in (AT - 2 * HOUR, SINCE - HOUR):  # in this email, and in an earlier one
         found = problems(facts(replace(shut, closed=closed), alerts=fires))
         (line,) = (problem for problem in found if not problem.resolved)
-        assert line.text == "You closed run 5. The alert stops when a later run is judged."
+        assert line.wrong == ("You closed run 5, and its alert still fires.",)
+        assert line.now == "The alert stops when a later run is judged."
         assert line.what == "alert about a run that you closed"
         assert not line.needs and line.command == ""
     # A later run that failed too is what the alert is about.
@@ -410,11 +409,11 @@ def test_a_daily_run_is_resolved_by_one_that_read_its_first_day_too() -> None:
         bad = run(1, verdict, 20, kind=K.MANUAL, since=old)
         daily = run(2, V.PUBLISHABLE, 4, since=new)
         problem = only(facts(bad, daily))
-        assert not problem.resolved and problem.needs and "did not read all" in problem.text
+        assert not problem.resolved and problem.needs and "did not read all" in problem.now
         assert problem.command == lawc("run", "daily", "--since", old.isoformat(), "--defer")
         assert problem.other == close(1)
         tried = only(facts(bad, daily, scheduled=frozenset()))  # not collected daily yet
-        assert not tried.needs and tried.other == close(1)
+        assert not tried.needs and not tried.other
         assert only(facts(bad, daily, run(3, V.PUBLISHABLE, 2, since=old))).ended == AT - 2 * HOUR
         assert only(facts(bad, replace(daily, since=None))).resolved
         assert only(facts(replace(bad, since=None), daily)).resolved
@@ -451,10 +450,15 @@ def test_held_corrections_are_released_the_oldest_first() -> None:
     problem = only(facts(*held))
     assert problem.what == "correction of published documents held for review (3 times)"
     assert problem.command.splitlines() == [lawc("release", n) for n in "123"]
-    assert problem.text == (
-        "Run 1 changes 1,000 documents, run 2 changes 2,000 documents and run 3 changes 3,000 "
-        "documents. Look at the changes of each, then release them in this order. After a newer "
-        "one, an older one is refused:"
+    assert problem.wrong == (
+        "3 corrections wait:",
+        "Run 1 changes 1,000 documents.",
+        "Run 2 changes 2,000 documents.",
+        "Run 3 changes 3,000 documents.",
+    )
+    assert problem.you == (
+        "Look at the changes of each, then release them in this order. After a newer one, an "
+        "older one is refused:"
     )
     assert problem.other == close(1) and "This closes the first" in problem.other_text
     late = run(9, V.HELD, 5, kind=K.BACKFILL, corrects=True, overtaken_by=10)
@@ -535,7 +539,7 @@ def test_a_source_that_is_switched_off_is_not_waited_for() -> None:
             "health checks failed: documents declare schema versions that x's source.toml",
             False,
             "daily run rejected",
-            "The portal used a new version of its file format, which we could not read yet.",
+            "The portal used a new version of its file format.",
         ),
         (
             "health checks failed: title is blank in 9 of 10 values (90%)",
@@ -559,7 +563,7 @@ def test_a_source_that_is_switched_off_is_not_waited_for() -> None:
             "could not compute the change set: x",
             False,
             "daily run not published",
-            "Publishing it failed on an error of our own.",
+            "Nothing of this run is published. Our software.",
         ),
         ("something new", False, "daily run rejected", "Its health checks failed."),
     ],
@@ -588,9 +592,13 @@ def test_a_new_source_over_its_first_batch_says_what_the_owner_has_to_do() -> No
     problem = only(waiting)
     assert (problem.name, problem.what) == ("Dutch laws", "daily run held for review")
     assert problem.needs and not problem.resolved
-    assert problem.text == (
-        "With this run the source would have 1,201 documents. It is new, so it has at most 200 "
-        "until you have released its first batch. What to check, and how to release it:"
+    over = (
+        "With this run the source would have 1,201 documents. It may have at most 200 until its "
+        "first batch is released."
+    )
+    assert problem.wrong == (over,) and problem.fault is Fault.NOBODY
+    assert problem.you == (
+        "Check its documents, then release the first batch. What to check, and how to release:"
     )
     assert problem.command.endswith("docs/operations.md#25-the-first-batch-of-a-new-source")
     runbook = (REPO / "docs" / "operations.md").read_text(encoding="utf-8")
@@ -598,9 +606,9 @@ def test_a_new_source_over_its_first_batch_says_what_the_owner_has_to_do() -> No
 
     problem = only(replace(waiting, batch_released=frozenset({"daily"})))
     assert problem.command == lawc("release", "8")
-    assert problem.text == (
-        "With this run the source would have 1,201 documents. You have released its first batch. "
-        "Look at the changes of this run, then release it too:"
+    assert problem.wrong == (over,)
+    assert problem.you == (
+        "You have released its first batch. Look at the changes of this run, then release it too:"
     )
     assert problem.other == close(8)
 
@@ -610,8 +618,8 @@ def test_a_new_source_over_its_first_batch_says_what_the_owner_has_to_do() -> No
 
 def test_a_reason_without_numbers_leaves_the_sentence_out() -> None:
     reason = "of the fetched documents, some are unverified"
-    text = only(facts(run(1, V.HELD, 4, reason=reason))).text
-    assert text and "documents" not in text.split(".")[0]
+    (said,) = only(facts(run(1, V.HELD, 4, reason=reason))).wrong
+    assert said == "Nothing of this run is published."
 
 
 def test_two_held_runs_are_two_problems() -> None:
@@ -635,22 +643,18 @@ def _document(name: str, ago: float, arrived: float | None = None, **more: Any) 
     return MissingDocument("daily", name, AT - ago * HOUR, Why.UNREADABLE, arrived=came, **more)
 
 
-REFUSED = "It will not come until the portal changes it or our reader can take it."
-
-
 def _lines(problem: Problem) -> list[str]:
-    return [f"{line.named.name}: {line.text}" for line in problem.about]
+    return [f"{line.named.name}: {line.text}".rstrip(": ") for line in problem.about]
 
 
 def test_a_missing_document_stays_until_it_is_there() -> None:
     first = only(facts(missing=(_document("stcrt-1", 4),)))
-    assert first.what == "1 document missing" and not first.needs
-    assert _lines(first) == [f"stcrt-1: could not be read. {REFUSED}"]
-    assert first.text == "The rest is published."
+    assert first.what == "1 document missing" and _lines(first) == ["stcrt-1"]
     later = only(facts(missing=(_document("stcrt-1", 400),)))
     assert not later.resolved and later.about == first.about
     came = only(facts(missing=(_document("stcrt-1", 400, 2),)))
-    assert came.resolved and _lines(came) == ["stcrt-1: we have it now."] and not came.text
+    assert came.resolved and _lines(came) == ["stcrt-1: we have it now."]
+    assert came.solved == "It came in."
     assert problems(facts(missing=(_document("stcrt-1", 400, 30),))) == []
 
 
@@ -658,49 +662,43 @@ def test_a_newer_version_that_failed_has_a_line_of_its_own() -> None:
     day: dict[str, Any] = {"version": date(2026, 11, 1), "have": (("nl", date(2020, 1, 1)),)}
     older = replace(_document("law-1", 4, **day), newer=True)
     found = problems(facts(missing=(older, _document("law-2", 5))))
-    assert [(p.what, _lines(p), p.text) for p in found] == [
+    assert [(p.what, _lines(p)) for p in found] == [
         (
             "a newer version of 1 document is missing",
             [
-                f"law-1: the version of 1 November 2026 could not be read. {REFUSED} "
+                "law-1: the version of 1 November 2026. "
                 "The newest version that we have is of 1 January 2020."
             ],
-            "",
         ),
-        (
-            "1 document missing",
-            [f"law-2: could not be read. {REFUSED}"],
-            "The rest is published.",
-        ),
+        ("1 document missing", ["law-2"]),
     ]
     came = replace(older, arrived=AT - HOUR)
     came_problem = only(facts(missing=(came,)))
     assert came_problem.what == "a newer version of 1 document was missing"
     assert _lines(came_problem) == ["law-1: we have the version of 1 November 2026 now."]
-    both = problems(facts(missing=(older, replace(older, document="law-3"))))
-    assert [problem.what for problem in both] == ["newer versions of 2 documents are missing"]
+    both = only(facts(missing=(older, replace(older, document="law-3"))))
+    assert both.what == "newer versions of 2 documents are missing"
 
 
 @pytest.mark.parametrize(
-    ("why", "says", "came"),
+    ("why", "came"),
     [
-        (Why.NOT_DELIVERED, "could not be downloaded again", "was downloaded again."),
-        (Why.UNKNOWN, "could not be downloaded again", "was downloaded again."),
-        (Why.UNREADABLE, "could not be read again", "was read again."),
-        (Why.TOO_LARGE, "could not be read again", "was read again."),
-        (
-            Why.NOT_LISTED,
-            "was listed by the portal once, and not since",
-            "was downloaded again.",
-        ),
+        (Why.NOT_DELIVERED, "was downloaded again."),
+        (Why.UNKNOWN, "was downloaded again."),
+        (Why.UNREADABLE, "was read again."),
+        (Why.TOO_LARGE, "was read again."),
+        (Why.REMOVED, "was read again."),
+        (Why.NOT_LISTED, "was downloaded again."),
     ],
 )
-def test_of_a_document_that_we_have_little_is_known(why: Why, says: str, came: str) -> None:
+def test_of_a_document_that_we_have_little_is_known(why: Why, came: str) -> None:
     """That it was listed again says nothing about its text."""
     item = replace(_document("stcrt-1", 4, held=True, asked=True), why=why)
     problem = only(facts(missing=(item,)))
-    assert problem.what == "1 document may have changed" and not problem.text
-    assert _lines(problem) == [f"stcrt-1: {says}; it may have changed."]
+    assert problem.what == "1 document may have changed"
+    assert _lines(problem) == ["stcrt-1: may have changed."]
+    # What a next run asks for is known only of a document that we do not have.
+    assert "daily run" not in problem.now
     back = only(facts(missing=(replace(item, arrived=AT - HOUR),)))
     assert back.resolved and _lines(back) == [f"stcrt-1: {came}"]
 
@@ -713,18 +711,16 @@ def test_of_a_law_that_we_have_in_part_the_rest_is_missing() -> None:
     for documents in ((ours, other), (other, ours)):
         problem = only(facts(missing=documents))
         assert problem.what == "1 document missing"
-        assert _lines(problem) == [
-            "law-1: the version of 1 November 2026 in 2 languages could not be collected."
-        ]
+        assert _lines(problem) == ["law-1: the version of 1 November 2026 in 2 languages."]
 
 
 def test_a_day_is_named_only_when_all_have_one() -> None:
     law: dict[str, Any] = {"law": "law-1"}
     day = date(2026, 11, 1)
     dated, undated = _document("a", 4, version=day, **law), _document("b", 4, **law)
-    assert _lines(only(facts(missing=(dated, undated)))) == [f"law-1: could not be read. {REFUSED}"]
+    assert _lines(only(facts(missing=(dated, undated)))) == ["law-1"]
     (line,) = _lines(only(facts(missing=(dated, replace(dated, document="c")))))
-    assert line.startswith("law-1: some versions, the newest of 1 November 2026, could not be read")
+    assert line == "law-1: some versions, the newest of 1 November 2026."
 
 
 def test_a_law_is_one_line_in_all_its_languages_and_versions() -> None:
@@ -742,49 +738,159 @@ def test_a_law_is_one_line_in_all_its_languages_and_versions() -> None:
         for language in ("nl", "en", "de", "fr")
     )
     problem = only(facts(missing=four))
-    assert problem.what == "a newer version of 1 document is missing" and not problem.needs
+    assert problem.what == "a newer version of 1 document is missing"
     assert _lines(problem) == [
-        "Regulation 1: the version of 29 January 2027 in 4 languages is too large for our reader. "
-        f"{REFUSED} The newest version that we have is of 10 April 2008."
+        "Regulation 1: the version of 29 January 2027 in 4 languages. "
+        "The newest version that we have is of 10 April 2008."
     ]
     assert problem.about[0].named.url == "https://x.test"
     more = replace(four[0], document="nl-next", version=date(2027, 3, 1))
     (line,) = _lines(only(facts(missing=(*four, more))))
-    assert line.startswith(
-        "Regulation 1: 2 versions in 4 languages, the newest of 1 March 2027, are"
-    )
-    assert "They will not come until the portal changes them or our reader can take them." in line
+    assert line.startswith("Regulation 1: 2 versions in 4 languages, the newest of 1 March 2027. ")
     (line,) = _lines(only(facts(missing=four[:1])))
-    assert line.startswith("Regulation 1: the version of 29 January 2027 in Dutch is too large")
+    assert line.startswith("Regulation 1: the version of 29 January 2027 in Dutch. ")
     came = tuple(replace(item, arrived=AT - HOUR) for item in four)
     (line,) = _lines(only(facts(missing=came)))
     assert line == "Regulation 1: we have the version of 29 January 2027 in 4 languages now."
-
-
-@pytest.mark.parametrize(
-    ("reasons", "says"),
-    [
-        ([Why.TOO_LARGE], f"is too large for our reader. {REFUSED}"),
-        ([Why.UNREADABLE], f"could not be read. {REFUSED}"),
-        ([Why.NOT_DELIVERED], "was not delivered by the portal."),
-        ([Why.UNKNOWN], "could not be collected."),
-        ([Why.TOO_LARGE, Why.UNREADABLE], f"could not be read. {REFUSED}"),
-        ([Why.TOO_LARGE, Why.NOT_DELIVERED], "could not be collected."),
-    ],
-)
-def test_only_a_file_that_we_refused_waits_for_a_change(reasons: list[Why], says: str) -> None:
-    missing = tuple(
-        replace(_document(str(number), 4, law="law-1"), why=why)
-        for number, why in enumerate(reasons)
-    )
-    assert _lines(only(facts(missing=missing))) == [f"law-1: {says}"]
+    came = tuple(replace(item, arrived=AT - HOUR) for item in (*four, more))
+    (line,) = _lines(only(facts(missing=came)))
+    newest = "2 versions in 4 languages, the newest of 1 March 2027"
+    assert line == f"Regulation 1: we have {newest} now."
 
 
 def test_of_many_laws_ten_have_a_line() -> None:
     documents = tuple(_document(f"doc-{n}", 4) for n in range(1200))
     problem = only(facts(missing=documents))
     assert problem.what == "1,200 documents missing" and len(problem.about) == 10
-    assert problem.text == "And 1,190 more. The rest is published."
+    assert problem.wrong == ("", "And 1,190 more.")
+
+
+@pytest.mark.parametrize(
+    ("reasons", "fault", "because", "needs"),
+    [
+        ([Why.TOO_LARGE], Fault.OURS, "larger than our reader can take", True),
+        ([Why.REMOVED], Fault.OURS, "marks a passage as removed", True),
+        ([Why.UNREADABLE], Fault.OURS, "our reader cannot read it", True),
+        ([Why.NOT_DELIVERED], Fault.PORTAL, "did not send the file", False),
+        ([Why.NOT_LISTED], Fault.PORTAL, "listed the document once", False),
+        ([Why.UNKNOWN], Fault.UNCLEAR, "The cause is not recorded", True),
+        # Of more than one reason, what is true of all of them.
+        ([Why.TOO_LARGE, Why.UNREADABLE], Fault.OURS, "our reader cannot read it", True),
+        ([Why.TOO_LARGE, Why.NOT_DELIVERED], Fault.UNCLEAR, "The cause is not recorded", True),
+    ],
+)
+def test_a_missing_document_says_whose_fault_it_is(
+    reasons: list[Why], fault: Fault, because: str, needs: bool
+) -> None:
+    """A fault of ours that nobody works on needs the owner (their choice of 2 January 2027)."""
+    missing = tuple(
+        replace(_document(str(number), 4, law="law-1"), why=why)
+        for number, why in enumerate(reasons)
+    )
+    problem = only(facts(missing=missing))
+    assert problem.fault is fault and because in problem.because
+    assert problem.needs is needs
+
+
+def test_documents_that_are_missing_for_another_reason_are_another_problem() -> None:
+    """Each reason has its own answers."""
+    lost = replace(_document("law-2", 5), why=Why.NOT_DELIVERED)
+    found = problems(facts(missing=(_document("law-1", 4), lost, replace(lost, document="law-3"))))
+    assert [(p.what, p.fault) for p in found] == [
+        ("1 document missing", Fault.OURS),
+        ("2 documents missing", Fault.PORTAL),
+    ]
+    assert found[1].now == "They come in when the portal lists them again."
+
+
+@pytest.mark.parametrize(("source", "why"), PLANNED)
+def test_a_planned_repair_needs_nobody_and_is_of_one_source_only(source: str, why: Why) -> None:
+    item = replace(_document("a", 4), source=source, why=why)
+    sources = (SourceInfo(source, "S"), SourceInfo("daily", "Dutch laws"))
+    problem = only(facts(missing=(item,), sources=sources))
+    assert problem.fault is Fault.OURS and not problem.needs
+    assert problem.now == f"{PLANNED[source, why]} Then the document comes in."
+    two = only(facts(missing=(item, replace(item, document="b")), sources=sources))
+    assert two.now.endswith("Then the documents come in.")
+    assert only(facts(missing=(replace(item, source="daily"),))).needs
+
+
+def test_the_size_of_a_file_is_told_beside_our_limit() -> None:
+    law: dict[str, Any] = {"law": "law-1", "size": (78_450_389, 33_554_432)}
+    one = replace(_document("a", 4, language="nl", **law), why=Why.TOO_LARGE)
+    assert only(facts(missing=(one,))).because == ("The file is 78 MB. Our reader stops at 34 MB.")
+    # Not when one of them has no size, or when there is more than one law.
+    unknown = replace(one, document="b", language="en", size=None)
+    other = replace(one, document="c", law="law-2")
+    for more in (unknown, other):
+        because = only(facts(missing=(one, more))).because
+        assert because == "The file is larger than our reader can take."
+
+
+@pytest.mark.parametrize(
+    ("bad", "fault", "needs"),
+    [
+        ({"reason": BROKEN_OFF, "unreachable": True}, Fault.PORTAL, False),
+        # On 2 January 2027 most of such failures were ours: an empty answer is a good one there.
+        ({"reason": NOT_FETCHED}, Fault.UNCLEAR, True),
+        ({"verdict": None, "status": RunStatus.FAILED}, Fault.OURS, False),
+        ({"reason": BROKEN_OFF}, Fault.UNCLEAR, True),
+        ({"reason": "could not compute the change set: x"}, Fault.OURS, True),
+        ({"reason": "something new"}, Fault.UNCLEAR, True),
+    ],
+    ids=["no answer", "not fetched", "cut off", "an error", "not published", "a new reason"],
+)
+def test_a_daily_run_needs_the_owner_when_the_next_can_fail_in_the_same_way(
+    bad: dict[str, Any], fault: Fault, needs: bool
+) -> None:
+    failed = replace(run(1, V.QUARANTINED, 4), **bad)
+    problem = only(facts(failed))
+    assert (problem.fault, problem.needs) == (fault, needs)
+    assert problem.now.startswith("The next daily run tries again")
+    assert ("can fail in the same way" in problem.now) is needs
+
+
+def test_every_open_problem_has_its_answers_and_a_solved_one_says_how() -> None:
+    """What is wrong, whose fault it is and what happens now. What the owner does is empty only
+    when they do nothing, and a command never stands without words."""
+    rules = [
+        AlertFact(name, {"source": "daily", "role": "worker"}, AT - HOUR, end)
+        for name in RULES | SERVER_RULES
+        for end in (None, AT - HOUR / 2)
+    ]
+    runs = [
+        facts(run(1, verdict, 4, kind=kind, status=status, reason=reason), scheduled=scheduled)
+        for verdict in (V.HELD, V.QUARANTINED, V.BLOCKED, None)
+        for kind in (K.SCHEDULED, K.BACKFILL)
+        for status in (RunStatus.SUCCEEDED, RunStatus.FAILED)
+        for reason in (None, NOT_FETCHED, UNVERIFIED, BROKEN_OFF)
+        for scheduled in (frozenset({"daily"}), frozenset[str]())
+    ]
+    lost = [_document("a", 4), _document("b", 4, 1), _document("c", 4, held=True)]
+    days = [
+        *runs,
+        *(facts(alerts=(rule,)) for rule in rules),
+        *(facts(missing=(replace(item, why=why),)) for item in lost for why in Why),
+        *(
+            facts(incidents=(_incident(state),), healer_enabled=on)
+            for state in IncidentState
+            if state is not IncidentState.HEALED
+            for on in (True, False)
+        ),
+        facts(missed=(MissedRun("daily", AT - 4 * HOUR, None),)),
+        facts(closed=(ClosedPortal(HOST, AT - 4 * HOUR),)),
+        facts(missing_known=False),
+    ]
+    seen = [problem for day in days for problem in problems(day)]
+    assert len(seen) > 150
+    for problem in seen:
+        assert any(problem.wrong) or problem.about, problem
+        assert problem.because, problem
+        if problem.resolved:
+            assert problem.solved and not problem.needs, problem
+            continue
+        assert problem.now and problem.needs is bool(problem.you), problem
+        assert problem.you or not (problem.command or problem.other), problem
 
 
 def test_the_id_of_a_document_cannot_be_long_or_steer_anything() -> None:
@@ -802,8 +908,8 @@ def _incident(state: IncidentState, **more: Any) -> IncidentFact:
 @pytest.mark.parametrize(
     ("state", "needs", "says"),
     [
-        (IncidentState.OPEN, False, "has not started"),
-        (IncidentState.INVESTIGATING, False, "started on it"),
+        (IncidentState.OPEN, False, "not started yet"),
+        (IncidentState.INVESTIGATING, False, "is working on it"),
         (IncidentState.FIX_PROPOSED, True, "Review its pull request"),
         (IncidentState.PARTLY_HEALED, True, "Look at its pull request"),
         (IncidentState.UNHEALED, True, "could not repair it"),
@@ -898,10 +1004,9 @@ def test_a_healed_incident_without_a_run_of_its_time_says_what_was_wrong() -> No
     problem = only(facts(*long_ago, incidents=healed))
     assert problem.what == "the daily collection needed a repair" and problem.resolved
     assert problem.text == (
-        "18,447 of 56,803 documents could not be downloaded. "
-        "It works again: a later run was published."
+        "18,447 of 56,803 documents could not be downloaded. A later run was published."
     )
-    assert only(facts(incidents=healed)).text.startswith("It works again")
+    assert only(facts(incidents=healed)).solved == "A later run was published."
     backfill = replace(long_ago[0], kind=K.BACKFILL, redone_by=(2,)), long_ago[1]
     problem = only(facts(*backfill, incidents=healed))
     assert problem.what == "the one-time collection needed a repair"
@@ -953,11 +1058,8 @@ def test_the_alerts_about_an_incident_or_a_document_add_nothing() -> None:
         alert("incident unhealed", 4, source="daily"),
         alert("published without documents", 4, 1, source="daily"),
     )
-    found = facts(
-        alerts=fired,
-        incidents=(_incident(IncidentState.UNHEALED),),
-        missing=(_document("stcrt-1", 4),),
-    )
+    lost = replace(_document("stcrt-1", 4), why=Why.NOT_DELIVERED)
+    found = facts(alerts=fired, incidents=(_incident(IncidentState.UNHEALED),), missing=(lost,))
     assert [problem.what for problem in problems(found)] == [
         "the daily collection needs a repair",
         "1 document missing",
@@ -997,7 +1099,7 @@ def test_what_needs_the_owner_comes_first_and_the_newest_first() -> None:
             run(1, V.HELD, 50),
             run(2, V.QUARANTINED, 6),
             run(3, V.PUBLISHABLE, 5),
-            missing=(_document("stcrt-1", 90),),
+            missing=(replace(_document("stcrt-1", 90), why=Why.NOT_DELIVERED),),
             alerts=(alert("portals not read", 2),),
         )
     )

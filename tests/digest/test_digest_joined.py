@@ -188,7 +188,7 @@ def test_no_run_that_goes_on_is_known_to_do_the_work_of_a_backfill(kind: RunKind
     (problem,) = problems(facts(bad, going_on=(GoingOn("daily", kind, AT - HOUR),)))
     assert problem.needs and problem.command == backfill("x")
     assert "going on now has ended" in problem.text
-    assert ("unless that one does" in problem.text) is (kind is K.BACKFILL)
+    assert ("unless that one did" in problem.text) is (kind is K.BACKFILL)
 
 
 def test_a_repair_that_was_cut_off_is_told_beside_its_incident() -> None:

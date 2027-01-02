@@ -2,7 +2,7 @@
 
 Mail programs drop style sheets, so every style is on its element, the layout is tables, and
 nothing is loaded from anywhere. Every text is escaped. The owner chose this layout from a mockup
-on 2026-12-31 (docs/daily-email.md section 2).
+on 2026-12-31, and the four answers for each problem on 2027-01-02 (docs/daily-email.md section 2).
 """
 
 from html import escape
@@ -11,7 +11,7 @@ from lawc.digest.view import Email, Entry, Item, Line, State
 from lawc.product import PRODUCT
 
 INK, GREY, LINE = "#22211f", "#5d5a53", "#e8e4dc"
-RED, GREEN, CODE = "#b3261e", "#067647", "#f3f0e9"
+RED, CODE = "#b3261e", "#f3f0e9"
 DOT = {State.OK: "#17b26a", State.NONE: "#a39a8a", State.ACT: "#d92d20"}
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 FOOTER = f"Sent by {PRODUCT}'s daily summary."
@@ -42,35 +42,75 @@ def _board(lines: tuple[Line, ...]) -> str:
     return _table(rows)
 
 
-def _entry(entry: Entry) -> str:
+WRONG, FAULT, NOW, YOU = "What is wrong", "Whose fault", "What happens now", "What you do"
+WAS_WRONG, SOLVED = "What was wrong", "How it was solved"
+
+
+def _name(entry: Entry) -> str:
     name = escape(entry.name)
     if entry.url:
         name = f'<a href="{escape(entry.url)}" style="color:{INK};font-weight:600;">{name}</a>'
-    return f'<div style="font-size:14px;margin:4px 0 0;">{name}{escape(entry.text)}</div>'
+    return f"{name}{escape(entry.text)}"
+
+
+def _list(parts: list[str]) -> str:
+    """Of parts that are HTML already."""
+    if not parts:
+        return ""
+    lines = "".join(f'<li style="margin:2px 0 0;">{part}</li>' for part in parts)
+    return f'<ul style="margin:2px 0 0;padding:0 0 0 18px;">{lines}</ul>'
+
+
+def _wrong(item: Item) -> str:
+    """A sentence and its parts as a list. One document alone needs no list."""
+    first, *parts = item.wrong or ("",)
+    listed = [_name(entry) for entry in item.entries] + [escape(part) for part in parts]
+    if not first and len(listed) == 1:
+        return listed[0]
+    return escape(first) + _list(listed)
+
+
+def _commands(commands: tuple[str, ...]) -> str:
+    return "".join(
+        f'<div style="margin:4px 0 0;"><code style="font-size:13px;color:{INK};background:{CODE};'
+        "padding:2px 6px;border-radius:3px;overflow-wrap:anywhere;word-break:break-word;"
+        f'">{escape(command)}</code></div>'
+        for command in commands
+    )
+
+
+def _answers(item: Item) -> list[tuple[str, str, str]]:
+    """Each answer of a problem: its question, the HTML of it, and its colour."""
+    fault = f"<b>{escape(item.fault)}</b> {escape(item.because)}".strip()
+    if item.solved:
+        return [(WAS_WRONG, _wrong(item), INK), (SOLVED, escape(item.solved), INK)]
+    you = escape(item.you) + _commands(item.commands)
+    if item.others:
+        you += f'<div style="margin:6px 0 0;">{escape(item.other_text)}</div>'
+        you += _commands(item.others)
+    return [
+        (WRONG, _wrong(item), INK),
+        (FAULT, fault, INK),
+        (NOW, escape(item.now), INK),
+        (YOU, you, RED if item.red else INK),
+    ]
 
 
 def _item(item: Item, *, last: bool) -> str:
-    colour = GREEN if item.status == "Resolved" else RED if item.red else GREY
-    parts = [
-        f'<div style="font-weight:600;"><span style="margin-right:6px;">{escape(item.title)}'
-        f'</span> <span style="color:{colour};font-weight:600;white-space:nowrap;">'
-        f"{escape(item.status)}</span></div>",
-        f'<div style="font-size:13px;color:{GREY};">{escape(item.when)}</div>',
-        *(_entry(entry) for entry in item.entries),
-    ]
-    for words, commands, space in (
-        (item.text, item.commands, 0),
-        (item.other_text, item.others, 6),
-    ):
-        if words:
-            parts.append(f'<div style="font-size:14px;margin:{space}px 0 0;">{escape(words)}</div>')
-        parts += [
-            f'<div style="margin:4px 0 0;"><code style="font-size:13px;background:{CODE};'
-            "padding:2px 6px;border-radius:3px;overflow-wrap:anywhere;word-break:break-word;"
-            f'">{escape(command)}</code></div>'
-            for command in commands
-        ]
-    return f'<tr><td style="padding:0 0 {0 if last else 14}px;">{"".join(parts)}</td></tr>'
+    rows = "".join(
+        f'<tr><td style="vertical-align:top;width:112px;padding:3px 10px 3px 0;font-size:13px;'
+        f'line-height:21px;color:{GREY};">{question}</td><td style="vertical-align:top;'
+        f'padding:3px 0;font-size:14px;line-height:21px;color:{colour};">{answer}</td></tr>'
+        for question, answer, colour in _answers(item)
+        if answer
+    )
+    return (
+        f'<tr><td style="padding:0 0 {0 if last else 20}px;">'
+        f'<div style="font-weight:600;">{escape(item.title)}</div>'
+        f'<div style="font-size:13px;color:{GREY};">{escape(item.when)}</div>'
+        '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;'
+        f'border-collapse:collapse;margin:4px 0 0;">{rows}</table></td></tr>'
+    )
 
 
 def _section(title: str, items: tuple[Item, ...], where: str = "") -> str:
@@ -96,22 +136,39 @@ def html(email: Email) -> str:
         f'<div style="font-size:13px;color:{GREY};">{escape(email.covers)}</div>'
         f"{note}"
         f'<h1 style="font-size:22px;font-weight:700;margin:0 0 14px;">{escape(email.title)}</h1>'
-        f"{_board(email.board)}{_section('Needs you', email.needs, email.where)}"
-        f"{_section(email.others_title, email.others)}"
+        f"{_board(email.board)}{_section('For you to do', email.needs, email.where)}"
+        f"{_section(email.others_title, email.others)}{_section('Solved', email.solved)}"
         f'<div style="border-top:1px solid {LINE};padding-top:10px;font-size:12px;color:{GREY};">'
         f"{escape(FOOTER)}</div></div></body></html>\n"
     )
 
 
-def _text_item(item: Item) -> str:
-    lines = [f"{item.title} [{item.status}]", f"  {item.when}"]
+def _text_wrong(item: Item) -> list[str]:
+    first, *parts = item.wrong or ("",)
+    lines = [first] if first else []
     for entry in item.entries:
-        lines.append(f"  {entry.name}{entry.text}")
+        lines.append(f"- {entry.name}{entry.text}")
         if entry.url and entry.shown:
             lines.append(f"  {entry.url}")
-    said = (item.text, *item.commands, item.other_text, *item.others)
-    lines += [f"  {line}" for line in said if line]
-    return "\n".join(lines)
+    return [*lines, *(f"- {part}" for part in parts)]
+
+
+def _text_item(item: Item) -> str:
+    """The questions stand before their answers, and each list below its question."""
+    lines = [item.title, f"  {item.when}"]
+    wrong = _text_wrong(item)
+    question = WAS_WRONG if item.solved else WRONG
+    if wrong and wrong[0].startswith("- "):
+        wrong = ["", *wrong]
+    if wrong:
+        lines.append(f"  {question}: {wrong[0]}".rstrip())
+        lines += [f"    {line}" for line in wrong[1:]]
+    if item.solved:
+        return "\n".join([*lines, f"  {SOLVED}: {item.solved}"])
+    lines.append(f"  {FAULT}: {item.fault} {item.because}".rstrip())
+    lines += [f"  {NOW}: {item.now}", f"  {YOU}: {item.you}"]
+    said = (*item.commands, item.other_text, *item.others)
+    return "\n".join([*lines, *(f"    {line}" for line in said if line)])
 
 
 def text(email: Email) -> str:
@@ -120,7 +177,11 @@ def text(email: Email) -> str:
     board = [f"{MARK[line.state]}  {line.name:<{width}}  {line.text}" for line in email.board]
     head = [email.title, email.covers, *([email.note] if email.note else [])]
     parts = ["\n".join(head), "\n".join(board)]
-    for title, items in (("NEEDS YOU", email.needs), (email.others_title.upper(), email.others)):
+    for title, items in (
+        ("FOR YOU TO DO", email.needs),
+        (email.others_title.upper(), email.others),
+        ("SOLVED", email.solved),
+    ):
         if items:
             first = [f"{title}\n{email.where}"] if items is email.needs and email.where else [title]
             parts.append("\n\n".join([*first, *(_text_item(item) for item in items)]))

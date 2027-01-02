@@ -158,7 +158,7 @@ def test_what_comes_from_outside_cannot_add_a_command() -> None:
 def test_the_email_says_where_to_type() -> None:
     needing = build(facts(run(1, V.HELD, 4)))
     assert needing.where == WHERE
-    assert f"NEEDS YOU\n{WHERE}\n\n" in text(needing) and html(needing).count("in the app") == 1
+    assert f"FOR YOU TO DO\n{WHERE}\n\n" in text(needing) and html(needing).count("in the app") == 1
     assert build(facts(run(1, V.PUBLISHABLE, 4))).where == ""
     link = facts(alerts=(AlertFact("law-collector: start stands still", {}, AT - HOUR, None),))
     assert build(link).where == ""  # a link opens anywhere
@@ -169,15 +169,15 @@ def test_a_command_is_copied_in_one_piece() -> None:
     email = build(facts(run(1, None, 9, **killed), run(2, None, 8, **killed)))
     for number in "12":
         command = lawc("runs", "cancel", number)
-        assert f"\n  {command}\n" in text(email)
+        assert f"\n    {command}\n" in text(email)
         assert f">{command}</code>" in html(email)
 
 
 def test_both_choices_are_in_both_copies() -> None:
     email = build(facts(run(1, V.HELD, 4)))
     closing = close(1)
-    assert f"\n  If nobody needs it:\n  {closing}\n" in text(email)
+    assert f"\n    If nobody needs it:\n    {closing}\n" in text(email)
     assert ">If nobody needs it:</div>" in html(email) and "runs close 1" in html(email)
     ended = build(facts(run(1, V.HELD, 40, closed=AT - HOUR, closed_why="a <trial>")))
-    assert ended.others[0].status == "Closed by you" and "runs close" not in text(ended)
+    assert ended.solved[0].solved.startswith("You closed it.") and "runs close" not in text(ended)
     assert "Your reason: a &lt;trial&gt;" in html(ended)

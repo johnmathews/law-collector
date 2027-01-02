@@ -73,4 +73,4 @@ example of a sender say it. The repository, the package, the Grafana folder and 
 
 ## Still to do
 
-The alert rule "daily email not sent", with the owner's go.
+Nothing. The alert rule "daily email not sent" has been loaded in Grafana since 1 January 2027, 13:17 CET.
