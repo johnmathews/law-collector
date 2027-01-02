@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [bad sources](../tests/collectors/test_contract_refused.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [suite](../tests/collectors/test_contract_refused.py), [day](../tests/collectors/test_wordings.py); [`check-texts`](../tests/runs/test_text_check.py), [a silent portal](../tests/runs/test_silent_portal.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -283,8 +283,8 @@ Review the diff before committing it: it is how a parser change is accepted.
 ## 5. The contract suite
 
 `tests/collectors/test_contract.py` runs every check in `lawc.collectors.contract`
-on every source package, the template, and a toy source that lives in
-`tests/collectors/toy_source`. A source passes when:
+on every source package, the template, and two test-only sources in `tests/collectors`: `toy_source`
+with JSON files and `page_source` with web pages. A source passes when:
 
 1. it loads: valid `source.toml`, matching key, a `COLLECTOR` class;
 2. it lists at least one route, route names are unique, and every route names hosts
@@ -301,7 +301,8 @@ on every source package, the template, and a toy source that lives in
 8. its jurisdiction is a country with a name and a time zone: a code of ISO 3166-1 (`GB`, not `UK`) or `EU`,
    its name in `[about].country`, and its own zone in `[schedule].timezone`. The API takes "today" from
    them. A code that ISO leaves free, such as `XX`, is for examples and cannot be enabled. For `NL`, `EU`,
-   `DE` and `GB`, whose zones the API has itself, only the name is checked and not the zone;
+   `DE` and `GB`, whose zones the API has itself, only the name is checked and not the zone. Check that one by
+   hand, because the day of a version can come from it (section 5.1);
 9. it has its list of marks, its second reading and its hard cases, and the count of the marks and the
    second reading notice a broken file (section 5.1);
 10. once it is enabled, the word `TODO` is nowhere in its `source.toml`, not in a comment either.
@@ -343,42 +344,69 @@ CHECKS = FileChecks(
 )
 ```
 
-- **A mark** is whatever tells how to read a piece of text: an element, the value of an attribute, or words
-  ("Earlier wording") in a format that has nothing else. Its name is written as the file writes it. The
-  format does not matter: XML, HTML inside JSON, plain text.
-- **A decision** is `LEAVE_OUT` only when the text is never shown, on no day. Text that is shown on some days is
-  `SHOW`, and so is a mark that never holds text, such as `<br>`.
-- **`second_reading`** is the function `compare` above. The first three arguments are given by position and `on`
-  by name. It returns a `Reading`. Its `kinds` are empty when our text is right; `sample` has a piece
-  of text for each kind. Only `kinds` is a difference. `deleted` has the paths of the provisions whose text is our own line.
-- **`on`** is the day whose wording is the right one: the version's `valid_from`, or the day (UTC) on which its file
-  was retrieved when it has none. A file can have two wordings side by side, as in Finland ("Aiempi sanamuoto
-  kuuluu:") and Sweden (`U:` and `I:`). Then the one in force on that day is right and the other one is a
-  difference. Take the day from `on` only: a run, the look after it and `lawc check-texts` all give the same one.
-- **Both functions are pure, stand in `second_reading.py`, and use none of the reader's code,** nor shared
-  code that the reader calls. Otherwise a fault of the reader is in the check as well. A cache or another wrapper
-  around the reader's code does not hide it.
-- **They never raise an error for a wrong text or an unknown mark.** An error is no answer. Return the difference.
-- **The second reading stands in `checks`,** never on the class itself: only that in `checks` is tested. The suite refuses the
-  other one of every source but `eu_cellar`.
-- **`unknown_mark`** says how a mark stands around a passage in the file. Inside JSON, write a quotation mark as `\"`.
-- **`other_forms`** is for a mark that is left out and stands in another form, such as the value of an
-  attribute: `{'class="old"': '<p class="old">{passage}</p>'}`. The suite says so when it needs one.
-- **`open` and `close`** are only for files that hold their text packed in another way than a ZIP. Nothing can write
-  a PDF again. So for a PDF `open` gives the extracted text, `close` gives that text as it is, and both
-  functions also take the extracted text in place of the PDF.
+**A whole example, for web pages,** is the test-only source
+[`page_source`](../tests/collectors/page_source/second_reading.py).
 
-**In a run,** `read_decided` counts the marks first. An unknown or refused mark
-fails that document alone, as `unknown_mark`, with the names and how often each occurs, and no text of the reader is used.
-The reader is still asked one thing: whether the file is a page for people, such as "the portal is being
-maintained". If it raises `WebPageError`, the stage is `web_page`, so the run sees that the portal is down. **So
-a reader of HTML files must raise `WebPageError` for a page that is no document.** When the count
-itself fails, the reader's own error is the reason, if it has one. Replay and the repair agent
-have the same gate.
+**The marks**
+
+- **A mark** is whatever tells how to read a piece of text: an element, the value of an attribute, or words
+  ("Earlier wording") in a format that has nothing else. Its name is written as the file writes it.
+- **Every element is a mark, also those around the act.** `html`, `body`, `h1` and `p` are `SHOW`; `head`, `nav` and
+  `footer` are `LEAVE_OUT`. A new element in the page is then noticed too. Let the second reading go through the tags
+  one by one, because a parser that repairs pages can drop a `<head>` that the suite puts in the middle.
+- **`LEAVE_OUT`** is for text that is never shown, on no day. Text that is shown on some days is `SHOW`, and so is a
+  mark that never holds text, such as `<br>`.
+- **One element with two meanings** is counted by its name, and beside it by what tells the meaning. In `page_source` each
+  raised figure counts as `sup` (`SHOW`), and the number of a footnote also as `sup><a` (`LEAVE_OUT`). When
+  nothing in the file tells them apart, the decision is `REFUSE`.
+- **`unknown_mark`** says how a mark stands around a passage in the file. Inside JSON, write a quotation mark as `\"`.
+  `other_forms` is for a mark that is left out and stands in another form:
+  `{'class="old"': '<p class="old">{passage}</p>'}`. The suite says so when it needs one.
+- **`open` and `close`** give the suite the text in UTF-8 and put it back. A ZIP needs none. For a file in another
+  character set they convert it. Nothing can write a PDF again, so there `open` gives the extracted text, `close`
+  gives that text as it is, and both functions also take it in place of the PDF.
+
+**The second reading**
+
+- **`second_reading`** is `compare` above. The first three arguments come by position, `on` by name. The `kinds` of the
+  `Reading` are empty when our text is right, and `sample` has a piece of text for each kind. `deleted` has the paths
+  of the provisions whose text is our own line.
+- **Both functions are pure, stand in `second_reading.py`, and use none of the reader's code,** nor shared
+  code that the reader calls, not through a cache either. Otherwise a fault of the reader is in the check as well.
+- **They never raise an error for a wrong text or an unknown mark.** An error is no answer. Return the difference.
+- **It stands in `checks`,** never on the class itself: only that in `checks` is tested. The suite refuses the
+  other one of every source but `eu_cellar`.
+
+**The day.** A file can have two wordings side by side, as in Finland ("Aiempi sanamuoto kuuluu:") and Sweden
+(`U:` and `I:`). The one in force on the day `on` is right, and the other one is a difference. A run, the look
+after it, `lawc check-texts` and the suite all take that day from one function in `lawc.collectors.marks`:
+
+```python
+def day_of(
+    valid_from: date | None, retrieved_at: datetime, *, source_declared: bool, timezone: str
+) -> date: ...
+```
+
+- **The source states the first day of the version** (`source_declared` is true): `on` is `valid_from`.
+- **It states none:** set `source_declared` to false. `valid_from` is then ours ([data model §3](data-model.md)),
+  and says nothing about the wording. `on` is the day on which the file was retrieved, in the source's
+  `[schedule].timezone`.
+- **The reader uses `day_of` too,** the one function that it shares with the checks:
+  `day_of(None, raw.retrieved_at, source_declared=False, timezone=self.config.schedule.timezone)`. The second
+  reading takes the day from `on` only.
+- **A coming wording without a date** is not in force on any day yet, so it is not shown. The fixture for
+  `HardCase.WORDINGS` needs one with a date, or no day can tell the two apart.
+
+**In a run,** `read_decided` counts the marks first. An unknown or refused mark fails that document alone, as
+`unknown_mark`, with the names and how often each occurs, and no text of the reader is used. The reader is still
+asked whether the file is a page for people, such as "the portal is being maintained". If it raises
+`WebPageError`, the stage is `web_page`, and the run sees that the portal is down. **Raise it for a sign of such
+a page,** such as its title or a class that only those have, and never because something of an act is missing: that can be
+a new layout, which is a `ParseError`. When the count itself fails, the reader's own error is the reason, if
+it has one. Replay and the repair agent have the same gate.
 
 **The second reading compares a text each time that a run reads its file,** and a text that differed again after each
-daily run until it is right ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). A text that was right is compared
-again only when a run reads its file again.
+daily run until it is right ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)).
 
 **After the list is mended,** the stored file is read again, without a change at the portal:
 
@@ -388,7 +416,8 @@ again only when a run reads its file again.
 
 The alert about the name ends with the decision, not when the document came. So look at `failed_documents`.
 
-**The suite breaks the source's own fixtures** and chooses the places itself, evenly from the first to the last:
+**The suite breaks the source's own fixtures.** It chooses the places itself, evenly, among those from which the
+reader takes our text:
 
 | Broken | Who has to notice |
 | --- | --- |
@@ -397,16 +426,22 @@ The alert about the name ends with the decision, not when the document came. So 
 | in the file: each mark that is left out, put around text that we show | the count, and the second reading: that text may no longer be shown |
 | in the file: marks with invented names around a passage, and each known mark with an invented name | the count |
 | the day: long ago and far ahead, for the fixture with two wordings | the second reading, on one of the two |
+| the day of retrieval: long ago and far ahead, for that fixture if the source states no first day | nobody: the reader has to show the wording of that day |
 
 The check fails when one of them calls that good or raises an error, and when a fixture is not clean unbroken or not
 clean after `open` and `close`. Three passages at least must stand in the files word for word.
 
 **What it cannot see,** and a reviewer must:
 
+- whether a person decided on each mark. A list that a program made from the fixtures passes;
 - whether a decision is right, and whether the reason for a missing hard case is true;
+- a mark with the decision `SHOW` that neither reading shows, such as a `<sup>` that both drop: 10³ becomes 103;
 - whether the second reading has the reader's fault in code of its own;
+- whether the source really states the first day, where `source_declared` is true;
 - a mark that no fixture has, when it is no `LEAVE_OUT`. A mark of signs only, such as `***`, is never renamed;
-- a mark in a form that neither `unknown_mark` nor `other_forms` shows.
+- a mark in a form that neither `unknown_mark` nor `other_forms` shows;
+- a coming wording whose day comes while the portal changes nothing. Our text is right for the day on which the file
+  was read, and only a new reading shows the new wording. So such a source has to list the document again on that day.
 
 **The exceptions** are the sources of milestone 1, by name, in `EXEMPT` (`contract_marks.py`): `nl_bwb` and
 `nl_op` have none of this (W87 and W93 add it), `eu_cellar` has no decision for each mark (W93). Its second reading

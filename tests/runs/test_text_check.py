@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar
+from zoneinfo import ZoneInfo
 
 import pytest
 from prometheus_client import CollectorRegistry
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc import cli
+from lawc.collectors.base import BaseCollector, NormalizedDocument, RawSnapshot
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     Expression,
@@ -444,12 +446,16 @@ async def test_the_worst_finding_is_kept_when_no_row_can_be_written(
 
     monkeypatch.setattr(text_check, "_FLUSH", 1)
     sessions = SimpleNamespace(begin=broken)
-    checks = TextChecks(sessions, checked.collector_class, 1, 1)  # type: ignore[arg-type]
+    checks = TextChecks(sessions, checked.collector_class, "UTC", 1, 1)  # type: ignore[arg-type]
     for text in ("Is WRONG", "On PAPER", "Is BROKEN"):  # each row is written, or not, by itself
         body = json.dumps({"articles": [{"text": text}]}).encode()
         unit = SimpleNamespace(path="art_1", number="1", heading=None, text=text)
         expression = SimpleNamespace(
-            native_id="A", metadata={}, valid_from=date(2026, 1, 1), retrieved_at=None
+            native_id="A",
+            metadata={},
+            valid_from=date(2026, 1, 1),
+            retrieved_at=None,
+            source_declared=True,
         )
         document = SimpleNamespace(expression=expression, provisions=[unit])
         raw = SimpleNamespace(sha256=text, body=body)
@@ -850,7 +856,8 @@ async def test_each_comparison_is_told_which_day_counts(
     run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi", command: Command
 ) -> None:
     """A file can have two wordings side by side. The run, the look at the open texts after a daily
-    run and `lawc check-texts` all ask for that of the first day on which the version holds."""
+    run and `lawc check-texts` all ask for that of the first day on which the version holds, when
+    the source states that day."""
     body = toy_api.document("A", text="Is WRONG")
     toy_api.add("A", body.replace(b'"valid_from": "2026-01-01"', b'"valid_from": "2024-02-29"'))
     days: list[date] = checked.collector_class.days  # type: ignore[attr-defined]
@@ -860,6 +867,43 @@ async def test_each_comparison_is_told_which_day_counts(
     await command(name("A"))
     await command("--open")
     assert days == [date(2024, 2, 29)] * 4
+
+
+async def test_without_a_stated_first_day_the_day_of_retrieval_counts_everywhere(
+    run_env: RunEnvironment,
+    checked: RegisteredSource,
+    toy_api: "ToyApi",
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`valid_from` is ours then, and can be years before the wording that holds now. The day is
+    that of the source: the test takes a zone in which it is another day than in UTC."""
+    now = datetime.now(UTC)
+    zones = ("Pacific/Kiritimati", "Pacific/Niue")  # 14 hours ahead, 11 behind
+    zone = next(z for z in zones if now.astimezone(ZoneInfo(z)).date() != now.date())
+    schedule = checked.config.schedule.model_copy(update={"timezone": zone})
+    config = checked.config.model_copy(update={"schedule": schedule})
+    source = replace(checked, config=config)
+    monkeypatch.setattr(cli, "load_registry", lambda: Registry([source]))
+    parse = checked.collector_class.parse
+
+    def undeclared(self: BaseCollector, raw: RawSnapshot) -> NormalizedDocument:
+        document = parse(self, raw)
+        ours = document.expression.model_copy(update={"source_declared": False})
+        return document.model_copy(update={"expression": ours})
+
+    monkeypatch.setattr(checked.collector_class, "parse", undeclared)
+    toy_api.add("A", toy_api.document("A", text="Is WRONG"))
+    days: list[date] = checked.collector_class.days  # type: ignore[attr-defined]
+
+    await collect(run_env, source, daily=True)
+    await command(name("A"))
+    await command("--open")
+    async with run_env.session_factory() as session:
+        came = await session.scalar(select(Expression.retrieved_at))
+    assert came is not None
+    assert days == [came.astimezone(ZoneInfo(zone)).date()] * 4
+    assert days[0] != came.astimezone(UTC).date() or came.date() != now.date()
 
 
 async def test_a_known_difference_is_not_settled_while_the_comparison_fails(

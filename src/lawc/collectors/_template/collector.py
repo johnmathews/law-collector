@@ -83,7 +83,7 @@ class TemplateSourceCollector(BaseCollector):
                     "title": data.get("title"),
                     "valid_from": data["valid_from"],
                     "valid_to": data.get("valid_to"),
-                    "source_declared": True,
+                    "source_declared": True,  # False if `valid_from` is not stated in the file
                     "authoritative": False,
                     "source_url": raw.source_url,
                     "retrieved_at": raw.retrieved_at,

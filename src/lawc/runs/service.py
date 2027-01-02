@@ -1276,7 +1276,8 @@ async def run_source(
         )
         reads = env.copies is None
         if reads and (reader := second_reader(source)) is not None:
-            tally.texts = TextChecks(env.session_factory, reader, source_id, run_id)
+            timezone = source.config.schedule.timezone
+            tally.texts = TextChecks(env.session_factory, reader, timezone, source_id, run_id)
         if reads and kind is not RunKind.BACKFILL:
             tally.recent = datetime.now(UTC) - timedelta(hours=source.config.schedule.overlap_hours)
         http: SourceHttp | None = None

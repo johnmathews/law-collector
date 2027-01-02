@@ -225,6 +225,8 @@ class TextChecks:
 
     sessions: async_sessionmaker[AsyncSession]
     reader: ReadsTwice
+    timezone: str
+    """That of the source (`day_of`)."""
     source_id: int
     run_id: int
     counts: Counter[str] = field(default_factory=Counter)
@@ -249,7 +251,12 @@ class TextChecks:
             raw.body,
             document.provisions,
             deleted if isinstance(deleted, dict) else (),
-            day_of(expression.valid_from, expression.retrieved_at),
+            day_of(
+                expression.valid_from,
+                expression.retrieved_at,
+                source_declared=expression.source_declared,
+                timezone=self.timezone,
+            ),
         )
         self._note_unknown(unknown, native_id)
         self.counts["signs_by_name"] += by_name > 0
@@ -379,6 +386,7 @@ async def compare_live(
                     Expression.title,
                     Expression.valid_from,
                     Expression.retrieved_at,
+                    Expression.source_declared,
                     Expression.source_metadata["eli"].astext.label("eli"),
                     Expression.authentic_url,
                     Expression.source_metadata["celex"].astext.label("celex"),
@@ -403,7 +411,12 @@ async def compare_live(
             finding = await asyncio.to_thread(_with_text, large, shown)
         else:
             body = await blobstore.get(row.raw_sha256)
-            on = day_of(row.valid_from, row.retrieved_at)
+            on = day_of(
+                row.valid_from,
+                row.retrieved_at,
+                source_declared=row.source_declared,
+                timezone=source.config.schedule.timezone,
+            )
             finding, _, by_name = await asyncio.to_thread(
                 _finding, reader, native_id, row.raw_sha256, body, shown, row.deleted or (), on
             )

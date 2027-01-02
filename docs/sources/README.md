@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§5: [bad sources](../../tests/collectors/test_contract_refused.py)); 2026-12-31 (§6: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§5: [bad sources](../../tests/collectors/test_contract_refused.py)); 2026-12-31 (§6: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
 
 > Purpose
 >
@@ -136,10 +136,12 @@ source is an exception: the three of milestone 1 get their missing parts later.
 1. **List every mark first.** Go through a large sample of the files and write down every kind of mark: deleted,
    inserted, footnote, table, raised figure, and in plain text the words that introduce an old or a
    coming text. Decide for each: show, leave out or refuse. Deleted text has more than one form at some
-   portals: an element here, an attribute there. *The suite fails without the list.*
+   portals: an element here, an attribute there. A person decides on each mark. *The suite fails without the list, and
+   cannot see who made it.*
 2. **Never skip an unknown mark silently.** *The program does this: the document fails as `unknown_mark`.*
 3. **Check with a second method** that uses none of the reader's code. When a file has an old and a new wording,
-   it gets the day that tells the right one. *The suite breaks the fixtures on
+   it gets the day that tells the right one. Find out whether the source states from which day a text holds: if it
+   does not, the day of retrieval counts. *The suite breaks the fixtures on
    purpose, and fails when the check calls that good.*
 4. **Compare hard cases with the official version:** a law with deletions, a large table, a formula, an annex,
    and a file with two wordings. Have a fixture of each, or write down why the source has none. Compare by hand where the

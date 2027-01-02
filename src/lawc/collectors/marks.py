@@ -18,9 +18,10 @@ import io
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from lawc.collectors.base import ParseError, WebPageError
 
@@ -97,11 +98,20 @@ class SecondReading(Protocol):
     ) -> Reading | None: ...
 
 
-def day_of(valid_from: date | None, retrieved_at: datetime) -> date:
-    """The day whose wording a version has to show, which a second reading gets as `on`: the first
-    day on which the version holds, or the day (UTC) on which its file was retrieved if the version
-    has none. Every caller takes it from here, so that a run and a later look ask the same."""
-    return valid_from or retrieved_at.astimezone(UTC).date()
+def day_of(
+    valid_from: date | None, retrieved_at: datetime, *, source_declared: bool, timezone: str
+) -> date:
+    """The day whose wording a version has to show, which a second reading gets as `on`.
+
+    It is the first day on which the version holds, when the source states that day
+    (`source_declared`). Any other `valid_from` is ours, such as a day of publication, and can be
+    years before the wording that the file calls the present one. Then it is the day on which the
+    file was retrieved, in the source's own `[schedule].timezone`: a wording starts at midnight
+    there. A run, a later look at the stored text and the contract suite take the day from here, and
+    so does a reader, so that all of them ask for the same wording."""
+    if source_declared and valid_from is not None:
+        return valid_from
+    return retrieved_at.astimezone(ZoneInfo(timezone)).date()
 
 
 class UnknownMarkError(ParseError):

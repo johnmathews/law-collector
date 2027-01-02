@@ -3,7 +3,7 @@
 import io
 import zipfile
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -105,9 +105,21 @@ def test_a_file_that_is_no_zip_stays_as_it_is() -> None:
     assert close_file({"": b"<act/>"}) == b"<act/>"
 
 
-def test_the_day_of_a_version_is_its_first_or_that_on_which_its_file_came() -> None:
-    """The day in UTC, which is how a run and the database both have it."""
-    late = datetime(2027, 1, 1, 0, 30, tzinfo=timezone(timedelta(hours=2)))
-    assert day_of(date(2026, 4, 1), late) == date(2026, 4, 1)
-    assert day_of(None, late) == date(2026, 12, 31)
-    assert day_of(None, late.astimezone(UTC)) == date(2026, 12, 31)
+@pytest.mark.parametrize(
+    ("first", "declared", "zone", "day"),
+    [
+        (date(2020, 1, 1), True, "Europe/Stockholm", date(2020, 1, 1)),
+        (date(2020, 1, 1), False, "Europe/Stockholm", date(2027, 1, 1)),
+        (date(2020, 1, 1), False, "UTC", date(2026, 12, 31)),
+        (None, False, "Europe/Stockholm", date(2027, 1, 1)),
+        (None, True, "Europe/Stockholm", date(2027, 1, 1)),
+    ],
+    ids=["the source states it", "our own guess", "another zone", "none", "none, and stated"],
+)
+def test_the_day_of_a_version_is_its_first_only_when_the_source_states_it(
+    first: date | None, declared: bool, zone: str, day: date
+) -> None:
+    """Otherwise it is the day on which its file came, at the source: half past midnight there is
+    still the day before in UTC, which is how a run and the database both have the time."""
+    came = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    assert day_of(first, came, source_declared=declared, timezone=zone) == day

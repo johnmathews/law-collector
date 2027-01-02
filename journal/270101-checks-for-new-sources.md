@@ -37,6 +37,21 @@ The review made second readings that are worth nothing, and the suite called the
 - **A repair that changes a decision starts with a warning.** Each fixture of such a repair passes, also when the decision is wrong.
 - **An enabled source with a `TODO` in `source.toml` fails.** The documents had said so, and a source with ten of them passed.
 
+**The second review (2027-01-02) found two more:**
+
+- **The day was the author's guess when the source states none.** `valid_from` is always filled in, so the day of
+  retrieval was never used. A page with an old and a new wording kept the old one for ever, and the second reading
+  agreed. Now `valid_from` counts only when `source_declared` is true, and otherwise the day of retrieval at the source, not in
+  UTC. The suite also reads such a fixture as if it came long ago and far ahead: with `day_of` alone, the guess
+  would still pass the suite, be published, and only then raise an alert.
+- **Good sources with two nearly equal wordings were refused.** The suite broke the wording that we do not show, when the
+  one we show had a link or a line break inside. Comparing the page without its tags does not see a `<br>` or a
+  character by its number. So the suite puts a word more in each place and asks the reader which words it shows. That is one
+  reading for each fixture, and it also replaced the special rule for titles.
+
+`page_source` is the example for web pages: two meanings of `<sup>`, another character set, a wording
+without a date, a page for people.
+
 A mark that never holds text, such as `<br>`, and one whose text is shown on some days only are now `SHOW`: with `LEAVE_OUT` the
 suite puts them around text and expects that it goes. The contract tests of `eu_cellar` take about a fifth longer.
 

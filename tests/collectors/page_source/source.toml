@@ -1,0 +1,42 @@
+# The page source: tests only (enabled = false, so the worker never schedules it).
+key = "page_source"
+name = "Page source"
+jurisdiction = "XX"
+enabled = false
+description = "An invented gazette whose files are web pages."
+schema_versions = ["page-1"]
+
+[about]
+name = "Invented gazette"
+country = "Nowhere"
+holds = "Invented acts"
+description = "Web pages that nobody published, for the framework's own tests."
+publisher = "The tests"
+languages = ["English"]
+website = "https://pages.example.invalid"
+
+[about.types]
+act = "Invented act"
+
+[endpoints]
+list = "https://pages.example.invalid/list"
+
+[hosts."pages.example.invalid"]
+accept = "text/html"
+rate_per_second = 1
+
+[schedule]
+cron = "30 4 * * *"
+timezone = "Europe/Amsterdam"
+
+[health]
+volume_min = 0
+volume_max = 100
+required_fields = ["expression.title", "provisions.text"]
+change_threshold = 0.5
+
+[licence]
+name = "CC0 1.0"
+url = "https://creativecommons.org/publicdomain/zero/1.0/"
+attribution = "Invented data, no attribution needed."
+takedown = "Nothing is ever withdrawn."

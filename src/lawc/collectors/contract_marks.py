@@ -12,7 +12,11 @@ text it also puts other words in place of some, turns words round, and gives two
 other's number. It invents the names of the unknown marks, and it also gives each known mark such a
 name, at the place where the source itself has it: in an element, an attribute or a line of words.
 It puts each mark that is left out around text that is shown. And it asks for the same text on
-another day, where the file has the wording of both.
+another day, where the file has the wording of both; if the source states no first day, the reader
+has to show the wording of the day on which the file was retrieved.
+
+The places in a file are those from which the reader takes our text. It is asked once for each
+fixture, with a word more in each place.
 
 **An error is no answer.** A count or a second reading that fails on a broken file has not said
 what is wrong with the text, so the source is refused.
@@ -27,16 +31,22 @@ import hashlib
 import re
 import sys
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, time
 from importlib.resources import files
 from pathlib import Path
 from types import CodeType, FrameType, FunctionType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import lawc
 from lawc.collectors import marks
-from lawc.collectors.base import DELETED_KEY, NormalizedDocument, NormalizedProvision
+from lawc.collectors.base import (
+    DELETED_KEY,
+    NormalizedDocument,
+    NormalizedProvision,
+    RawSnapshot,
+)
 from lawc.collectors.countries import KNOWN
 from lawc.collectors.marks import (
     Decision,
@@ -58,6 +68,8 @@ WHOLE = 4
 FEW = 3
 """So many passages get other words, so many get their words turned round, and so many provisions
 get another number. Each costs a second reading of the whole file."""
+TRIED = 4 * PLACES
+"""So many places in a file are looked at, to find those that can be broken."""
 LONG_AGO, FAR_AHEAD = date(1900, 1, 1), date(2999, 12, 31)
 FEWEST_PLACES = 3
 """So many passages of all fixtures together must stand in the files word for word."""
@@ -213,8 +225,14 @@ class _File:
     """A fixture that parses."""
 
     name: str
-    body: bytes
+    raw: RawSnapshot
     document: NormalizedDocument
+    timezone: str
+    parse: Callable[[RawSnapshot], NormalizedDocument]
+
+    @property
+    def body(self) -> bytes:
+        return self.raw.body
 
     @property
     def deleted(self) -> Collection[str]:
@@ -225,7 +243,24 @@ class _File:
     @property
     def on(self) -> date:
         """The day that a run gives the second reading."""
-        return day_of(self.document.expression.valid_from, self.document.expression.retrieved_at)
+        version = self.document.expression
+        return day_of(
+            version.valid_from,
+            version.retrieved_at,
+            source_declared=version.source_declared,
+            timezone=self.timezone,
+        )
+
+    def with_body(self, body: bytes) -> "_File":
+        """What the reader makes of a changed file."""
+        changed = replace(self.raw, body=body, sha256=hashlib.sha256(body).hexdigest())
+        return replace(self, raw=changed, document=self.parse(changed))
+
+    def retrieved_on(self, day: date) -> "_File":
+        """What the reader makes of the same file, had it been retrieved on another day."""
+        noon = datetime.combine(day, time(12), ZoneInfo(self.timezone))
+        later = replace(self.raw, retrieved_at=noon)
+        return replace(self, raw=later, document=self.parse(later))
 
 
 def _files_of(source: RegisteredSource) -> Iterator[_File]:
@@ -234,7 +269,8 @@ def _files_of(source: RegisteredSource) -> Iterator[_File]:
         expected = fixture.expected()
         if not (isinstance(expected, dict) and "parse_error" in expected):
             raw = fixture.raw_snapshot()
-            yield _File(fixture.name, raw.body, collector.parse(raw))
+            zone = source.config.schedule.timezone
+            yield _File(fixture.name, raw, collector.parse(raw), zone, collector.parse)
 
 
 # --- the list and the hard cases --------------------------------------------------------- #
@@ -510,29 +546,51 @@ def _break_the_file(checked: _Checked, file: _File) -> int:
 
 def _places(checked: _Checked, file: _File, opened: Mapping[str, bytes]) -> list[tuple[str, bytes]]:
     """Where the file can be broken, in the order of our text: a file in it, and a passage. Only a
-    passage that stands once can say where it is. The title of a document often stands a second time
-    among the data of its file, which is no text. And no mark can stand inside an element's tag."""
-    shown = "\n".join(
-        text for unit in file.document.provisions for text in (unit.heading or "", unit.text)
-    )
-    title = " ".join((file.document.expression.title or "").split())
+    passage that stands there once says where it is, and no mark can stand inside a tag."""
     has_tags = checked.unknown_mark.lstrip().startswith("<")
     places = [
         (name, passage.encode())
-        for passage in dict.fromkeys(_PASSAGE.findall(shown))
-        if shown.count(passage) == 1
-        and passage not in title
-        and sum(body.count(passage.encode()) for body in opened.values()) == 1
+        for passage in dict.fromkeys(_PASSAGE.findall(_shown(file)))
+        if sum(body.count(passage.encode()) for body in opened.values()) == 1
         for name, body in opened.items()
         if passage.encode() in body
+        and not (has_tags and _is_in_a_tag(body, body.index(passage.encode())))
     ]
-    return _spread(
-        [
-            (name, passage)
-            for name, passage in places
-            if not (has_tags and _is_in_a_tag(opened[name], opened[name].index(passage)))
+    return _spread(_from_which_we_read(checked, file, opened, _spread(places, TRIED)))
+
+
+def _shown(file: _File) -> str:
+    units = file.document.provisions
+    return "\n".join(text for unit in units for text in (unit.heading or "", unit.text))
+
+
+def _from_which_we_read(
+    checked: _Checked, file: _File, opened: Mapping[str, bytes], places: list[tuple[str, bytes]]
+) -> list[tuple[str, bytes]]:
+    """Those of the places from which the reader takes our text. Words that we show can have a link
+    or a line break between them in the file, and stand without one where we do not show them: in
+    the wording of another day, in a title among the data. Breaking them there breaks nothing. How
+    they look does not say where that is, so each place gets a word of its own and the reader is
+    asked which of these words we show now. A place whose word it cannot read is one that matters.
+    """
+    changed, added = dict(opened), {}
+    for name, passage in places:
+        first, rest = passage.split(b" ", 1)
+        added[passage] = _invented(passage.decode(), "")
+        with_it = b" ".join((first, added[passage].encode(), rest))
+        changed[name] = changed[name].replace(passage, with_it)
+    try:
+        ours = _shown(file.with_body(checked.close(changed)))
+    except Exception:
+        if len(places) < 2:
+            return places
+        half = len(places) // 2
+        return [
+            place
+            for some in (places[:half], places[half:])
+            for place in _from_which_we_read(checked, file, opened, some)
         ]
-    )
+    return [(name, passage) for name, passage in places if added[passage] in ours]
 
 
 def _is_in_a_tag(body: bytes, place: int) -> bool:
@@ -571,7 +629,10 @@ def _hide_what_is_shown(
 
 def _change_the_day(checked: _Checked, read: Sequence[_File]) -> None:
     """Where a file has two wordings, the text of one day is wrong on another: long ago, or far
-    ahead. A second reading that does not ask for the day calls both right."""
+    ahead. A second reading that does not ask for the day calls both right.
+
+    And where the source states no first day, the reader has to follow the day on which the file was
+    retrieved. One that takes a day of its own shows the old wording for ever."""
     example = checked.hard_cases.get(HardCase.WORDINGS)
     if not isinstance(example, Example):
         return
@@ -586,6 +647,26 @@ def _change_the_day(checked: _Checked, read: Sequence[_File]) -> None:
         f"{FAR_AHEAD}: it does not use `on`"
     )
     require(any(noticed), msg)
+    if file.document.expression.source_declared:
+        return
+    errors: list[Exception] = []
+    for day in (LONG_AGO, FAR_AHEAD):
+        try:
+            then = file.retrieved_on(day)
+        except Exception as error:  # such as a last day that is before this one
+            errors.append(error)
+            continue
+        kinds = _compared(checked, then, f"its text if it is retrieved on {day}")
+        msg = (
+            f"{case}, and the source states no first day (`source_declared` is false). Retrieved "
+            f"on {day}, the reader does not show the wording of that day, but {kinds}: take it "
+            "from lawc.collectors.marks.day_of"
+        )
+        require(kinds == {}, msg)
+    msg = (
+        f"{case}, and the reader fails when it is retrieved on {LONG_AGO} or {FAR_AHEAD}: {errors}"
+    )
+    require(len(errors) < 2, msg)
 
 
 def _rename_the_marks(checked: _Checked, file: _File) -> None:
