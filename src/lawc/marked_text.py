@@ -37,6 +37,19 @@ def runs(text: str) -> Iterator[tuple[Literal["plain", "removed", "new"], str]]:
     yield "plain", text[end:]
 
 
+def excerpt(source: str, start: int, end: int) -> tuple[str, str]:
+    """The signs that a piece of a marked text needs before and behind it: a piece from the middle
+    of removed words has none of its own, and would read as text that stays."""
+
+    def inside(upto: int) -> tuple[str, str] | None:
+        opened = max(REMOVED_SIGNS, NEW_SIGNS, key=lambda pair: source.rfind(pair[0], 0, upto))
+        at = source.rfind(opened[0], 0, upto)
+        return opened if at >= 0 and source.rfind(opened[1], at, upto) < 0 else None
+
+    before, behind = inside(start), inside(end)
+    return (before[0] if before else "", behind[1] if behind else "")
+
+
 def redline_html(text: str) -> str:
     """A marked text as escaped HTML, with `<del>` and `<ins>` in place of the signs."""
     tags = {"plain": "{}", "removed": "<del>{}</del>", "new": "<ins>{}</ins>"}

@@ -29,6 +29,10 @@ async def test_0012_waits_for_a_publish_without_a_deadlock(
     config.attributes.update(database_url=url, configure_logging=False)
     run_id = await harness.run(harness.document("WET"))
     await asyncio.to_thread(command.downgrade, config, "0011")
+    async with run_env.session_factory.begin() as session:  # today's models name it (0021)
+        await session.execute(
+            text("ALTER TABLE provision_version ADD COLUMN marked_search tsvector")
+        )
 
     async def nothing(*args: Any) -> None:
         """The release before 0012 knows no `missing_version`."""

@@ -3,6 +3,9 @@
 import io
 import re
 from collections.abc import Callable
+from datetime import UTC, date, datetime
+from hashlib import sha256
+from typing import Any
 
 import pytest
 from alembic import command
@@ -12,7 +15,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Column, Connection, Enum, MetaData, Text, create_engine, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import NullPool
 
@@ -651,6 +654,119 @@ def test_0017_adds_one_empty_table_and_takes_it_away(
         command.upgrade(config, "0017")
     finally:
         engine.dispose()
+
+
+def test_0021_fills_the_marked_texts_and_can_be_run_again(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """Only a text with signs in a version that says so gets the second vector. An index that a
+    stopped build left invalid is built again."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0017")
+    before = _schema(empty_database_url)
+    engine = create_engine(empty_database_url)
+    found = text(
+        "SELECT p.path, v.marked_search @@ phraseto_tsquery('dutch', 'richtlijn 2009 vogels'), "
+        "v.marked_search @@ phraseto_tsquery('dutch', 'richtlijn 79 vogels') "
+        "FROM provision_version v JOIN provision p ON p.id = v.provision_id "
+        "WHERE v.marked_search IS NOT NULL"
+    )
+    try:
+        with engine.begin() as conn:
+            _marked_texts(conn)
+        for _ in range(2):
+            command.upgrade(config, "0021")
+            with engine.begin() as conn:
+                assert [tuple(row) for row in conn.execute(found)] == [("marked-a", True, True)]
+                valid = text(
+                    "SELECT indisvalid FROM pg_index WHERE indexrelid = "
+                    "'ix_provision_version_marked_search'::regclass"
+                )
+                assert conn.execute(valid).scalar_one() is True
+                # As after a stop half-way: the column and a bad index are there, the version not.
+                conn.execute(text("UPDATE alembic_version SET version_num = '0017'"))
+                conn.execute(
+                    text(
+                        "UPDATE pg_index SET indisvalid = false WHERE indexrelid = "
+                        "'ix_provision_version_marked_search'::regclass"
+                    )
+                )
+        command.upgrade(config, "0021")
+        command.downgrade(config, "0017")
+        assert _schema(empty_database_url) == before
+    finally:
+        engine.dispose()
+
+
+def test_0021_gives_up_when_a_run_holds_the_table_and_works_afterwards(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """Every reader would wait behind a migration that waits for the table."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0017")
+    before = _schema(empty_database_url)
+    engine = create_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("LOCK TABLE provision_version IN ROW EXCLUSIVE MODE"))
+            with pytest.raises(OperationalError, match="lock timeout"):
+                command.upgrade(config, "0021")
+        assert _schema(empty_database_url) == before
+        command.upgrade(config, "0021")
+    finally:
+        engine.dispose()
+
+
+def _marked_texts(conn: Connection) -> None:
+    """A marked and another version, each with a text with signs (a) and one without (b)."""
+
+    def new(table: str, returning: str = "id", **values: object) -> Any:
+        names, marks = ", ".join(values), ", ".join(f":{name}" for name in values)
+        insert = f"INSERT INTO {table} ({names}) VALUES ({marks}) RETURNING {returning}"  # noqa: S608
+        return conn.execute(text(insert), values).scalar_one()
+
+    at, day = datetime(2027, 1, 1, tzinfo=UTC), date(2027, 1, 1)
+    source = new("source", key="s", name="s", jurisdiction="XX")
+    for name, metadata in (("marked", '{"marked_changes": true}'), ("other", "{}")):
+        sha = sha256(name.encode()).hexdigest()
+        new("raw_snapshot", "sha256", sha256=sha, blob_key=name, media_type="x", size_bytes=1)
+        work = new("work", source_id=source, native_id=name, jurisdiction="XX", type="act")
+        expression = new(
+            "expression",
+            work_id=work,
+            native_id=name,
+            language="nl",
+            valid_from=day,
+            source_declared=True,
+            authoritative=True,
+            source_format="x",
+            raw_sha256=sha,
+            source_url="u",
+            retrieved_at=at,
+            observed_at=at,
+            source_metadata=metadata,
+        )
+        texts = {"a": "Richtlijn [-79-]{+2009+} Vogels", "b": "Richtlijn 2009 Vogels"}
+        for ordinal, (part, body) in enumerate(texts.items()):
+            provision = new("provision", work_id=work, path=f"{name}-{part}")
+            version = new(
+                "provision_version",
+                provision_id=provision,
+                language="nl",
+                text_sha256=sha256(body.encode()).hexdigest(),
+                text=body,
+                search_config="dutch",
+            )
+            new(
+                "expression_provision",
+                "ordinal",
+                expression_id=expression,
+                provision_id=provision,
+                provision_version_id=version,
+                work_id=work,
+                language="nl",
+                ordinal=ordinal,
+            )
 
 
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:

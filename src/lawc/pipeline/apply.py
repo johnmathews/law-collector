@@ -55,6 +55,8 @@ from lawc.db.models import (
 )
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import expression_not_tombstoned
+from lawc.db.search import index_marked
+from lawc.marked_text import is_marked
 from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
 from lawc.pipeline.classify import ChangeClass, classify
 from lawc.pipeline.read_again import only_the_reader, text_of
@@ -862,6 +864,8 @@ class Applier:
             self.session.add_all(version for _, version in fresh)
             await self.session.flush()
             versions.update((key, version.id) for key, version in fresh)
+        if is_marked(expression.source_metadata):
+            await self.session.execute(index_marked([versions[key] for key in keys]))
 
         await self.session.execute(
             insert(ExpressionProvision),

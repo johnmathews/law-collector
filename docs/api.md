@@ -775,6 +775,9 @@ jurisdiction), one hit per provision, best first. Filters: `lang`, `jurisdiction
   reading the table is cheaper than 16 index scans, so the planner does; the index
   pays once the table holds a few sources. The configurations are those of
   `lawc.db.search`; changing one there needs the stored rows recomputed.
+- **A text with signs** (`version.marked_changes`) is found by its old words and by its new ones: a query or a
+  phrase matches the text as it read or as it will read. `-word` leaves it out when either has the word. Its snippet
+  keeps the signs, also when it is a piece from the middle of removed words.
 - **Ranking:** `ts_rank_cd`, normalised by length, with headings weighted above text.
 - **Snippets:** `ts_headline` is expensive (it re-parses the text), so it runs only on
   the page's hits, in a second query. A snippet is up to 35 words around the matches
