@@ -1,6 +1,8 @@
 """Asking Jev: the request, what an answer must hold, and what happens without one."""
 
+import io
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -8,6 +10,7 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
+from lawc.logging import HIDDEN, configure_logging
 from lawc.topics import jev
 from lawc.topics.jev import (
     JevAnswer,
@@ -225,3 +228,14 @@ async def test_the_requests_leave_no_line_each_in_the_log(caplog: pytest.LogCapt
     caplog.set_level("INFO")
     await _Service(httpx2.Response(200, json=_body())).ask()
     assert [record for record in caplog.records if record.name == "httpx2"] == []
+
+
+async def test_the_key_is_hidden_when_the_service_sends_it_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("lawc.logging._hidden", set())
+    await _Service(httpx2.Response(200, json=_body())).ask()
+    stream = io.StringIO()
+    configure_logging("DEBUG", stream)
+    logging.getLogger("httpcore2").debug("receive_response_headers x-echo=Bearer %s", KEY)
+    assert HIDDEN in stream.getvalue() and KEY not in stream.getvalue()

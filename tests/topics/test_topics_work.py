@@ -395,6 +395,55 @@ async def test_a_wait_is_never_longer_than_a_day(
     assert timedelta(hours=23) < todo.not_before - datetime.now(UTC) <= timedelta(hours=24)
 
 
+async def test_a_document_that_is_refused_for_months_still_waits_a_day(
+    sessions: Sessions, library: Library, jev: Jev, started: None
+) -> None:
+    await library.add("a", "bad")
+    jev.trouble["bad"] = 422
+    await _pass(sessions, jev)
+    async with sessions.begin() as session:
+        await session.execute(update(TopicTodo).values(tries=40, not_before=func.now()))
+    assert (await _pass(sessions, jev)).failed == 1
+    async with sessions() as session:
+        todo = (await session.scalars(select(TopicTodo))).one()
+    assert todo.not_before - datetime.now(UTC) <= timedelta(hours=24, minutes=1)
+
+
+@pytest.mark.parametrize("status", [400, 413, 422])
+async def test_documents_that_are_refused_do_not_make_a_new_one_wait(
+    sessions: Sessions, library: Library, jev: Jev, started: None, status: int
+) -> None:
+    for name in range(3 * work.IN_A_ROW):
+        await library.add(f"bad {name}", "bad")
+    jev.trouble["bad"] = status
+    tally = await _pass(sessions, jev)
+    assert (tally.ended, tally.failed) == (Ended.DONE, 3 * work.IN_A_ROW)
+    good = await library.add("good", "tax")
+    await _pass(sessions, jev)
+    assert await _topics(sessions, good) == ["tax"]
+
+
+async def test_an_address_that_is_gone_is_a_fault_of_the_service(
+    sessions: Sessions, library: Library, jev: Jev, started: None
+) -> None:
+    for name in range(3 * work.IN_A_ROW):
+        await library.add(str(name), "tax")
+    jev.trouble["tax"] = 404
+    assert (await _pass(sessions, jev)).ended is Ended.BUSY
+
+
+async def test_the_fill_ends_when_every_document_is_refused(
+    sessions: Sessions, library: Library, jev: Jev
+) -> None:
+    """Then the questions are wrong, and the others need not be tried."""
+    for name in range(40):
+        await library.add(f"bad {name}", "bad")
+    jev.trouble["bad"] = 422
+    tally = await _fill(sessions, jev)
+    assert tally.ended is Ended.BUSY
+    assert tally.failed < work.IN_A_ROW + work.FILL_AT_ONCE
+
+
 async def test_a_pass_asks_a_limited_number_and_counts_only_questions(
     sessions: Sessions, library: Library, jev: Jev, started: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

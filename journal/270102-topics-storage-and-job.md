@@ -37,6 +37,8 @@ The coordinating session read the code, ran it on 181,549 documents and broke it
 - **A source that was switched off and on kept old topics.** The list now also takes changed documents
   of a source that is off, if they have topics. Its new documents are for the fill: a backfill of a source that was never on would
   use up the job's money of the month.
+- **A second reading found a wait that grew without end.** After 35 refusals, about a month, the number was too large for the code, and
+  every pass would have failed. The power now has a limit.
 
 ## 4. What is next
 

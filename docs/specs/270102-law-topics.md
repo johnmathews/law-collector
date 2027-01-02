@@ -153,9 +153,13 @@ All names and waiting times are proposals.
   between them. Then the document counts as one without an answer.
 - **A document without an answer** waits an hour, then twice as long each time, up to a day. The others go on. An answer without one
   of the topics or from another model is not stored, and counts as none.
-- **Five different documents in a row without an answer:** the service is at fault, the key is refused or the credit is gone. The pass
-  ends. When nobody got an answer in it, no document is blamed, and the job asks again after 10 minutes, then after twice as long
+- **Five or more different documents in a row without an answer:** the service is at fault, the key is refused or the credit is gone. The
+  pass ends. When nobody got an answer in it, no document is blamed, and the job asks again after 10 minutes, then after twice as long
   each time, up to two hours. An outage of a whole month counts as $3.50 at most, which is less than the cap.
+- **Fewer than five on a quiet day:** each waits as a document without an answer, and the pass ends as `done`, also when the key is
+  refused. The log and `topic_todo.last_error` name the reason, and the alert comes after three hours.
+- **A request that the service does not take** (`400`, `413`, `422`) says nothing of the service, so the job does not count it among the
+  five. The fill does: many in a row mean that the questions are wrong.
 - **The alert** comes when a document has waited three hours, or when the job has not ended a pass for three hours ([health §7.6](../health.md#76-the-topics-of-documents)).
 - **The text is untrusted.** Jev returns only probabilities for the 31 topics, so a text that tries to give orders can at
   worst get a wrong topic.

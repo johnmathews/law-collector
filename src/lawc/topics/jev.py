@@ -19,6 +19,7 @@ from typing import Annotated, Any, Self
 import httpx2
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
+from lawc.fetch.keys import SHORTEST, PortalKey
 from lawc.logging import quiet_http
 from lawc.topics.model import TOPICS
 from lawc.topics.rule import Answer
@@ -45,6 +46,7 @@ _RULE = (
 )
 _ID_BY_NAME = {topic.en: topic.id for topic in TOPICS}
 _STOP = frozenset({401, 402, 403})
+_REFUSED = frozenset({400, 413, 422})
 _NOT_SENT = (
     httpx2.ConnectError,
     httpx2.ConnectTimeout,
@@ -65,6 +67,10 @@ class JevError(RuntimeError):
 class JevStoppedError(JevError):
     """The key is refused, the credit is gone or another model answers: no other document gets an
     answer either."""
+
+
+class JevRefusedError(JevError):
+    """The service works, and does not take this request."""
 
 
 class JevBusyError(JevError):
@@ -179,6 +185,8 @@ class JevClient:
     ) -> None:
         # A line break at the end of a stored key is no part of it.
         self._key = SecretStr(key.get_secret_value().strip())
+        if len(self._key) >= SHORTEST:
+            PortalKey.of("LAWC_TOPICS_JEV_API_KEY", self._key.get_secret_value()).hide_in_logs()
         self._sleep = sleep
         self._client = httpx2.AsyncClient(
             transport=transport, timeout=TIMEOUT_SECONDS, follow_redirects=False
@@ -239,7 +247,8 @@ class JevClient:
                     raise JevStoppedError(msg, lost_tokens=lost)
                 if status != 429 and status < 500:
                     msg = f"Jev refused the request: {said}"
-                    raise JevError(msg, lost_tokens=lost)
+                    kind = JevRefusedError if status in _REFUSED else JevError
+                    raise kind(msg, lost_tokens=lost)
             if tries < TRIES - 1:
                 await self._sleep(_wait(response, tries))
         msg = f"Jev gave no answer in {TRIES} tries: {said}"

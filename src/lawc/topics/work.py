@@ -27,6 +27,7 @@ from lawc.topics.jev import (
     TRIES,
     JevClient,
     JevError,
+    JevRefusedError,
     JevStoppedError,
     most_tokens,
 )
@@ -243,6 +244,8 @@ async def _ask_all(
             except JevError as error:
                 tally.no_answer(work_id, error)
                 dealt[work_id] = str(error)
+                if asked_for is AskedFor.JOB and isinstance(error, JevRefusedError):
+                    continue  # the document's fault. For the fill, many in a row are ours
                 tally.in_a_row += 1
                 if tally.in_a_row >= IN_A_ROW and tally.ended is Ended.DONE:
                     stopped = isinstance(error, JevStoppedError)
@@ -361,7 +364,7 @@ async def _put_away(
         if at_fault:
             todo.not_before = now
         else:
-            todo.not_before = now + min(timedelta(hours=2**todo.tries), LONGEST_WAIT)
+            todo.not_before = now + min(timedelta(hours=2 ** min(todo.tries, 5)), LONGEST_WAIT)
             todo.tries += 1
 
 

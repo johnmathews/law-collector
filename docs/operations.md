@@ -754,7 +754,8 @@ settings have a value. The worker reads them, and the one-off containers started
 
 **Switching it off:** empty `LAWC_TOPICS_SOURCES` and recreate the worker. Topics and answers stay.
 
-**Another source, or one that was off:** add its name, recreate the worker, and fill again from step 3. The same fill is for a large
+**Another source, or one that was off:** add its name, recreate the worker, **then run the fill** from step 3. What was
+new while the source was off has no topics until then, and only the count in step 3 says so. The same fill is for a large
 backfill of a source that is on, which can cost more than the worker may spend in a month.
 
 **The alert "documents wait for topics":** `lawc_topics_last_pass_ended` names the reason.
@@ -765,7 +766,7 @@ backfill of a source that is on, which can cost more than the worker may spend i
 | `stopped` | the key is refused, the credit is gone or another model answers (the log says which): look at the account with TypeSafe AI. After the mend the job asks again within two hours |
 | `made_way` | the daily runs or a publication come first: nothing, unless a publication hangs |
 | `busy` | the service gives no answer: nothing, the job tries again after 10 minutes to two hours |
-| `done` | a large correction is still being worked through, and `lawc_topics_waiting` falls: nothing. Or a few documents get no answer: the worker's log has `some documents got no topics`, and `topic_todo.last_error` says why. When it names the key or the account, do as for `stopped` |
+| `done` | a large correction is still being worked through, and `lawc_topics_waiting` falls: nothing. Or fewer than five documents got no answer, which on a quiet day can also be a wrong key: the worker's log has `some documents got no topics`, and `topic_todo.last_error` says why. When it names the key or the account, do as for `stopped` |
 
 ## 3. Migrations
 
