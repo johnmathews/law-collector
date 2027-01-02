@@ -17,10 +17,11 @@ kinds), and validating them would read `expression_provision` from end to end, 1
 the home server, while nobody can use it.
 
 The locks are short, but they shut out every reader, and one that waits holds up each request
-behind it. So all four are taken together, with a wait of half a second at most, and again after a
-pause when somebody reads or writes for longer. Half a second is less than Postgres waits before it
-looks for a deadlock, so it is the migration that gives way and never a request. After about three
-minutes it gives up, and nothing has changed.
+behind it. So all four are taken together, and again after a pause when somebody reads or writes
+for longer. Each is waited for an eighth of a second, so a try holds up a request for half a second
+at most. That is less than Postgres waits before it looks for a deadlock, so it is the migration
+that gives way and never a request. After two to three minutes it gives up with an error, and
+nothing has changed.
 
 The image before this one runs on the new schema. Downgrade drops the columns and what is in them.
 `change_event` keeps its `state_changed` rows, as its rows are never deleted: an older image cannot
@@ -49,7 +50,7 @@ CHECKS = {
 TAKE_THE_LOCKS = """
 DO $$
 BEGIN
-    SET LOCAL lock_timeout = '500ms';
+    SET LOCAL lock_timeout = '125ms';  -- for each of the four tables
     FOR attempt IN 1..120 LOOP
         BEGIN
             LOCK TABLE expression, expression_provision, watch, change_event

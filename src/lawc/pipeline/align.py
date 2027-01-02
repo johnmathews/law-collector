@@ -28,6 +28,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from difflib import SequenceMatcher
 from enum import StrEnum
 from itertools import accumulate
@@ -40,6 +41,7 @@ from lawc.pipeline.normalize import (
     normalize_text,
     provision_hash,
 )
+from lawc.vocabulary import ProvisionKind, ProvisionState
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -67,6 +69,16 @@ class ChangeOp(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ProvisionFacts:
+    """What the source says of a provision beside its text. Aligning does not look at it."""
+
+    kind: ProvisionKind | None = None
+    extent: tuple[str, ...] | None = None
+    source_changed_on: date | None = None
+    state: ProvisionState | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ProvisionItem:
     """One provision, normalised, at a position (`ordinal`) in its document.
 
@@ -78,6 +90,7 @@ class ProvisionItem:
     number: str | None
     heading: str | None
     text: str
+    facts: ProvisionFacts = ProvisionFacts()
     full_hash: str = field(init=False, repr=False, compare=False)
     content_hash: str = field(init=False, repr=False, compare=False)
 
@@ -87,7 +100,14 @@ class ProvisionItem:
 
     @classmethod
     def of(
-        cls, *, path: str, ordinal: int, number: str | None, heading: str | None, text: str
+        cls,
+        *,
+        path: str,
+        ordinal: int,
+        number: str | None,
+        heading: str | None,
+        text: str,
+        facts: ProvisionFacts = ProvisionFacts(),
     ) -> Self:
         """An item with its number, heading and text normalised."""
         return cls(
@@ -96,6 +116,7 @@ class ProvisionItem:
             number=normalize_optional(number),
             heading=normalize_optional(heading),
             text=normalize_text(text),
+            facts=facts,
         )
 
     @property
@@ -128,6 +149,12 @@ def provision_items(document: NormalizedDocument) -> list[ProvisionItem]:
             number=provision.number,
             heading=provision.heading,
             text=provision.text,
+            facts=ProvisionFacts(
+                kind=provision.kind,
+                extent=provision.extent,
+                source_changed_on=provision.source_changed_on,
+                state=provision.state,
+            ),
         )
         for ordinal, provision in enumerate(document.provisions)
     ]

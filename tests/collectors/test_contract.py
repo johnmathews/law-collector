@@ -12,6 +12,8 @@ live in `lawc.collectors.contract`:
 - an offline collector cannot fetch;
 - fixtures exist, and every declared schema version has one;
 - every work type of a fixture has an English name for the dashboards;
+- its extents and kinds of provisions are declared in `source.toml`;
+- a version that we date ourselves starts on the day of its retrieval;
 - the golden replay matches every field value, with parse pure and deterministic (F24);
 - its country has a name and a time zone;
 - an enabled source has nothing left to do in its `source.toml`;

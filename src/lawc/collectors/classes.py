@@ -53,8 +53,14 @@ def _has_class(config: SourceConfig, wanted: DocumentClass) -> ColumnElement[boo
             continue
         of_type = Work.type == name
         if rule.then is not rule.otherwise:
-            label = Work.source_metadata[rule.label].astext
-            found = func.coalesce(label.startswith(rule.starts_with, autoescape=True), false())
+            label = Work.source_metadata[rule.label]
+            found = func.coalesce(
+                and_(
+                    func.jsonb_typeof(label) == "string",
+                    label.astext.startswith(rule.starts_with, autoescape=True),
+                ),
+                false(),
+            )
             of_type = and_(of_type, found if wanted is rule.then else ~found)
         conditions.append(of_type)
     return or_(*conditions) if conditions else None

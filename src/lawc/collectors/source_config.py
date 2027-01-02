@@ -28,7 +28,7 @@ from pydantic import (
     model_validator,
 )
 
-from lawc.collectors.base import REQUIRED_FIELD_PATHS
+from lawc.collectors.base import REQUIRED_FIELD_PATHS, NormalizedDocument, ParseError
 from lawc.fetch import HostPolicy
 from lawc.vocabulary import DocumentClass, ProvisionKind
 
@@ -370,6 +370,19 @@ class SourceConfig(BaseModel):
             known = ", ".join(sorted(self.endpoints)) or "none"
             msg = f"{self.key} has no endpoint {name!r} (endpoints: {known})"
             raise KeyError(msg) from None
+
+
+def check_declared(config: SourceConfig, document: NormalizedDocument) -> None:
+    """ParseError for a document that uses a code of `[extents]` or a kind of `provision_kinds`
+    that `source.toml` does not declare: nobody could say what it means, or filter on it."""
+    used = [document.expression.extent, *(item.extent for item in document.provisions)]
+    codes = sorted({code for extent in used for code in extent or ()} - config.extents.keys())
+    kinds = {item.kind for item in document.provisions if item.kind is not None}
+    unknown = [f"extent {code}" for code in codes]
+    unknown += [f"kind of provision {kind}" for kind in sorted(kinds - {*config.provision_kinds})]
+    if unknown:
+        msg = f"source.toml does not declare what the document has: {', '.join(unknown)}"
+        raise ParseError(msg)
 
 
 def load_source_config(path: Path) -> SourceConfig:

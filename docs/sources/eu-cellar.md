@@ -794,7 +794,7 @@ grouped into series (below).
 | Field | From |
 | --- | --- |
 | `native_id` | the CELLAR UUID, bare; for a consolidation `consolidated:<base CELEX>` (`consolidated:32016R0679`) |
-| `type` | the class: `act_consolidated`, `official-journal-act` or `resource_legal` |
+| `type` | CELLAR's class: `act_consolidated`, `official-journal-act` or `resource_legal`. The [class](../collectors.md#23-classes-extents-and-kinds-of-provisions) for clients is `legislation`, and `publication` for an OJ act outside sector 3, such as a notice |
 | aliases | `cellar:<uuid>`; `celex:<CELEX>`; `eli:<ELI URI>`; `oj:<OJ id>` (`oj:C_202606591`, `oj:JOL_2016_119_R_0001`) and `oj:<OJ reference>` (`oj:C/2026/6591`); for a consolidation the same schemes name the consolidation, plus `consolidation:<number>` (`consolidation:2016R0679/20160504`) |
 | `metadata` | `class`, `cdm_types`, `sector`, `titles` (every language, keyed by CELLAR's language code, `ENG`), `languages`; for an OJ or sector-3 act also `celex`, `date_document`, `dates_entry_into_force`, `oj_collection` (`OJ-L`, `OJ-C`); for a consolidation series `base_act` (the act's CELLAR UUID, CELEX and ELI) and `legal_value`: "none: documentation tool" |
 

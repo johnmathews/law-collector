@@ -6,6 +6,7 @@ enabled = false
 description = "A tiny JSON API used by the framework's own tests."
 schema_versions = ["toy-1", "toy-2"]
 first_batch = 200
+provision_kinds = ["rule", "guidance"]
 
 [about]
 name = "Toy laws"
@@ -23,6 +24,10 @@ gazette_publication = "Toy gazette item"
 [classes]
 act = "legislation"
 gazette_publication = "publication"
+
+[extents]
+XX-N = "The north of Nowhere"
+XX-S = "The south of Nowhere"
 
 [endpoints]
 changes = "https://toy.example.test/changes"

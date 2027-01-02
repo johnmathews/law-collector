@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the class](../../tests/collectors/test_classes.py)); 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -291,7 +291,7 @@ and `<staatsbl>` (below). One more is named and refused: an editing-tool export,
 | Field | From |
 | --- | --- |
 | `native_id` | the identifier (`DC.identifier`, which must match the reference) |
-| `type` | the collection: `staatsblad`, `staatscourant`, `tractatenblad`, `kamerstuk`, `handelingen`, `aanhangsel` or `kamervragen` |
+| `type` | the collection: `staatsblad`, `staatscourant`, `tractatenblad`, `kamerstuk`, `handelingen`, `aanhangsel` or `kamervragen`. Its [class](../collectors.md#23-classes-extents-and-kinds-of-provisions) for clients is `legislation` for the Staatsblad, the Tractatenblad and a Staatscourant item whose `OVERHEIDop.Rubriek` says that it is generally binding, and `publication` for the rest |
 | aliases | `op:<identifier>`; for a Kamerstuk also `kamerstuk:<dossier>-<number>` (`kamerstuk:21501-02-3517`) |
 | `metadata` | `collection`, `publication_name`, `document_types` (each `DC.type` by scheme, such as `OVERHEIDop.KamerstukTypen: Motie`), and where present `dossier`, `dossier_title`, `vraagnummer`, `vergaderjaar`, `verdragnummer`, `requires` |
 

@@ -17,10 +17,13 @@ from lawc.collectors.base import (
     RawSnapshot,
     Route,
 )
+from lawc.collectors.marks import day_of
 
 from .second_reading import CHECKS
 
 HOST = "toy.example.test"
+_OF_A_VERSION = ("extent", "source_changed_on", "state", "state_since", "page_url")
+_OF_AN_ARTICLE = ("kind", "extent", "source_changed_on", "state")
 _INNERMOST = re.compile(r"\{\{(\w+):((?:(?!\{\{|\}\}).)*)\}\}", re.DOTALL)
 _WORDING = re.compile(r"\{\{(before|since) ([\d-]+):((?:(?!\{\{|\}\}).)*)\}\}", re.DOTALL)
 
@@ -128,6 +131,12 @@ class ToyCollector(BaseCollector):
         else:
             msg = f"unknown toy schema {schema!r}"
             raise ParseError(msg)
+        # A toy page that shows only its current text has no dates of its own.
+        first_seen = data.get("first_seen", False)
+        if first_seen:
+            zone = self.config.schedule.timezone
+            day = day_of(None, raw.retrieved_at, source_declared=False, timezone=zone)
+            data["valid_from"] = day.isoformat()
         return NormalizedDocument.model_validate(
             {
                 "work": {
@@ -149,7 +158,8 @@ class ToyCollector(BaseCollector):
                     "efficacy_to": data.get("efficacy_to"),
                     "published_on": data.get("published_on"),
                     "gazette_ref": data.get("gazette"),
-                    "source_declared": True,
+                    "source_declared": not first_seen,
+                    "first_seen": first_seen,
                     "authoritative": data.get("authoritative", False),
                     "authentic_url": data.get("authentic_url"),
                     "source_url": raw.source_url,
@@ -157,6 +167,7 @@ class ToyCollector(BaseCollector):
                     "raw_sha256": raw.sha256,
                     "source_format": "toy-json",
                     "schema_version": schema,
+                    **{name: data[name] for name in _OF_A_VERSION if name in data},
                 },
                 "provisions": [
                     {
@@ -164,6 +175,7 @@ class ToyCollector(BaseCollector):
                         "number": article["number"],
                         "heading": article.get("heading"),
                         "text": _without_marks(_of_the_day(article["text"], data["valid_from"])),
+                        **{name: article[name] for name in _OF_AN_ARTICLE if name in article},
                     }
                     for article in articles
                 ],

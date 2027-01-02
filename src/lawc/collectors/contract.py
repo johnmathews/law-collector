@@ -8,10 +8,15 @@ raises `ContractError` with a readable message, or returns None.
 
 import inspect
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 
-from lawc.collectors.base import BaseCollector, NetworkDisabledError
+from lawc.collectors.base import (
+    BaseCollector,
+    NetworkDisabledError,
+    NormalizedDocument,
+    ParseError,
+)
 from lawc.collectors.contract_marks import (
     TO_DO,
     ContractError,
@@ -21,7 +26,9 @@ from lawc.collectors.contract_marks import (
     check_second_reading,
     require,
 )
+from lawc.collectors.marks import day_of
 from lawc.collectors.registry import RegisteredSource
+from lawc.collectors.source_config import check_declared
 from lawc.runs.replay import fixtures_of, format_report, replay_source
 
 
@@ -102,18 +109,46 @@ async def check_offline_collectors_cannot_fetch(source: RegisteredSource) -> Non
     raise ContractError("an offline collector fetched")
 
 
-def check_types_are_named(source: RegisteredSource) -> None:
-    """Every work type that a fixture parses to has an English name in `[about.types]`."""
+def _documents(source: RegisteredSource) -> Iterator[tuple[str, NormalizedDocument]]:
+    """Each fixture that parses, by name."""
     if _has_no_reader_yet(source):
         return
     collector = source.create()
-    types = set()
     for fixture in fixtures_of(source):
         expected = fixture.expected()
         if not (isinstance(expected, dict) and "parse_error" in expected):
-            types.add(collector.parse(fixture.raw_snapshot()).work.type)
+            yield fixture.name, collector.parse(fixture.raw_snapshot())
+
+
+def check_types_are_named(source: RegisteredSource) -> None:
+    """Every work type that a fixture parses to has an English name in `[about.types]`."""
+    types = {document.work.type for _, document in _documents(source)}
     unnamed = sorted(types - set(source.config.about.types))
     require(not unnamed, f"[about.types] in source.toml has no name for {unnamed}")
+
+
+def check_codes_are_declared(source: RegisteredSource) -> None:
+    """Every extent and every kind of provision in a fixture is in `source.toml`. A run refuses a
+    document where it is not."""
+    for name, document in _documents(source):
+        try:
+            check_declared(source.config, document)
+        except ParseError as error:
+            raise ContractError(f"{name}: {error}") from error
+
+
+def check_first_seen(source: RegisteredSource) -> None:
+    """A version that we date ourselves (`first_seen`) starts on the day on which the source was
+    read, in the source's time zone."""
+    zone = source.config.schedule.timezone
+    for name, document in _documents(source):
+        found = document.expression
+        day = day_of(None, found.retrieved_at, source_declared=False, timezone=zone)
+        require(
+            not found.first_seen or found.valid_from == day,
+            f"{name}: a first_seen version starts on {found.valid_from}, and it was read on {day} "
+            f"({zone})",
+        )
 
 
 def check_nothing_left_to_do(source: RegisteredSource) -> None:
@@ -133,6 +168,8 @@ CHECKS: tuple[Callable[[RegisteredSource], None], ...] = (
     check_fixtures,
     check_golden_replay,
     check_types_are_named,
+    check_codes_are_declared,
+    check_first_seen,
     check_country,
     check_nothing_left_to_do,
     check_marks,
@@ -168,9 +205,11 @@ __all__ = [
     "CHECKS",
     "ContractError",
     "check_broken_files",
+    "check_codes_are_declared",
     "check_contract",
     "check_country",
     "check_discovery_is_streamed",
+    "check_first_seen",
     "check_fixtures",
     "check_golden_replay",
     "check_marks",

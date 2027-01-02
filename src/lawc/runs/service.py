@@ -83,6 +83,7 @@ from lawc.collectors.base import (
 )
 from lawc.collectors.marks import UnknownMarkError, read_decided
 from lawc.collectors.registry import RegisteredSource
+from lawc.collectors.source_config import check_declared
 from lawc.config import Settings, get_settings
 from lawc.db.missing import MAX_ID_BYTES, Missing
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
@@ -687,6 +688,7 @@ class _Tally:
             document = read_decided(
                 self.source.collector_class.checks, raw.body, partial(collector.parse, raw)
             )
+            check_declared(self.source.config, document)
         except UnknownMarkError as error:
             self.note_version(declared)
             await self._unread(UNKNOWN_MARK, raw, reading_failed(error))

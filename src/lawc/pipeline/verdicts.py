@@ -81,8 +81,9 @@ class ChangeSummary:
     than every visible one in its language: stored, no event), `corrections` (an
     expression's own text changed), `metadata_updates`, `unchanged`, `stale` (older than
     what is published: an older copy, or a version tied with a newer one) and
-    `skipped_withdrawn`. `changed` counts the documents that change text: new versions
-    that differ from their predecessor, and corrections. Withdrawals: `withdrawn`
+    `skipped_withdrawn`. `changed` counts the documents that clients hear of: new versions
+    that differ from their predecessor in text or in state, corrections, and versions that got
+    another state in place. Withdrawals: `withdrawn`
     (tombstoned now), `already_withdrawn`, `unknown_withdrawals`, and
     `superseded_withdrawals` (the source served the item again after withdrawing it).
     `kept` counts, per field, the documents whose source left the field out while a value was

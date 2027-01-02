@@ -609,7 +609,7 @@ class _Held:
     seen: datetime
     """When the version that we have was last downloaded."""
     changed: datetime | None
-    """When its text last changed here."""
+    """When its text, or the source's mark on it, last changed here."""
     reread: int | None
     """The last run whose stored file of it was read again."""
 

@@ -60,6 +60,8 @@ def _run(connection: Connection) -> None:
         compare_type=True,
         compare_server_default=True,
         include_name=include_name,
+        # One that waits for its locks (0018) must not keep those of the migrations before it.
+        transaction_per_migration=True,
     )
     with context.begin_transaction():
         context.run_migrations()

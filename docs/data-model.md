@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0016`. Migration `0002` adds the job queue's own tables
+> migrations `0001`, `0003` to `0016` and `0018`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -22,7 +22,8 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`; `0018` adds where a text applies, the source's own dates and marks, the
+> kind of a provision, and `watch.work_class`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -68,7 +69,9 @@ that names it.
   that key as an alias. `GET /v1/resolve?id=` builds on it.
 - `expression.native_id` is the source's id for one version (a BWB toestand, a
   consolidated CELEX). It is optional, unique per work and language, and is the key a
-  collector uses to find an expression again and update it in place.
+  collector uses to find an expression again and update it in place. An id that ends in `~2` or a higher
+  number is ours: the text of an earlier version came back, at a source that publishes only its current text
+  ([pipeline §3](pipeline.md#3-publishing-a-staged-document)).
 
 ## 3. The four kinds of date
 
@@ -92,9 +95,12 @@ the fact.
 - **An open end is NULL.** No sentinel dates.
 - `source_declared` says whether the source stated the validity dates or law-collector
   inferred them. A source with no version history (German GII, in M2) gets
-  `valid_from` set to the day it was observed and `source_declared = false`. The flag also
+  `valid_from` set to the day it was first read and `source_declared = false`, and each version ends when
+  the next one starts. The flag also
   tells which wording the text has to show when a file holds two
   ([collectors §5.1](collectors.md#51-the-marks-and-a-second-reading)).
+- `source_changed_on`, on a version and on a provision in it, is the source's own date of last change. It
+  decides nothing: no read uses it, and another date alone is no change.
 - A source that later closes a version's `valid_to` updates that expression in place.
   It does not create a new expression.
 
@@ -231,10 +237,10 @@ database.
 | `first_batch_release` | The owner's word that the first batch of a new source is right ([pipeline §2.2](pipeline.md#22-the-first-batch-of-a-new-source)): `run_id` (the run that published it), `works` (how many documents were public), `released_by`, `why`, `released_at`. Only `lawc batch release` writes it | Key `source_id`, so one for each source; `works` above 0; `released_by` and `why` not blank |
 | `work` | Jurisdiction, native key, type | (`source_id`, `native_id`) unique |
 | `identifier_alias` | Other identifiers per work | (`scheme`, `value`) unique; no shape check |
-| `expression` | Language, the four kinds of date, provenance | (`work_id`, `language`, `native_id`) unique; language a lowercase ISO 639 code; ends after starts |
+| `expression` | Language, the four kinds of date, provenance. Since `0018`, each NULL when the source does not say: `extent` (where the text applies, as codes of the source's `[extents]`), `source_changed_on`, `state` with `state_since` (the source's mark), `page_url` (the official page, for people) | (`work_id`, `language`, `native_id`) unique; language a lowercase ISO 639 code; ends after starts; `state_since` only with a `state` |
 | `provision` | Stable path per work | (`work_id`, `path`) unique |
 | `provision_version` | Hash, number, heading, text, predecessor, search vector | (`provision_id`, `language`, `text_sha256`) unique; not its own predecessor |
-| `expression_provision` | Which version of each provision an expression contains, in order | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
+| `expression_provision` | Which version of each provision an expression contains, in order. Since `0018` also what the source says of the provision in that version beside its text, each NULL when it does not: `kind`, `extent` (NULL: the version's own holds), `source_changed_on`, `state` | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it, and for a re-parse the run it read again; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
 | `text_check` | A text that a run compared with its file and that differs or could not be compared: `run_id`, `native_id` (the document), `raw_sha256` (the file), `shown_sha256` (our text as it was compared; NULL: not known), `state` (`differs`, `failed`, `not_checked`, `contradicts`; only the first two are ever open), `kinds` (such as `{"extra": 1240}`; of a `contradicts` row `number`, `other_number` or both), `detail` (a piece of the text, or the reason), `found_at`, `checked_at`, and `settled_at`, `settled_how` (`same`, `right`, `by_hand`), `settled_by`, `settled_why` | (`run_id`, `native_id`) unique; (`source_id`, `native_id`) indexed; `right` and `by_hand` need who and why |
@@ -253,7 +259,7 @@ database.
 | `fetch_host_event` | Each change of a portal's pace: `kind`, `old_rate`, `new_rate`, `who`, `why`, `at`; `origin` for what was known before `0009` | `who` and `why` not empty; `origin` exactly when the kind is `known` |
 | `fetch_slot` | A portal's answers in five minutes at one rate: `requests`, `statuses` (count per status), `server_errors`, `no_answer`, `refusals`, `pauses`, `first_byte` (count per time to the first byte, in buckets) | Key (`host`, `started_at`, `rate_per_minute`); one atomic upsert per request; never deleted, under 300 rows a day per busy portal |
 | `fetch_issue` | One answer that was a problem: `at`, `run_id`, `url`, `status` (NULL: no answer), `outcome`, `rate_per_minute`, `detail` (what named the problem) | never deleted |
-| `watch` | A client's subscription: the `api_key_id` that owns it, `endpoint_id` (signed into every delivery), `url`, `description`, the filters `jurisdiction`, `source_key`, `work_type` and `work_ids` (each NULL: any), `starts_after_event_id` (the dispatcher's cursor when it was created), `status`, `disabled_at` and `disabled_reason`, `last_delivered_at`, `created_at`, `deleted_at`; `sending_until` (the lease of its one request in flight), `consecutive_failures` and `paused_until` (its breaker: failed requests since the last success, and the end of its pause) | `endpoint_id` unique, `ep_` and 26 of `a-z2-7`; `url` 1 to 2,048 characters; `work_ids` 1 to 100 ids or NULL; disabled exactly when it has a time and a reason; `consecutive_failures` not negative; deleted by setting `deleted_at`, never removed ([webhooks §2](webhooks.md#2-watches), [§4](webhooks.md#4-delivery-retries-and-disabling)) |
+| `watch` | A client's subscription: the `api_key_id` that owns it, `endpoint_id` (signed into every delivery), `url`, `description`, the filters `jurisdiction`, `source_key`, `work_type`, `work_class` and `work_ids` (each NULL: any), `starts_after_event_id` (the dispatcher's cursor when it was created), `status`, `disabled_at` and `disabled_reason`, `last_delivered_at`, `created_at`, `deleted_at`; `sending_until` (the lease of its one request in flight), `consecutive_failures` and `paused_until` (its breaker: failed requests since the last success, and the end of its pause) | `endpoint_id` unique, `ep_` and 26 of `a-z2-7`; `url` 1 to 2,048 characters; `work_ids` 1 to 100 ids or NULL; disabled exactly when it has a time and a reason; `consecutive_failures` not negative; deleted by setting `deleted_at`, never removed ([webhooks §2](webhooks.md#2-watches), [§4](webhooks.md#4-delivery-retries-and-disabling)) |
 | `webhook_delivery` | One change event for one watch: `message_id` (the `webhook-id`, the same on every attempt), `payload` (the exact body), `status`, `attempts`, `next_attempt_at` (moved to the end of its watch's pause while the watch is paused), `created_at`, `finished_at`, `reason` | (`watch_id`, `change_event_id`) unique, so an event reaches a watch at most once; `message_id` unique, `msg_` and 26 of `a-z2-7`; `next_attempt_at` set when pending; `finished_at` set exactly when not pending; a partial index on (`watch_id`, `id`) of the pending ones finds a watch's oldest due delivery; `change_event_id` has no foreign key (change events are append-only, so it always resolves, and a key would stop `TRUNCATE change_event` before the append-only trigger can say why) |
 | `webhook_attempt` | One request of a delivery: `number`, `attempted_at`, `webhook_timestamp`, `status_code` (NULL: no answer), `error`, `duration_ms`, `succeeded` | (`delivery_id`, `number`) unique; number from 1; status 100–599; succeeded only with a 2xx |
 | `webhook_dispatch_state` | The dispatcher's cursor: `last_event_id`, the last change event it matched to watches | One row (`id` = 1), created by `0006` at the newest event then; moved in the transaction that writes the deliveries ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)) |
@@ -267,7 +273,11 @@ can add or remove one in a single transaction):
 | `run.status` | `running`, `succeeded`, `failed`, `cancelled` |
 | `run.verdict` | `publishable` (healthy: publish), `quarantined` (failed health checks: publish nothing), `held` (too many documents changed: wait for review), `blocked` (the source refused us); NULL until judged |
 | `fetch_state.last_outcome` | `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `no_content` (a 204 the host does not declare; `0007`), `error` |
-| `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
+| `expression.state` | `no_longer_current`: the source keeps the text and says that it is out of date |
+| `expression_provision.kind` | `rule`, `guidance`, `evidential_provision`, `other` |
+| `expression_provision.state` | `not_in_force`: the source shows the provision before it holds, or after |
+| `watch.work_class` | `legislation`, `regulator_rules`, `guidance`, `publication` ([the class of a document](collectors.md#23-classes-extents-and-kinds-of-provisions), which no column stores) |
+| `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn`, `state_changed` (payload: [change events](pipeline.md#6-change-events)) |
 | `fetch_copy.outcome` | as `fetch_state.last_outcome` |
 | `fetch_host_event.kind` | `known`, `set`, `trial_held`, `trial_ended`, `slowed`, `paused`, `resumed`, `closed`, `opened`, `note` |
 | `fetch_issue.outcome` | as `fetch_state.last_outcome` |
@@ -309,6 +319,10 @@ pgvector is installed by migration `0001` and unused until M1.1.
   names come from the naming convention in `lawc/db/models/base.py`, so autogenerate is
   stable. A test fails when the models and the migrations disagree; it and
   autogenerate skip the `procrastinate_*` tables.
+- **A migration on a table in use.** `alembic upgrade head` runs beside the API and the worker. `0018` is the
+  example: it takes its locks together, waits half a second at most for them, and tries again after a pause, so no
+  request waits longer. It fills nothing, and its checks are `NOT VALID`, because validating one reads the whole
+  table. After its last try it ends with an error, and the database is as it was.
 - **New models** go in a new module under `src/lawc/db/models/`; the package imports
   every module in it, so Alembic sees them.
 - **Writing.** The models declare no ORM relationships, so one flush does not order
@@ -320,11 +334,11 @@ pgvector is installed by migration `0001` and unused until M1.1.
 
 ## 10. Verification
 
-Verified on 2027-01-01 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+Verified on 2027-01-02 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0016`), with nothing left after the
+  database (through `0018`), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
   `0007` down to `0006`, `0008` down to `0007` (keeping the keys), `0009` down to
   `0008` and `0010` down to `0009` (a `resumed` event becomes a note), and back, with the dispatcher's one row in place and the
@@ -333,6 +347,10 @@ Verified on 2027-01-01 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   (its lease, `consecutive_failures` and `paused_until`) and the partial index on a
   watch's pending deliveries; the models and the migrations in agreement, and every
   text-valued check allowing exactly its model enum's values (`test_db_migrations.py`)
+- `0018` down to `0016` and back with rows in each table: nothing is filled, the checks hold for new rows, and the
+  events stay. `0012` and `0018` beside a publish that holds the tables: both finish. A reader waits half a second at most for
+  `0018`. When it gives up, `alembic upgrade head` ends with an error and the schema is that of `0016`
+  (`test_migration_beside_publish.py`)
 - `0016` down to `0015` and back: one empty table, and nothing else changed (`test_db_migrations.py`). Going down loses the
   releases, so a new source then has its limit again
 - `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better

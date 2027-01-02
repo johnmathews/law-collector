@@ -15,6 +15,8 @@ schema_versions = ["template-1"]
 # So many documents at most are published until the owner has released the first batch with
 # `lawc batch release` (docs/operations.md section 2.5). 200 is the most that the code takes.
 first_batch = 200
+# Only when parse tells rules from guidance in one document: the kinds it gives (section 2.3).
+# provision_kinds = ["rule", "guidance"]
 
 # What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
 # returns this table: it keeps `name` above.
@@ -35,6 +37,10 @@ act = "TODO: act"
 # type that mixes two, the source's own label decides (docs/collectors.md section 2.3).
 [classes]
 act = "legislation"  # TODO: choose
+
+# Only when the source says where a text applies: its codes and their names (section 2.3).
+# [extents]
+# XX-N = "The north"
 
 # Named API endpoints. Every endpoint's host needs a [hosts] policy below.
 [endpoints]

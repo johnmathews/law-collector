@@ -8,14 +8,18 @@ person releases it (`lawc release`), and only then does the text change, all in 
 
 - **No request leaves.** The run has the re-parse's transport (`StoredResponses`), which has no
   network code. It writes no `fetch_state`, no raw file and no raw file row.
-- **Only the text changes.** A correction takes the provisions from the parser, with the list of
-  those that a later act deleted (`DELETED_KEY`). Every other field of the document and its work
-  comes from the published rows, and it adds no alias. Where the parser reads another field
-  differently, the published value is kept, and the difference is counted and named (`kept`).
+- **Only the text changes.** A correction takes the provisions from the parser, with their kind,
+  extent, date and state, and the list of those that a later act deleted (`DELETED_KEY`). Every
+  other field of the document and its work comes from the published rows, and it adds no alias.
+  Where the parser reads another field differently, the published value is kept, and the
+  difference is counted and named (`kept`).
 - **The source's metadata** of the work is needed to parse at all. Its answers are stored, one
   for each question: a document is read with the newest answer about its work that was stored
   before the run that published it had finished. It need not be the one it was published with
   (a later run can have replaced that), which is why no field is taken from it.
+- **A version that publishing named.** The text of a `first_seen` source that came back is
+  published as `X~2`. The source knows it as `X`, and so do its collector and its answers
+  (`_Published.source_id`). Its dates are ours as well: they are kept, and are no difference.
 - **A newer text is never overwritten.** Publish leaves a document alone when the published
   copy was retrieved after this one, or was written by a later run (`stale`). And an older
   correction cannot be released after a newer one is published.
@@ -36,9 +40,11 @@ from typing import Any
 
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from lawc.blobstore import BlobNotFoundError
 from lawc.collectors.base import (
+    AGAIN,
     DELETED_KEY,
     INTEGRITY_KEY,
     BaseCollector,
@@ -57,6 +63,7 @@ from lawc.db.models import Expression, FetchState, Run, RunKind, Source, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.repository import expression_is_visible
 from lawc.fetch.metrics import FetchMetrics
+from lawc.pipeline.first_seen import OURS
 from lawc.pipeline.service import run_pipeline
 from lawc.pipeline.verdicts import CORRECTS, VerdictProvider
 from lawc.runs.reparse import (
@@ -95,6 +102,8 @@ class _Published:
 
     id: int
     native_id: str
+    source_id: str
+    """The source's own id of the text: `X` for a text that came back as `X~2`."""
     work: str
     """The work's id in the database's `work.native_id`."""
     sha256: str
@@ -194,10 +203,11 @@ class CorrectedDocuments(BaseCollector):
                 for ref in await self.stored.described_documents(answer.works)
             }
             for name in names:
-                ref = described.get(name)
-                if ref is None or ref.native_id != self.plan.documents[name].work:
+                published = self.plan.documents[name]
+                ref = described.get(published.source_id)
+                if ref is None or ref.native_id != published.work:
                     ref = self._not_described(name)
-                yield ref
+                yield ref.model_copy(update={"expression_native_id": name})
 
     def _not_described(self, name: str) -> DocRef:
         self.plan.not_described.add(name)
@@ -217,8 +227,10 @@ class CorrectedDocuments(BaseCollector):
             reason = f"its raw file {published.sha256} is not stored"
             raise DocumentUnavailableError(SNAPSHOT_MISSING, reason) from None
         self._published[name] = await _fields_of(self.plan.env, published)
+        known = ref.model_copy(update={"expression_native_id": published.source_id})
+        stored = self.stored.stored_snapshot_ref(known, body)
         return RawSnapshot.from_bytes(
-            self.stored.stored_snapshot_ref(ref, body),
+            stored.model_copy(update={"expression_native_id": name}),
             body,
             source_url=published.source_url,
             retrieved_at=published.retrieved_at,
@@ -229,11 +241,12 @@ class CorrectedDocuments(BaseCollector):
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         name = raw.ref.expression_native_id or ""
         published = self._published.pop(name)
-        document = self.inner.parse(raw)
+        document = self.inner.parse(self._of_the_source(raw))
         if different := _differences(document, published):
             self.plan.kept[name] = different
         self.plan.read.add(name)
-        expression = {**published.expression}
+        # The dates are published ones, so publishing has to find this very version.
+        expression = {**published.expression, "first_seen": False}
         if DELETED_KEY in document.expression.metadata:  # what is gone belongs to the text
             deleted = document.expression.metadata[DELETED_KEY]
             expression["metadata"] = {**expression["metadata"], DELETED_KEY: deleted}
@@ -245,7 +258,12 @@ class CorrectedDocuments(BaseCollector):
         )
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
-        return self.inner.declared_schema_version(raw)
+        return self.inner.declared_schema_version(self._of_the_source(raw))
+
+    def _of_the_source(self, raw: RawSnapshot) -> RawSnapshot:
+        """The file under the id that the source gave it."""
+        name = self.plan.documents[raw.ref.expression_native_id or ""].source_id
+        return replace(raw, ref=raw.ref.model_copy(update={"expression_native_id": name}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,10 +303,11 @@ def _differences(document: NormalizedDocument, published: _Fields) -> list[str]:
             return {**new, **apart} == {**old, **apart}
         return bool(new == old)
 
+    ours = OURS if document.expression.first_seen else ()
     found = [
         name
         for name, old in published.expression.items()
-        if not same(name, getattr(document.expression, name), old)
+        if name not in ours and not same(name, getattr(document.expression, name), old)
     ]
     if published.sets_work:
         found += [
@@ -306,8 +325,11 @@ async def _fields_of(env: RunEnvironment, document: _Published) -> _Fields:
         latest = await session.scalar(
             select(func.max(Expression.retrieved_at)).where(Expression.work_id == work.id)
         )
+        values = {name: getattr(expression, column) for name, column in _COLUMNS.items()}
+        if values["extent"] is not None:  # a list in the database, and a tuple in a document
+            values["extent"] = tuple(values["extent"])
         return _Fields(
-            expression={name: getattr(expression, column) for name, column in _COLUMNS.items()},
+            expression=values,
             work={
                 "jurisdiction": work.jurisdiction,
                 "type": work.type,
@@ -330,12 +352,25 @@ async def _published(
     found: dict[str, _Published] = {}
     withdrawn: set[str] = set()
     twice: set[str] = set()
+    # `X~2` is ours when the same work has an `X`. Else the source itself gave that id.
+    first = aliased(Expression)
+    source_id = (
+        select(first.native_id)
+        .where(
+            first.work_id == Expression.work_id,
+            first.language == Expression.language,
+            first.native_id == func.regexp_replace(Expression.native_id, f"{AGAIN}[0-9]+$", ""),
+        )
+        .limit(1)
+        .scalar_subquery()
+    )
     async with env.session_factory() as session:
         for batch in _batches(names):
             rows = await session.execute(
                 select(
                     Expression.id,
                     Expression.native_id.label("name"),
+                    func.coalesce(source_id, Expression.native_id).label("source_id"),
                     Work.native_id.label("work"),
                     Expression.raw_sha256,
                     RawSnapshotRow.blob_key,
@@ -355,6 +390,7 @@ async def _published(
                 document = _Published(
                     id=row.id,
                     native_id=row.name,
+                    source_id=row.source_id,
                     work=row.work,
                     sha256=row.raw_sha256,
                     blob_key=row.blob_key,
@@ -418,7 +454,7 @@ async def plan_correction(
         )
         raise ReparseRefusedError(msg)
 
-    works = {name: collector.work_of(name) for name in names}
+    works = {name: collector.work_of(documents[name].source_id) for name in names}
     stored = await _stored_answers(env, source.key, collector, set(works.values()))
     chosen: dict[_Answer, list[str]] = defaultdict(list)
     without: list[str] = []

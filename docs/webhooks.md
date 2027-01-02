@@ -1,6 +1,6 @@
 # Watches and signed webhooks
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the webhook tests against Postgres 17](#9-verification); [a source that only keeps copies](../tests/api/test_api_copied_sources.py); [the payload's `change_class`](../tests/webhooks/test_dispatch.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the webhook tests against Postgres 17](#9-verification); [a source that only keeps copies](../tests/api/test_api_copied_sources.py); [the payload's `change_class`](../tests/webhooks/test_dispatch.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
 
 > Purpose
 >
