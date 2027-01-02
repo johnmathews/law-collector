@@ -654,8 +654,8 @@ has the other options). `marks.py` writes them and `lawc/marked_text.py` defines
 - **A marked publication with a sign of its own is refused,** with the words around it. None of the 94 has one. The finished
   text is asked, after the invisible characters are gone that publishing drops, and its signs must read back as they were meant.
 - **A change of only a space or a `|` has no sign.**
-- **Search** does not know the signs yet. It finds old and new words, but no number that stands right behind a sign, and no
-  phrase that runs over a mark.
+- **Search** finds such a text by its old words and by its new ones, also by a phrase that runs over a mark
+  ([API §7.8](../api.md#78-search-get-v1searchq)).
 
 **Every table value stays in its column (W87).** `tables.py` keeps an empty place for every column of a row without a value: a
 cell that is empty, that the file leaves out, or that a wide or high cell covers. Empty cells behind a row's last text go,

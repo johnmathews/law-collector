@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from tests.api.routes.conftest import ExpectProblem, Seeder
 
 GIN_INDEX = "ix_provision_version_text_search"
+MARKED_INDEX = "ix_provision_version_marked_search"
 # The Postgres dialect, to compile statements; this engine never connects.
 DIALECT = create_engine("postgresql+psycopg://").dialect
 NOW = datetime(2026, 12, 14, 17, 0, tzinfo=UTC)
@@ -117,22 +118,23 @@ async def test_the_search_condition_can_use_the_gin_index(
     seed: "Seeder", sessions: async_sessionmaker[AsyncSession]
 ) -> None:
     """One test per text-search configuration, each with a constant query: Postgres
-    scans the GIN index for each and ORs the bitmaps (`BitmapOr`); with `lang`, one scan.
+    scans the GIN index for each and ORs the bitmaps (`BitmapOr`); with `lang`, one scan. The
+    index of the texts with signs is read beside it each time (`marked_search`).
 
     Sequential scans are discouraged because at a thousand rows reading them all is
     cheaper than sixteen index scans; with a production-sized table the planner picks
     the index on its own. The point here is that it can."""
     await _seed_and_analyze(seed, sessions)
-    for request, combined in (
-        (SearchRequest(q="huurovereenkomsten"), True),
-        (SearchRequest(q="huur", lang="nl"), False),
+    for request, tests in (
+        (SearchRequest(q="huurovereenkomsten"), len(search_configs(None))),
+        (SearchRequest(q="huur", lang="nl"), 1),
     ):
         plan = await _plan(
             sessions, select(ProvisionVersion.id).where(matches(request)), seqscan=False
         )
         assert f"Bitmap Index Scan on {GIN_INDEX}" in plan, plan
-        assert ("BitmapOr" in plan) is combined, plan
-        assert plan.count(GIN_INDEX) == (len(search_configs(None)) if combined else 1)
+        assert "BitmapOr" in plan, plan
+        assert plan.count(GIN_INDEX) == plan.count(MARKED_INDEX) == tests
 
 
 async def test_pin_a_query_that_takes_its_configuration_from_the_row_cannot_use_the_index(

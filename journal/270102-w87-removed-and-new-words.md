@@ -21,8 +21,7 @@ broken on purpose were caught.
 **Whole sections.** `<Verwijder>` and `<VoegToe>` say of a whole section that it goes or comes. The official print of
 stcrt-2025-21885 shows how, so the official print is one of the things to compare with.
 
-**Left for later:** search that knows the signs (a number right behind one is not found, nor a phrase over a mark), and
-the mark for publications that come in late.
+**Left for later:** the mark for publications that come in late.
 
 **Collecting one publication by name.** `lawc backfill nl_op --route sru --works stcrt-2026-46054` asks SRU for one
 publication by its identifier. Until now only whole days could be collected, and a weekday has about 700 publications. Tried
@@ -32,3 +31,9 @@ one `added` event, and a second run adds nothing.
 **Corrections from storage.** `lawc reparse nl_op --expressions FILE` works now, as for the EU source. The stored metadata
 record gives the reference, and a correction takes `marked_changes` together with the text, so a text never has signs
 without the word that says so.
+
+**Search.** A text with signs has a second search vector: of the text as it read, and of the text as it will read. A new
+expression in the vector that every row has would rewrite the largest table and its index under a lock. A second column
+costs nothing for the other rows. Measured on 172 marked provisions of 94 publications: the largest vector takes 162 KB of
+the 1 MB that Postgres allows, and filling it takes at most 0.2 seconds. Since unchanged words stand in both readings, such a text ranks
+somewhat higher.

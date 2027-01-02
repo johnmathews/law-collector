@@ -335,6 +335,8 @@ class ProvisionVersion(Base):
     text_search: Mapped[str] = mapped_column(
         TSVECTOR, Computed(TEXT_SEARCH_SQL, persisted=True), deferred=True
     )
+    # Only for a text with signs (`MARKED_SEARCH_SQL`): search then reads this one instead.
+    marked_search: Mapped[str | None] = mapped_column(TSVECTOR, deferred=True)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("run.id"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -343,6 +345,12 @@ class ProvisionVersion(Base):
         # The target of expression_provision's composite key.
         UniqueConstraint("id", "provision_id", "language"),
         Index(None, "text_search", postgresql_using="gin"),
+        Index(
+            None,
+            "marked_search",
+            postgresql_using="gin",
+            postgresql_where=sql_text("marked_search IS NOT NULL"),
+        ),
         CheckConstraint(f"language {_LANGUAGE_CODE}", name="language_code"),
         CheckConstraint(f"text_sha256 {_SHA256_HEX}", name="text_sha256_hex"),
         CheckConstraint("predecessor_id <> id", name="not_own_predecessor"),

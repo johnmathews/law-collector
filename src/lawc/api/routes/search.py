@@ -32,7 +32,7 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import Depends, Query
-from sqlalchemy import ColumnElement, Select, String, and_, cast, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, String, and_, case, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import REGCONFIG
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,6 +65,7 @@ from lawc.api.schemas.common import (
 from lawc.api.schemas.search import HitProvision, SearchHit, SearchPage
 from lawc.db import models as db
 from lawc.db.search import SEARCH_CONFIGS, SIMPLE, search_config_for
+from lawc.marked_text import excerpt
 
 router = metered_router(tags=["Search"])
 # After the key check: a NUL in any parameter is a 422 before a query runs.
@@ -74,6 +75,8 @@ Context = Annotated[ApiContext, Depends(api_context)]
 # `ts_headline` marks matches with two private-use characters, removed from the text
 # first, so the HTML snippet can be escaped and only then given its <mark> tags.
 START, STOP = "", ""
+# In a text with signs (`lawc.marked_text`), two more stand around each sign and for "<".
+BREAK, LESS = "\ue002", "\ue003"
 HEADLINE_OPTIONS = f'StartSel="{START}", StopSel="{STOP}", MaxWords=35, MinWords=15'
 # Rank normalisation 1: divide by 1 + the log of the document's length.
 RANK_NORMALIZATION = 1
@@ -146,11 +149,16 @@ def matches(request: SearchRequest, configs: Sequence[str] | None = None) -> Col
         *(
             and_(
                 version.search_config == _regconfig(config),
-                version.text_search.bool_op("@@")(
-                    func.websearch_to_tsquery(_regconfig(config), request.q)
+                # A text with signs is searched in its second vector only, so that `-word` leaves
+                # out what it should. Until that is filled, the first serves.
+                or_(
+                    and_(version.marked_search.is_(None), version.text_search.bool_op("@@")(query)),
+                    version.marked_search.bool_op("@@")(query),
                 ),
             )
-            for config in tested
+            for config, query in (
+                (name, func.websearch_to_tsquery(_regconfig(name), request.q)) for name in tested
+            )
         )
     )
 
@@ -168,7 +176,7 @@ def hits_statement(
     version, expression = db.ProvisionVersion, db.Expression
     day = as_of if as_of is not None else today_by_jurisdiction(db.Work.jurisdiction, now)
     rank = func.ts_rank_cd(
-        version.text_search,
+        func.coalesce(version.marked_search, version.text_search),
         func.websearch_to_tsquery(version.search_config, request.q),
         RANK_NORMALIZATION,
     )
@@ -215,6 +223,17 @@ def snippet_of(headline: str) -> tuple[str, str]:
     return plain, html
 
 
+def marked_headline(source: str, headline: str) -> str:
+    """The headline of a text with signs, with each sign that the cut left out."""
+    plain = headline.replace(START, "").replace(STOP, "")
+    at = source.find(plain)
+    if at < 0:  # cannot be placed, so its words could be removed ones: the start of the text
+        headline = plain = source[:200].rpartition(" ")[0]
+        at = 0
+    before, behind = excerpt(source, at, at + len(plain))
+    return f"{before}{headline}{behind}".replace(BREAK, "").replace(LESS, "<")
+
+
 async def headlines(
     session: AsyncSession, q: str, provision_version_ids: Sequence[int]
 ) -> dict[int, str]:
@@ -222,16 +241,36 @@ async def headlines(
     if not provision_version_ids:
         return {}
     version = db.ProvisionVersion
+    marked = version.marked_search.is_not(None)
+    # In a text with signs, each sign is set apart from its word, and a "<" opens no tag: a tag
+    # would be left out of the headline, which then could not be found in the text.
+    source = case(
+        (
+            marked,
+            func.regexp_replace(
+                func.translate(version.text, f"<{START}{STOP}{BREAK}{LESS}", LESS),
+                r"(\[-|-\]|\{\+|\+\})",
+                rf"{BREAK}\1{BREAK}",
+                "g",
+            ),
+        ),
+        else_=func.translate(version.text, START + STOP, ""),
+    )
     headline = func.ts_headline(
         version.search_config,
-        func.translate(version.text, START + STOP, ""),
+        source,
         func.websearch_to_tsquery(version.search_config, q),
         HEADLINE_OPTIONS,
     )
     rows = await session.execute(
-        select(version.id, headline.label("headline")).where(version.id.in_(provision_version_ids))
+        select(
+            version.id, headline.label("headline"), case((marked, source)).label("source")
+        ).where(version.id.in_(provision_version_ids))
     )
-    return {row.id: row.headline for row in rows}
+    return {
+        row.id: row.headline if row.source is None else marked_headline(row.source, row.headline)
+        for row in rows
+    }
 
 
 def provision_url(work_id: int, path: str, as_of: date, language: str) -> str:

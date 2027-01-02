@@ -41,7 +41,8 @@ from lawc.collectors.base import DocRef, NormalizedDocument, RawSnapshot, ReadsS
 from lawc.config import Settings
 from lawc.db.models.core import TEXT_SEARCH_SQL
 from lawc.db.models.staging import StagedItem, StagedItemKind
-from lawc.db.search import search_config_for
+from lawc.db.search import MARKED_SEARCH_SQL, search_config_for
+from lawc.marked_text import is_marked
 from lawc.pipeline.normalize import normalize_text
 from lawc.pipeline.read_again import ReadCounts, read_version_before
 from lawc.runs.service import DocumentRefusedError, refusal, storable
@@ -221,6 +222,7 @@ class StagingSink:
     async def _check_search_index(self, document: NormalizedDocument) -> None:
         """Build the full-text index of each long provision as the publish will."""
         config = search_config_for(document.expression.language)
+        marked = is_marked(document.expression.metadata)
         for provision in document.provisions:
             heading, text = provision.heading or "", provision.text
             if len(heading) + len(text) < LONG_PROVISION:
@@ -233,6 +235,8 @@ class StagingSink:
             try:
                 async with self.session_factory() as session:
                     await session.execute(_SEARCH_INDEX_SIZE, values)
+                    if marked:
+                        await session.execute(_MARKED_INDEX_SIZE, values)
             except (DBAPIError, UnicodeEncodeError) as error:
                 if (why := refusal(error)) is None:
                     raise
@@ -243,9 +247,12 @@ class StagingSink:
                 raise DocumentRefusedError(msg) from error
 
 
-_SEARCH_INDEX_SIZE = sql_text(
-    f"SELECT pg_column_size({TEXT_SEARCH_SQL}) FROM (SELECT CAST(:config AS regconfig) "  # noqa: S608
-    "AS search_config, CAST(:heading AS text) AS heading, CAST(:text AS text) AS text) AS v"
+_SEARCH_INDEX_SIZE, _MARKED_INDEX_SIZE = (
+    sql_text(
+        f"SELECT pg_column_size({vector}) FROM (SELECT CAST(:config AS regconfig) "  # noqa: S608
+        "AS search_config, CAST(:heading AS text) AS heading, CAST(:text AS text) AS text) AS v"
+    )
+    for vector in (TEXT_SEARCH_SQL, MARKED_SEARCH_SQL)
 )
 
 

@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`; `0017` adds `repair_note`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`; `0017` adds `repair_note`; `0021` adds `provision_version.marked_search`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -295,6 +295,11 @@ row's language (`lawc.db.search.search_config_for`). A query must use the same
 configuration, for example `to_tsquery('dutch', 'huurovereenkomst')`, which matches
 "huurovereenkomsten".
 
+**A text with signs** (`[-79-]{+2009+}`, in a version with `marked_changes`) has a second vector, `marked_search`
+(migration `0021`): that of the text with its old words, then that of the text with its new ones, both without the signs.
+Search reads it instead of `text_search`, so a word or a phrase is found in either reading. Publishing a version fills it
+(`lawc.db.search.index_marked`). It is null in every other row, and its GIN index holds only the rows that have it.
+
 M1's four full-text languages (nl, en, de, fr) all have a stemmer. Postgres 17 has none
 for nine EU languages (Bulgarian, Croatian, Czech, Estonian, Latvian, Maltese, Polish,
 Slovak, Slovenian), which get `simple` (F21). The stored vectors must be recomputed when
@@ -334,6 +339,8 @@ Verified on 2027-01-01 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   (its lease, `consecutive_failures` and `paused_until`) and the partial index on a
   watch's pending deliveries; the models and the migrations in agreement, and every
   text-valued check allowing exactly its model enum's values (`test_db_migrations.py`)
+- `0021` on a marked and another version: only the text with signs in the marked one gets the second vector; run again after a
+  stop half-way, it builds a bad index again; and back (`test_db_migrations.py`)
 - `0016` down to `0015` and back: one empty table, and nothing else changed (`test_db_migrations.py`). Going down loses the
   releases, so a new source then has its limit again
 - `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better
