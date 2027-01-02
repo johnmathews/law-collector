@@ -25,7 +25,7 @@ from lawc.digest.facts import (
     Why,
 )
 from lawc.digest.names import Named
-from lawc.digest.problems import PLANNED, RULES, SERVER_RULES, Fault, Problem, problems
+from lawc.digest.problems import RULES, SERVER_RULES, Fault, Problem, problems
 from lawc.pipeline.batch import OverFirstBatch
 
 if TYPE_CHECKING:
@@ -801,18 +801,6 @@ def test_documents_that_are_missing_for_another_reason_are_another_problem() -> 
         ("2 documents missing", Fault.PORTAL),
     ]
     assert found[1].now == "They come in when the portal lists them again."
-
-
-@pytest.mark.parametrize(("source", "why"), PLANNED)
-def test_a_planned_repair_needs_nobody_and_is_of_one_source_only(source: str, why: Why) -> None:
-    item = replace(_document("a", 4), source=source, why=why)
-    sources = (SourceInfo(source, "S"), SourceInfo("daily", "Dutch laws"))
-    problem = only(facts(missing=(item,), sources=sources))
-    assert problem.fault is Fault.OURS and not problem.needs
-    assert problem.now == f"{PLANNED[source, why]} Then the document comes in."
-    two = only(facts(missing=(item, replace(item, document="b")), sources=sources))
-    assert two.now.endswith("Then the documents come in.")
-    assert only(facts(missing=(replace(item, source="daily"),))).needs
 
 
 def test_the_size_of_a_file_is_told_beside_our_limit() -> None:

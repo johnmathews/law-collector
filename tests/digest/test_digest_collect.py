@@ -3,12 +3,10 @@
 import io
 import shlex
 import zipfile
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from xml.etree.ElementTree import Element
 
 import pytest
 from sqlalchemy import func, select
@@ -17,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lawc import cli
 from lawc.collectors.base import CollectsNamedWorks, ParseError
 from lawc.collectors.eu_cellar import _xml, formex, xhtml
-from lawc.collectors.nl_op import stop
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     ChangeEvent,
@@ -50,7 +47,7 @@ from lawc.digest.collect import (
 )
 from lawc.digest.commands import lawc
 from lawc.digest.facts import SOME, Alerts, Facts, Why
-from lawc.digest.problems import PLANNED, problems
+from lawc.digest.problems import problems
 from lawc.digest.view import build
 from lawc.fetch.fetcher import _spool_errors
 from lawc.pipeline.publish import release_run
@@ -690,35 +687,6 @@ def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
         assert _why("parse", f"ParseError: {error.value}") is Why.TOO_LARGE
 
 
-def _a_removed_passage() -> None:
-    stop._renamed(Element("Lid", wijzigactie="verwijder"), "stcrt-1")
-
-
-def _the_act_of_78_mb() -> None:
-    size = 78_450_389
-    if size > formex.MAX_MEMBER_SIZE:
-        msg = f"X.xml unpacks to {size} bytes, more than {formex.MAX_MEMBER_SIZE}"
-        raise ParseError(msg)
-
-
-STILL_TO_DO = {
-    ("nl_op", Why.REMOVED): _a_removed_passage,
-    ("eu_cellar", Why.TOO_LARGE): _the_act_of_78_mb,
-}
-
-
-@pytest.mark.parametrize(("planned", "read"), STILL_TO_DO.items())
-def test_a_planned_repair_is_still_to_do(
-    planned: tuple[str, Why], read: Callable[[], None]
-) -> None:
-    """Is this red after a repair? Then the email still promises it: take its sentence out of
-    `PLANNED`, and its line out of `STILL_TO_DO`."""
-    assert STILL_TO_DO.keys() == PLANNED.keys()
-    with pytest.raises(ParseError) as error:
-        read()
-    assert _why("parse", f"ParseError: {error.value}") is planned[1]
-
-
 FULL_DISK = "no temporary file for the response body: [Errno 28] No space left on device"
 
 
@@ -735,6 +703,7 @@ def test_the_fetch_layer_words_a_full_disk_as_the_email_expects() -> None:
         ("parse", "the Formex ZIP member a unpacks to more than 8 bytes", Why.TOO_LARGE),
         ("parse", "the ZIP member a.tif expands 9 times (1 to 9 bytes), more than 8", "read"),
         ("parse", "the files include each other more than 4 deep", "read"),
+        ("parse", "the element Lid has wijzigactie='verwijder'", Why.REMOVED),
         ("parse", "", "read"),
         ("schema_drift", "", "read"),
         ("too_large", "", Why.TOO_LARGE),

@@ -137,7 +137,13 @@ def _entry_text(text: str, kind: str) -> str:
     return f"{said}: {text}" if text else f"{said}."
 
 
-def _item(problem: Problem, at: datetime) -> Item:
+def _you(problem: Problem) -> str:
+    """What the owner does, and who does the repair."""
+    return without_ids(f"{problem.you or NOTHING} {problem.repair}".strip())
+
+
+def item(problem: Problem, at: datetime) -> Item:
+    """A problem in the words of the email."""
     open_ = not problem.resolved
     return Item(
         title=without_ids(f"{problem.name}: {problem.what}"),
@@ -146,7 +152,7 @@ def _item(problem: Problem, at: datetime) -> Item:
         fault=problem.fault.value,
         because=without_ids(problem.because),
         now=without_ids(problem.now) if open_ else "",
-        you=(without_ids(problem.you) or NOTHING) if open_ else "",
+        you=_you(problem) if open_ else "",
         red=problem.needs,
         solved="" if open_ else without_ids(problem.solved),
         commands=tuple(problem.command.splitlines()) if problem.needs else (),
@@ -326,7 +332,7 @@ def build(facts: Facts) -> Email:
         covers=_covers(since, at),
         note=_note(facts),
         board=tuple(sorted(lines, key=lambda line: order.index(line.state))),
-        needs=tuple(_item(problem, at) for problem in top),
-        others=tuple(_item(p, at) for p in found if p not in top and not p.resolved),
-        solved=tuple(_item(problem, at) for problem in found if problem.resolved),
+        needs=tuple(item(problem, at) for problem in top),
+        others=tuple(item(p, at) for p in found if p not in top and not p.resolved),
+        solved=tuple(item(problem, at) for problem in found if problem.resolved),
     )

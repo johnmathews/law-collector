@@ -58,6 +58,8 @@ TEXT_CHECK_TABLES = {"text_check"}
 FETCH_COPY_TABLES = {"fetch_copy"}
 # Migration 0016 (W8): who released the first batch of a new source.
 FIRST_BATCH_TABLES = {"first_batch_release"}
+# Migration 0017 (W89): who repairs a problem of the daily email, and when.
+NOTE_TABLES = {"repair_note"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -124,6 +126,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
     tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
     tables |= MISSING_TABLES | TEXT_CHECK_TABLES | FETCH_COPY_TABLES | FIRST_BATCH_TABLES
+    tables |= NOTE_TABLES
     for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
@@ -140,7 +143,8 @@ def test_upgrade_downgrade_upgrade(
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
     # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69),
     # 0012 the versions we do not have (W75), 0013 the texts that differ (W88),
-    # 0014 the daily copies (W4), 0016 the release of a first batch (W8).
+    # 0014 the daily copies (W4), 0016 the release of a first batch (W8),
+    # 0017 the notes about repairs (W89).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -156,6 +160,7 @@ def test_upgrade_downgrade_upgrade(
         | TEXT_CHECK_TABLES
         | FETCH_COPY_TABLES
         | FIRST_BATCH_TABLES
+        | NOTE_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -602,6 +607,48 @@ def test_0016_adds_one_empty_table_and_takes_it_away(
         with engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM run")).scalar_one() == 1
         command.upgrade(config, "0016")
+    finally:
+        engine.dispose()
+
+
+def test_0017_adds_one_empty_table_and_takes_it_away(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """One note for each thing of a source, with a time or a day or neither. Nothing else changes,
+    either way."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0016")
+    before = _schema(empty_database_url)
+    command.upgrade(config, "0017")
+    assert _schema(empty_database_url)["tables"] - before["tables"] == NOTE_TABLES
+    engine = create_engine(empty_database_url)
+    note = (
+        "INSERT INTO repair_note (source_id, about, who, what, live_at, live_on) "
+        "SELECT id, '{}', '{}', '{}', {}, {} FROM source"
+    )
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO source (key, name, jurisdiction) VALUES ('s', 's', 'XX')")
+            )
+            assert conn.execute(text("SELECT count(*) FROM repair_note")).scalar_one() == 0
+        for wrong in (
+            (" ", "Ann", "ok", "NULL", "NULL"),
+            ("a", "", "ok", "NULL", "NULL"),
+            ("a", "Ann", " ", "NULL", "NULL"),
+            ("a", "Ann", "ok", "now()", "current_date"),
+        ):
+            with engine.connect() as conn, pytest.raises(IntegrityError):
+                conn.execute(text(note.format(*wrong)))
+        with engine.begin() as conn:
+            conn.execute(text(note.format("a", "Ann", "ok", "now()", "NULL")))
+            conn.execute(text(note.format("b", "Ann", "ok", "NULL", "current_date")))
+            conn.execute(text(note.format("c", "Ann", "ok", "NULL", "NULL")))
+        with engine.connect() as conn, pytest.raises(IntegrityError):  # one for each thing
+            conn.execute(text(note.format("a", "Ben", "again", "NULL", "NULL")))
+        command.downgrade(config, "0016")
+        assert _schema(empty_database_url) == before
+        command.upgrade(config, "0017")
     finally:
         engine.dispose()
 

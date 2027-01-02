@@ -37,6 +37,8 @@ from lawc.db.models.healer import IncidentState
 from lawc.digest.commands import COMPOSE, backfill, close, copy, correct, lawc, reread
 from lawc.digest.facts import (
     AMSTERDAM,
+    CAUSES,
+    DAILY,
     SOME,
     AlertFact,
     ClosedPortal,
@@ -45,6 +47,7 @@ from lawc.digest.facts import (
     IncidentFact,
     MissedRun,
     MissingDocument,
+    NoteFact,
     RunFact,
     SourceInfo,
     Why,
@@ -109,6 +112,8 @@ class Advice:
     """Empty when there is nothing for the owner to do."""
     command: str = ""
     """What to type or to open for `you`. Of some commands each is a line."""
+    waits: bool = False
+    """Only the owner can do it, such as a release. So no note about a repair takes its place."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +135,10 @@ class Problem:
     """What happens now, when nobody does anything."""
     you: str = ""
     """What the owner does. Empty when that is nothing."""
+    repair: str = ""
+    """Who repairs it and when that goes live, from a note (`NoteFact`)."""
+    waits: bool = False
+    """As in `Advice`."""
     solved: str = ""
     """How it was resolved."""
     command: str = ""
@@ -170,12 +179,14 @@ class Problem:
     @property
     def text(self) -> str:
         """All its sentences in the order of the email."""
-        open_ = (self.fault.value, self.because, self.now, self.you)
+        open_ = (self.fault.value, self.because, self.now, self.you, self.repair)
         said = (*self.wrong, *((self.solved,) if self.resolved else open_))
         return " ".join(sentence for sentence in said if sentence)
 
     def advised(self, advice: Advice) -> "Problem":
-        return replace(self, now=advice.now, you=advice.you, command=advice.command)
+        return replace(
+            self, now=advice.now, you=advice.you, command=advice.command, waits=advice.waits
+        )
 
 
 def _family(run: RunFact) -> str:
@@ -428,9 +439,9 @@ def _first_batch(run: RunFact, facts: Facts) -> Advice:
     until the owner has released the batch."""
     if run.source in facts.batch_released:
         text = "You have released its first batch. Look at the changes of this run, then release "
-        return Advice(_WAITS, f"{text}it too:", lawc("release", str(run.id)))
+        return Advice(_WAITS, f"{text}it too:", lawc("release", str(run.id)), waits=True)
     text = "Check its documents, then release the first batch. What to check, and how to release:"
-    return Advice(_WAITS, text, FIRST_BATCH_HOW)
+    return Advice(_WAITS, text, FIRST_BATCH_HOW, waits=True)
 
 
 def _advice(run: RunFact, story: _Story, facts: Facts, host: str | None) -> Advice:
@@ -443,9 +454,10 @@ def _advice(run: RunFact, story: _Story, facts: Facts, host: str | None) -> Advi
     if run.verdict is RunVerdict.HELD and not gone:
         if _over_first_batch(run):
             return _first_batch(run, facts)
-        return Advice(_WAITS, "Look at its changes, then release it:", lawc("release", str(run.id)))
+        text = "Look at its changes, then release it:"
+        return Advice(_WAITS, text, lawc("release", str(run.id)), waits=True)
     if host is not None:
-        return Advice(_SHUT, _OPEN_IT, lawc("rates", "show", host))
+        return Advice(_SHUT, _OPEN_IT, lawc("rates", "show", host), waits=True)
     if family == "daily":
         return _next_daily(run, story, facts, going=False in going)
     if run.verdict is None and not run.again and not run.reads_copy:
@@ -778,7 +790,7 @@ def _in_order(runs: Sequence[RunFact]) -> tuple[tuple[str, ...], Advice]:
     text = "Look at the changes of each, then release them in this order. After a newer one, an "
     commands = "\n".join(lawc("release", str(run.id)) for run in runs)
     return (f"{len(runs)} corrections wait:", *changes), Advice(
-        _WAITS, f"{text}older one is refused:", commands
+        _WAITS, f"{text}older one is refused:", commands, waits=True
     )
 
 
@@ -856,10 +868,10 @@ def _repair(incident: IncidentFact, facts: Facts) -> Advice:
     match incident.state:
         case IncidentState.FIX_PROPOSED:
             now = "The repair agent proposes a fix. It waits for your review."
-            return Advice(now, "Review its pull request:", request)
+            return Advice(now, "Review its pull request:", request, waits=True)
         case IncidentState.PARTLY_HEALED:
             now = "The repair agent has half a fix. It waits for your review."
-            return Advice(now, "Look at its pull request:", request)
+            return Advice(now, "Look at its pull request:", request, waits=True)
         case IncidentState.UNHEALED:
             now = "The repair agent could not repair it. Nobody else works on it yet."
             return Advice(now, "Decide who repairs it. What the agent tried:", _SESSIONS)
@@ -1159,13 +1171,13 @@ def _open_copy(
     if hosts:
         both = f"{lawc('rates', 'show', hosts[0])}\n{command}"
         line = replace(line, hosts=frozenset(hosts[:1]))
-        return line.advised(Advice(_SHUT, _TWO_STEPS, both))
+        return line.advised(Advice(_SHUT, _TWO_STEPS, both, waits=True))
     going = any(g.source == source.key and g.kind is not RunKind.BACKFILL for g in facts.going_on)
     if going or takes_turns(facts, source.key):
         return line.advised(Advice("Another run is going on now."))
     if source.key not in facts.scheduled:
-        now = "Nothing by itself. This source is still being set up, and whoever does that starts "
-        return line.advised(Advice(f"{now}the copy again."))
+        now = "This source is still being set up. We start the copy again by hand."
+        return line.advised(Advice(now))
     passes = line.fault is Fault.PORTAL or (newest.status is RunStatus.FAILED and not made.why)
     if passes and line.began > day_before(facts.at):
         return line.advised(Advice("The next daily run asks for what is missing."))
@@ -1245,17 +1257,6 @@ _FAULTS = {
 }
 
 
-PLANNED = {
-    ("eu_cellar", Why.TOO_LARGE): (
-        "We are going to change our reader so that it can take files this large."
-    ),
-    ("nl_op", Why.REMOVED): ("We are changing our reader so that it can show removed passages."),
-}
-"""The repairs that are planned or going on. A fault of ours that is not here needs the owner.
-Nothing ends a sentence here by itself: whoever repairs the fault takes it out in the same pull
-request."""
-
-
 def _cause(documents: Iterable[MissingDocument]) -> Why:
     """Why a law is missing. Of more than one reason, what is true of all of them."""
     reasons = {document.why for document in documents}
@@ -1274,17 +1275,80 @@ def _because(why: Why, documents: Sequence[MissingDocument]) -> str:
     return _FAULTS[why][1]
 
 
+def _go_live(note: NoteFact, at: datetime) -> str:
+    """Its day, and its hour when one is known: "today, 13:00 CET" or "Sun 3 Jan"."""
+    if note.live is None:
+        return ""
+    hour = ""
+    day = note.live
+    if isinstance(day, datetime):
+        day = day.astimezone(AMSTERDAM)
+        hour, day = f", {day:%H:%M %Z}", day.date()
+    return f"{'today' if day == at.astimezone(AMSTERDAM).date() else day_name(day)}{hour}"
+
+
+LATE = timedelta(days=1)
+"""So long after its planned go-live a repair needs nobody. After that the owner has to ask."""
+
+
+def _with_note(problem: Problem, note: NoteFact, at: datetime, then: str = "") -> Problem:
+    """A problem that somebody repairs, so the owner does nothing, unless it is late."""
+    now = f"{note.what} {then}".strip()
+    repair, you = f"{note.who} works on the repair.", ""
+    when, due = _go_live(note, at), note.due
+    if due is None:
+        repair = f"{repair} No go-live is planned yet."
+    elif at < due:
+        repair = f"{repair} Go-live planned: {when}."
+    else:
+        repair = f"{repair} The go-live was planned for {when}, and the problem is still there."
+        if at >= due + LATE:
+            you = "Ask why it is not solved yet."
+    return replace(problem.advised(Advice(now, you)), other="", repair=repair)
+
+
+def _daily_note(problem: Problem, facts: Facts) -> Problem:
+    """With the note about its source's daily run or copy. Not when only the owner can act."""
+    if problem.resolved or not problem.daily or problem.waits:
+        return problem
+    for note in facts.notes:
+        if (note.source, note.about) == (problem.source, DAILY) and note.said >= problem.began:
+            return _with_note(problem, note, facts.at)
+    return problem
+
+
+def _note_about(documents: Sequence[MissingDocument], facts: Facts) -> NoteFact | None:
+    """The note about a law, or about the one document of it that is missing; else the one about
+    their cause."""
+
+    def about_it(note: NoteFact, document: MissingDocument) -> bool:
+        # One that was said before the failure is about an earlier one.
+        return note.about in (document.law, document.document) and note.said >= document.since
+
+    def about_cause(note: NoteFact, document: MissingDocument) -> bool:
+        # What fails after the repair went live is not solved by it.
+        before = note.due is None or document.since < note.due
+        return CAUSES.get(note.about) is document.why and before
+
+    for fits in (about_it, about_cause):
+        for note in facts.notes:
+            if all(
+                note.source == document.source and document.arrived is None and fits(note, document)
+                for document in documents
+            ):
+                return note
+    return None
+
+
 def _asked(documents: Iterable[MissingDocument]) -> bool:
     """Whether the next daily run is sure to ask for all of these. That is known only for one that
     we do not have (`_Next` in `collect`): a look-back leaves the others alone."""
     return all(document.asked and not document.held for document in documents)
 
 
-def _what_now(source: str, why: Why, lines: Sequence[Sequence[MissingDocument]]) -> Advice:
+def _what_now(why: Why, lines: Sequence[Sequence[MissingDocument]]) -> Advice:
     """What happens with documents that are missing for one reason. Of each law it is a list."""
     one = len(lines) == 1
-    if (planned := PLANNED.get((source, why))) is not None:
-        return Advice(f"{planned} Then the {'document comes' if one else 'documents come'} in.")
     if why.refused:
         now = "Nothing by itself. No repair is planned yet."
         return Advice(now, "Decide whether we repair our reader for this.")
@@ -1310,14 +1374,16 @@ def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
         if document.arrived is None or document.arrived > facts.since:
             law = document.law or document.document
             laws[document.source, document.arrived is None, law].append(document)
-    groups: defaultdict[tuple[str, bool, _Lack, Why, bool], list[list[MissingDocument]]] = (
+    groups: defaultdict[tuple[str, bool, _Lack, Why, bool, object], list[list[MissingDocument]]] = (
         defaultdict(list)
     )
     for (source, gone, _), documents in laws.items():
-        kind = _lack(documents), _cause(documents), _asked(documents)
+        note = _note_about(documents, facts)
+        said = None if note is None else (note.who, note.what, note.live)
+        kind = _lack(documents), _cause(documents), _asked(documents), said
         groups[source, gone, *kind].append(documents)
     found: list[Problem] = []
-    for (source, gone, lack, why, _), lines in groups.items():
+    for (source, gone, lack, why, _, _), lines in groups.items():
         every = [document for documents in lines for document in documents]
         rest = (f"And {len(lines) - LAWS:,} more.",) if len(lines) > LAWS else ()
         arrivals = [document.arrived for document in every if document.arrived]
@@ -1336,7 +1402,15 @@ def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
             daily=False,
             says={"published without documents": failed},
         )
-        found.append(problem.advised(_what_now(source, why, lines)) if gone else problem)
+        if gone:
+            then = f"Then the {'document comes' if len(lines) == 1 else 'documents come'} in."
+            note = _note_about(lines[0], facts)
+            problem = (
+                problem.advised(_what_now(why, lines))
+                if note is None
+                else _with_note(problem, note, facts.at, then)
+            )
+        found.append(problem)
     return found
 
 
@@ -1694,8 +1768,11 @@ def _about(alert: AlertFact, rule: str, sources: Iterable[SourceInfo], problem: 
             return False
         if rule == "portal closed":
             return portal in problem.hosts
-        if rule == "source stale" and not (problem.needs and problem.says.get(rule) == _ALWAYS):
-            return False  # it is for the owner, and about a run since which nothing was published
+        if rule == "source stale" and not (
+            (problem.needs or problem.repair) and problem.says.get(rule) == _ALWAYS
+        ):
+            # It is for the owner or has a note, and since its run nothing was published.
+            return False
     of_portal = {source.key for source in sources if portal in source.hosts}
     if problem.source is None or problem.source not in {alert.labels.get("source"), *of_portal}:
         return False
@@ -1799,7 +1876,7 @@ def _portal(portal: ClosedPortal, facts: Facts, names: dict[str, str]) -> Proble
         source=source,
         verdict=RunVerdict.BLOCKED,
         hosts=frozenset({portal.host}),
-    ).advised(Advice(_SHUT, _OPEN_IT, lawc("rates", "show", portal.host)))
+    ).advised(Advice(_SHUT, _OPEN_IT, lawc("rates", "show", portal.host), waits=True))
 
 
 def _not_read(at: datetime) -> Problem:
@@ -1841,6 +1918,7 @@ def problems(facts: Facts) -> list[Problem]:
         named = any(closed.host in p.hosts for p in found if not p.resolved)
         if not named and _of_portal(closed.host, facts.sources) is not None:
             found.append(_portal(closed, facts, names))
+    found = [_daily_note(problem, facts) for problem in found]
     # Only what is in this email can tell what an alert was about.
     found = [p for p in found if p.ended is None or (p.known or p.ended) > facts.since]
     about = [alert for fact in facts.alerts.found if (alert := _alert(fact, facts, found))]

@@ -58,9 +58,8 @@ Each open problem answers the same four questions, in the same order (`Problem` 
 **"What you do" decides what needs the owner,** for the headline, the board and the colour. So they cannot
 contradict each other, and a command is there only when there is something to do. The rules:
 
-- **A fault of ours that nobody works on needs the owner,** who decides whether it is repaired. The repairs that are
-  planned or going on are in `PLANNED` in `problems.py`. A test fails once such a fault is repaired, so its sentence is
-  taken out in the same change.
+- **A fault of ours that nobody works on needs the owner,** who decides whether it is repaired. A
+  [note](#23-who-repairs-it-and-when) says that somebody does.
 - **A daily run or copy that failed through the portal, or was cut off, needs nobody at first:** the next one tries
   again. A copy needs the owner from the second day, since what the portal changes in between is lost.
 - **A fault that is not clear needs the owner,** as the next run can fail in the same way.
@@ -88,7 +87,7 @@ Documents that are missing for another reason are another problem, as the other 
 
 | Why it is missing | Whose fault | What happens now |
 | --- | --- | --- |
-| The file is too large, marks a passage as removed, or cannot be read | our software | the planned repair, or "No repair is planned yet", which needs the owner |
+| The file is too large, marks a passage as removed, or cannot be read | our software | what the [note](#23-who-repairs-it-and-when) says, or "No repair is planned yet", which needs the owner |
 | The portal did not send the file, or listed the document once and not since | the portal | "The next daily run asks for it again", or "It comes in when the portal lists it again" |
 | Anything else | not clear yet | "The next daily run asks for it again", or it needs the owner |
 
@@ -100,6 +99,36 @@ too little or was started from a later day proves nothing. Nor is it known for a
 No UUID can be read anywhere in the email. An EU act without a number is called that, and its id is only in the
 address behind the link, which the plain text leaves out. A command that needs such ids has `ID` in their place,
 and the line says where they are. The names are made in `src/lawc/digest/names.py`.
+
+### 2.3 Who repairs it, and when
+
+No table shows who works on a repair. So a person or a session says it in a note (`repair_note`,
+`src/lawc/digest/notes.py`), and the email then reads:
+
+> What you do: Nothing. Session X works on the repair. Go-live planned: today, 13:00 CET.
+
+| Command | What it does |
+| --- | --- |
+| `lawc notes add <source> <about> --who NAME --what TEXT [--live TIME] [--dry-run]` | writes the note, in place of an older one about the same, and prints the problem in the words of the email. With `--dry-run` it only prints |
+| `lawc notes list` | every note, and whether the email shows it now |
+| `lawc notes remove <source> <about>` | takes a note away |
+
+On the server, put `docker compose -f compose.prod.yml exec worker` before it.
+
+- **What it is about** is one of these:
+  - the id or the public number of a law or document that is missing, such as `32005R0396`;
+  - `too_large` or `removed`: all that the source misses for that cause, also what fails later;
+  - `daily`: the source's daily run or copy.
+- **When it goes live** is a time with its zone (`2027-01-03T13:00+01:00`) or a day. Without one the email says "No
+  go-live is planned yet."
+- **A note that the email would not show is refused.** So is an unknown source, a document that is not missing (the
+  answer lists those that are), a time without a zone and a time that is over.
+- **When the time is over** and the problem is still there, the email says so. A day later the owner has to ask why.
+- **A note ends with its problem.** A new failure of the same document needs a new note. One about a cause stays until
+  somebody removes it, but says nothing of what fails after its go-live.
+- **A note never hides what only the owner can do:** a run that waits for a release, a closed portal, a pull request.
+
+Names and times are only in the database, never in the code.
 
 ## 3. The alerts, from Grafana
 
@@ -293,7 +322,7 @@ that it needs the owner. Grafana's part goes back as far as its history.
 
 - `uv run pytest tests/digest --no-cov -q` needs the local stack's Postgres (`make up`).
 - One test checks that every open problem has its four answers, and that only one with something to do has a command.
-- One test fails when a repair that the email promises is done (`STILL_TO_DO` in `test_digest_collect.py`).
+- `test_digest_notes.py` has the words of a note before, on and after its go-live, and each note that is refused.
 - One test lets each alert fire in thousands of made-up days and checks that it is never hidden.
 - One test gives every command to the parser of `lawc`, and compares their shapes with operations §2.
 - One test asks for a name and a link for every source that we collect: a new source needs them in `names.py`.

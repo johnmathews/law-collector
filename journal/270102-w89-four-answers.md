@@ -44,11 +44,23 @@ for one that we do not have, because a look-back leaves the others alone. An old
 
 ## Repairs that are promised
 
-Two sentences say which repair is planned or going on. Nothing in the tables ends such a sentence. So a test reads
-the same fault with the real reader and fails once it is repaired.
+The first change had two fixed sentences about repairs, and a test that failed once the fault was repaired. The same
+day the second change replaced them.
+
+## Who repairs it, and when
+
+The owner asked whether the email can name the session that builds a fix, and the time that it goes live. It can, with
+a note in the database (`lawc notes`, migration `0017`). The choices:
+
+- **Notes are in the database and not in the code.** A name or a time changes within hours, and the repository is
+  public.
+- **A note can have a time, a day or neither.** Often no hour is known.
+- **A note can be about a cause.** One repair is for every file that is too large, also for the next one.
+- **The command refuses a note that the email would not show,** and prints the email's own words. So a wrong id is
+  found when it is typed.
+- **A late repair comes back to the owner** a day after its planned go-live. Without that, a forgotten note would keep
+  a problem quiet for good.
 
 ## Still to do
 
-- The owner wants to see who works on a repair and when it goes live. That comes from the database, in a second
-  change, and replaces the two sentences.
 - The owner has not yet seen a real email in this layout.

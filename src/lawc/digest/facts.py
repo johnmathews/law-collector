@@ -6,7 +6,7 @@ same, and what came later is in the next one.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
@@ -206,6 +206,36 @@ class ClosedPortal:
     since: datetime
 
 
+DAILY = "daily"
+"""What a note is about when it is about a source's daily run or copy, not about a document."""
+
+CAUSES = {"too_large": Why.TOO_LARGE, "removed": Why.REMOVED}
+"""What a note can be about when one repair is for every document of a source that is missing for
+that reason, also for those that come later. A file that cannot be read has no single cause."""
+
+
+@dataclass(frozen=True, slots=True)
+class NoteFact:
+    """Who repairs a problem, and when that goes live (`lawc.digest.notes`)."""
+
+    source: str
+    about: str
+    """The id of a law or a document, one of `CAUSES`, or `DAILY`."""
+    who: str
+    what: str
+    """A sentence or more about the repair."""
+    said: datetime
+    live: datetime | date | None = None
+    """When it goes live: a time, a day without an hour, or not planned yet."""
+
+    @property
+    def due(self) -> datetime | None:
+        """The time after which it must be live: of a day, its end."""
+        if self.live is None or isinstance(self.live, datetime):
+            return self.live
+        return datetime.combine(self.live + timedelta(days=1), time(), AMSTERDAM)
+
+
 @dataclass(frozen=True, slots=True)
 class AlertFact:
     """One alert: a rule and its labels, with every time it fired in the period as one."""
@@ -251,5 +281,7 @@ class Facts:
     healer_enabled: bool = False
     batch_released: frozenset[str] = field(default_factory=frozenset)
     """The sources whose first batch the owner had released by then (`lawc batch release`)."""
+    notes: tuple[NoteFact, ...] = ()
+    """What was said by then about repairs (`lawc notes add`)."""
     last_sent: date | None = None
     """The day of the last email that was sent before this one, when one is known."""
