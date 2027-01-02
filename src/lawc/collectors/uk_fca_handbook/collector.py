@@ -1,18 +1,21 @@
-"""The FCA Handbook, the technical standards and the glossary, a whole copy every day.
+"""The FCA Handbook, the technical standards and the glossary, a copy every day.
 
 The API refuses a question about a past date, so a day without a copy is lost. This collector has
 no reader yet: a run keeps the answers (`lawc.runs.collect_only`). Two trees name the chapters, and
-one answer holds all below a chapter. docs/sources/uk-fca-handbook.md.
+one answer holds all below a chapter. The first copy asks for every chapter, and a later one for
+those that may have changed and a seventh of the others. docs/sources/uk-fca-handbook.md.
 """
 
+import hashlib
 import json
 import logging
 import re
 from collections import Counter
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from lawc.collectors.base import (
     CollectorError,
@@ -23,6 +26,7 @@ from lawc.collectors.base import (
     Route,
     SourceHttp,
 )
+from lawc.fetch.request import request_key
 
 if TYPE_CHECKING:
     from lawc.collectors.source_config import SourceConfig
@@ -40,6 +44,17 @@ ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 """The ids that the API takes, as its own page says."""
 CONTAINERS = frozenset({"blocks", "sourcebook"})
 """The nodes above the chapters."""
+
+SLICES = 7
+"""Days in which the slow pass reaches every chapter."""
+DATE_LAG = timedelta(days=7)
+"""How much older than our last answer a chapter's date may be, and the chapter is asked all the
+same: a date in a tree is the day of a change, and the change can be entered later."""
+
+NEVER = "without a text so far"
+DATED = "with a new date"
+AGAIN = "not there last time"
+TURN = "in the slow pass"
 
 NAMED = 3
 """How many chapters a reason names. The log names all."""
@@ -106,8 +121,8 @@ class FcaHandbookCollector(CollectorWithoutReader):
         return (Route(name=ROUTE, description="the FCA's Handbook API", hosts=(HOST,)),)
 
     async def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:
-        """Everything, whatever `since` is: whether the dates in a tree move with each change of a
-        rule is not known yet.
+        """The glossary, both trees, and of their chapters those that are due (`_due`). With a
+        `since` before the oldest date in the trees that is every one.
 
         A tree that is broken ends the run as failed, but only after all others were asked: what
         they name today cannot be had tomorrow. What else a copy can lack without a failed
@@ -115,6 +130,8 @@ class FcaHandbookCollector(CollectorWithoutReader):
         self.route(route)  # refuses an unknown route name
         yield self._ref(GLOSSARY, GLOSSARY)
         broken: list[str] = []
+        had, again = await self.http.last_answers(), await self.http.to_ask_again()
+        asked: Counter[str] = Counter()
         for tree in TREES:
             try:
                 answer = await self.http.post_json(self.config.endpoint(tree.endpoint), {})
@@ -128,16 +145,52 @@ class FcaHandbookCollector(CollectorWithoutReader):
                     f"{tree.name} names {len(chapters)} chapters, and at least {tree.fewest} are "
                     "expected"
                 )
-            for chapter_id in chapters:
-                yield self._ref(tree.chapters, chapter_id)
+            for chapter_id, dated in chapters.items():
+                last = had.get(self._key(tree, chapter_id))
+                if (why := self._due(chapter_id, dated, last, since, again)) is not None:
+                    asked[why] += 1
+                    yield self._ref(tree.chapters, chapter_id)
             if empty := [_name(node) for node in nodes if _has_a_gap(node)]:
                 broken.append(
                     f"{self.config.endpoint(tree.endpoint)}: nothing is listed under "
                     f"{', '.join(empty)}, and the tree does not mark it as deleted"
                 )
+        self.counted = {"chapters asked": dict(asked)}
+        log.info("chapters asked: %s", json.dumps(asked, sort_keys=True))
         self._note_what_is_missing()
         if broken:
             raise TreeError("; ".join(broken))
+
+    def _due(
+        self,
+        chapter_id: str,
+        dated: date | None,
+        last: datetime | None,
+        since: datetime,
+        again: Mapping[str, str],
+    ) -> str | None:
+        """Why a chapter is asked today, or None. `dated` is the newest date that the tree has for
+        it, and `last` is when a complete copy last had its text.
+
+        The tree's dates do not show every change, so the slow pass asks for the others in turn.
+        A chapter that missed its turn, as that day's copy was not complete, is asked the next
+        day. All goes by the day on which the copy began, never by the clock: a later reading has
+        to ask the same."""
+        began = self.http.copy_began
+        if last is None or began is None:
+            return NEVER
+        zone = ZoneInfo(self.config.schedule.timezone)
+        today, had_on, start = (at.astimezone(zone).date() for at in (began, last, since))
+        if dated is None or dated >= min(start, had_on - DATE_LAG):
+            return DATED
+        if chapter_id in again:
+            return AGAIN
+        missed = today - had_on > timedelta(days=SLICES)
+        return TURN if missed or slice_of(chapter_id) == today.toordinal() % SLICES else None
+
+    def _key(self, tree: Tree, chapter_id: str) -> str:
+        """What `last_answers` calls the question for a chapter."""
+        return request_key(self.config.endpoint(tree.chapters), _question(chapter_id))
 
     def _note_what_is_missing(self) -> None:
         if self._no_glossary:
@@ -160,12 +213,13 @@ class FcaHandbookCollector(CollectorWithoutReader):
         assert ref.url is not None  # noqa: S101 - `_ref` gives each one its endpoint
         whole = ref.native_id == GLOSSARY and ref.url == self.config.endpoint(GLOSSARY)
         # The metadata names the instruments behind each rule. It goes when the rule is replaced.
-        asked = {} if whole else {"chapter_id": ref.native_id, "is_metadata_required": True}
+        asked = {} if whole else _question(ref.native_id)
         name = GLOSSARY if whole else PROVISIONS
         answer = await self.http.post_json(ref.url, asked, usable=lambda had: _is_good(had, name))
         if answer.result.status in NOT_THERE:
             self._no_glossary |= whole
             self._not_there[ref.url] += 1
+            self.ask_again[ref.native_id] = ""
         snapshot = answer.snapshot(ref)
         _entries(snapshot.body, name)
         return snapshot
@@ -173,10 +227,11 @@ class FcaHandbookCollector(CollectorWithoutReader):
     def _ref(self, endpoint: str, native_id: str) -> DocRef:
         return DocRef(native_id=native_id, url=self.config.endpoint(endpoint), route=ROUTE)
 
-    def _chapters(self, nodes: list[Node]) -> list[str]:
-        """The ids of a tree's chapters, each once. One that cannot be asked is counted and named.
-        One that is marked as deleted is asked too: a 404 is an answer, and a gap is for good."""
-        found: dict[str, None] = {}
+    def _chapters(self, nodes: list[Node]) -> dict[str, date | None]:
+        """The ids of a tree's chapters, each once, with the newest date in or below it. One that
+        cannot be asked is counted and named. One that is marked as deleted is asked too: a 404 is
+        an answer, and a gap is for good."""
+        found: dict[str, date | None] = {}
         for node in nodes:
             if node.get("type") != "chapter":
                 continue
@@ -188,7 +243,7 @@ class FcaHandbookCollector(CollectorWithoutReader):
             elif chapter_id in found:
                 reason = TWICE
             else:
-                found[chapter_id] = None
+                found[chapter_id] = _newest(node)
                 continue
             self._skipped[reason] += 1
             if reason != TWICE:
@@ -197,7 +252,28 @@ class FcaHandbookCollector(CollectorWithoutReader):
         if not found:
             msg = "it names no chapter that can be asked"
             raise TreeError(msg)
-        return list(found)
+        return found
+
+
+def slice_of(chapter_id: str) -> int:
+    """The day in the slow pass on which a chapter has its turn: the same in every process, which
+    Python's own `hash` is not."""
+    return int.from_bytes(hashlib.sha256(chapter_id.encode()).digest()[:8]) % SLICES
+
+
+def _question(chapter_id: str) -> dict[str, Any]:
+    return {"chapter_id": chapter_id, "is_metadata_required": True}
+
+
+def _newest(node: Node) -> date | None:
+    """The newest date of a node and all below it, or None when no date can be read."""
+    dates = []
+    for each in (node, *_walk(node["parts"])):
+        try:
+            dates.append(date.fromisoformat(str(each.get("lastmodifieddate"))[:10]))
+        except ValueError:
+            continue
+    return max(dates, default=None)
 
 
 def _entries(body: bytes, name: str) -> list[Any]:
