@@ -563,7 +563,9 @@ async def test_a_document_with_an_undecided_mark_fails_alone_and_is_told(
         run_env.session_factory, [enabled], Alerts(), at - timedelta(days=1), at
     )
     assert [(m.document, m.why) for m in facts.missing] == [("M@2026-01-01", Why.UNREADABLE)]
-    assert "could not be read. It will not come until" in text_of(build(facts))
+    assert "Our software. The portal sent the file, and our reader cannot read it." in text_of(
+        build(facts)
+    )
 
 
 async def test_many_undecided_marks_keep_the_run_back_as_unreadable_files(

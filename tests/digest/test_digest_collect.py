@@ -3,10 +3,12 @@
 import io
 import shlex
 import zipfile
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from xml.etree.ElementTree import Element
 
 import pytest
 from sqlalchemy import func, select
@@ -15,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lawc import cli
 from lawc.collectors.base import CollectsNamedWorks, ParseError
 from lawc.collectors.eu_cellar import _xml, formex, xhtml
+from lawc.collectors.nl_op import stop
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     ChangeEvent,
@@ -47,7 +50,7 @@ from lawc.digest.collect import (
 )
 from lawc.digest.commands import lawc
 from lawc.digest.facts import SOME, Alerts, Facts, Why
-from lawc.digest.problems import problems
+from lawc.digest.problems import PLANNED, problems
 from lawc.digest.view import build
 from lawc.fetch.fetcher import _spool_errors
 from lawc.pipeline.publish import release_run
@@ -438,8 +441,10 @@ async def test_corrections_are_released_in_the_order_of_the_email(
         )
     email = build(await _read(sessions, source))
     (item,) = (item for item in email.needs if "correction" in item.title)
-    assert item.text.startswith(
-        "Run 1 changes 600 documents, run 2 changes 500 documents and run 3"
+    assert item.wrong[:3] == (
+        "3 corrections wait:",
+        "Run 1 changes 600 documents.",
+        "Run 2 changes 500 documents.",
     )
     released = [await release_run(sessions, int(command.split()[-1])) for command in item.commands]
     assert [outcome.verdict for outcome in released] == [RunVerdict.PUBLISHABLE] * 3
@@ -618,6 +623,7 @@ async def test_a_missing_version_is_told_with_its_law_and_what_we_have_of_it(
     assert found.keys() == set(languages)
     for item in found.values():
         assert (item.law, item.version, item.why) == (LAW, date(2027, 1, 29), Why.TOO_LARGE)
+        assert item.size == (78_450_389, 33_554_432)
         assert item.named is not None and item.named.name == "en 2008"
         assert item.have == (
             ("de", date(2027, 3, 1)),
@@ -682,6 +688,35 @@ def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
         with pytest.raises(ParseError) as error:
             read()
         assert _why("parse", f"ParseError: {error.value}") is Why.TOO_LARGE
+
+
+def _a_removed_passage() -> None:
+    stop._renamed(Element("Lid", wijzigactie="verwijder"), "stcrt-1")
+
+
+def _the_act_of_78_mb() -> None:
+    size = 78_450_389
+    if size > formex.MAX_MEMBER_SIZE:
+        msg = f"X.xml unpacks to {size} bytes, more than {formex.MAX_MEMBER_SIZE}"
+        raise ParseError(msg)
+
+
+STILL_TO_DO = {
+    ("nl_op", Why.REMOVED): _a_removed_passage,
+    ("eu_cellar", Why.TOO_LARGE): _the_act_of_78_mb,
+}
+
+
+@pytest.mark.parametrize(("planned", "read"), STILL_TO_DO.items())
+def test_a_planned_repair_is_still_to_do(
+    planned: tuple[str, Why], read: Callable[[], None]
+) -> None:
+    """Is this red after a repair? Then the email still promises it: take its sentence out of
+    `PLANNED`, and its line out of `STILL_TO_DO`."""
+    assert STILL_TO_DO.keys() == PLANNED.keys()
+    with pytest.raises(ParseError) as error:
+        read()
+    assert _why("parse", f"ParseError: {error.value}") is planned[1]
 
 
 FULL_DISK = "no temporary file for the response body: [Errno 28] No space left on device"

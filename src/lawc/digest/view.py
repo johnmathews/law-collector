@@ -4,7 +4,7 @@ The HTML and the text are both made from the one `Email`, so they cannot differ 
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
@@ -49,17 +49,24 @@ class Entry:
 
 @dataclass(frozen=True, slots=True)
 class Item:
-    """One problem, in words."""
+    """One problem, in words: four answers while it is open, and how it was solved after that."""
 
     title: str
-    status: str
-    red: bool
     when: str
-    text: str
-    commands: tuple[str, ...]
+    wrong: tuple[str, ...]
+    """A sentence, which can be empty, and the parts of it."""
+    fault: str
+    because: str
+    now: str
+    you: str
+    red: bool
+    """The owner has to act."""
+    solved: str = ""
+    """How it was solved. Empty while it is open."""
+    commands: tuple[str, ...] = ()
     """What to type or to open, each to be copied on its own."""
     entries: tuple[Entry, ...] = ()
-    """The documents it is about, before `text`."""
+    """The documents it is about, after the sentence of `wrong`."""
     other_text: str = ""
     others: tuple[str, ...] = ()
     """The same for when nobody needs the work."""
@@ -77,6 +84,8 @@ class Email:
     board: tuple[Line, ...]
     needs: tuple[Item, ...]
     others: tuple[Item, ...]
+    """The rest that is open."""
+    solved: tuple[Item, ...] = ()
 
     @property
     def where(self) -> str:
@@ -86,7 +95,7 @@ class Email:
 
     @property
     def others_title(self) -> str:
-        return "Also" if self.needs else "Problems"
+        return "Also open" if self.needs else "Open problems"
 
 
 def clock(moment: datetime, at: datetime) -> str:
@@ -119,27 +128,36 @@ def _when(problem: Problem, at: datetime) -> str:
     )
 
 
-def _item(problem: Problem, at: datetime, *, below: bool = False) -> Item:
-    # At the top the heading says that it needs the owner. Below, colour alone would.
-    low = below and problem.needs
-    status = "Unresolved, needs you" if low else "Unresolved"
-    if problem.resolved:
-        status = "Closed by you" if problem.closed else "Resolved"
+NOTHING = "Nothing."
+
+
+def _entry_text(text: str, kind: str) -> str:
+    """What follows the name of a document: what it is, and what we say of it."""
+    said = f", {kind}" if kind else ""
+    return f"{said}: {text}" if text else f"{said}."
+
+
+def _item(problem: Problem, at: datetime) -> Item:
+    open_ = not problem.resolved
     return Item(
         title=without_ids(f"{problem.name}: {problem.what}"),
-        status=status,
-        red=problem.needs,
         when=_when(problem, at),
-        text=without_ids(problem.text),
-        commands=tuple(problem.command.splitlines()),
-        other_text=problem.other_text if problem.other else "",
-        others=tuple(problem.other.splitlines()),
+        wrong=tuple(without_ids(part) for part in problem.wrong),
+        fault=problem.fault.value,
+        because=without_ids(problem.because),
+        now=without_ids(problem.now) if open_ else "",
+        you=(without_ids(problem.you) or NOTHING) if open_ else "",
+        red=problem.needs,
+        solved="" if open_ else without_ids(problem.solved),
+        commands=tuple(problem.command.splitlines()) if problem.needs else (),
+        other_text=problem.other_text if problem.needs and problem.other else "",
+        others=tuple(problem.other.splitlines()) if problem.needs else (),
         entries=tuple(
             Entry(
                 about.named.name,
                 about.named.url,
                 about.named.shown,
-                f", {about.named.about}: {about.text}" if about.named.about else f": {about.text}",
+                _entry_text(about.text, about.named.about),
             )
             for about in problem.about
         ),
@@ -150,8 +168,12 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _needing(count: int) -> str:
-    return "1 thing needs you" if count == 1 else f"{count} things need you"
+def _counted(open_: int, needs: int) -> str:
+    """How many problems are open, and how many of them need the owner."""
+    if needs == open_ == 1:
+        return "1 problem needs you"
+    said = "1 problem open" if open_ == 1 else f"{open_} problems open"
+    return f"{said}, {needs} need{'s' if needs == 1 else ''} you" if needs else said
 
 
 def _red(found: Sequence[Problem], at: datetime) -> str:
@@ -182,10 +204,19 @@ def _copied(source: SourceInfo, facts: Facts, still: str, *, wrong: bool) -> Lin
 
 
 def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
-    """A source: what became of its daily run, and what needs the owner. When today's run was
-    published the line says so and counts the rest, which is told in full below the board."""
+    """A source: what became of its daily run, and how many problems are open, which are told in
+    full below the board. What needs the owner is red."""
     about = [problem for problem in found if problem.source == source.key]
+    line = _line(source, facts, about)
+    open_ = sum(not problem.resolved for problem in about)
+    if line.state is State.ACT or not open_:
+        return line
+    return replace(line, text=f"{line.text}. {_counted(open_, 0)}")
+
+
+def _line(source: SourceInfo, facts: Facts, about: Sequence[Problem]) -> Line:
     acting = [problem for problem in about if problem.needs]
+    open_ = sum(not problem.resolved for problem in about)
     going = [run for run in facts.going_on if run.source == source.key]
     now = [run for run in going if run.kind is not RunKind.BACKFILL]
     still = f"still going since {clock(now[-1].started, facts.at)}" if now else ""
@@ -213,7 +244,7 @@ def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
     if last is not None and last > recent and not wrong:
         published = f"Published {clock(last, facts.at)}{f', next run {still}' if now else ''}"
         if acting:
-            return Line(State.ACT, source.name, f"{published}. {_needing(len(acting))}")
+            return Line(State.ACT, source.name, f"{published}. {_counted(open_, len(acting))}")
         return Line(State.OK, source.name, published)
     if acting:
         return Line(State.ACT, source.name, _red(acting, facts.at))
@@ -242,10 +273,15 @@ def _server(facts: Facts, found: Iterable[Problem]) -> Line:
     return Line(State.OK, SERVER, "No alerts now" if ended else "No alerts")
 
 
-def _title(needs: int, gap: str | None) -> str:
+def _title(found: Sequence[Problem], gap: str | None) -> str:
+    """The answer to the two questions that the email is opened for: is something wrong, and must
+    the owner do something? Never only the second."""
+    open_, needs = sum(not p.resolved for p in found), sum(p.needs for p in found)
     if needs:
-        return _needing(needs)
-    return "Nothing needs you" if gap is None else "Could not check everything"
+        return _counted(open_, needs)
+    if gap is not None:
+        return f"Could not check everything{f', {_counted(open_, 0)}' if open_ else ''}"
+    return f"{_counted(open_, 0)}, nothing for you to do" if open_ else "No open problems"
 
 
 def _covers(since: datetime, at: datetime) -> str:
@@ -281,7 +317,7 @@ def build(facts: Facts) -> Email:
     top = needing[:MOST_NEEDS]
     lines = [_source(source, facts, found) for source in facts.sources if source.enabled]
     lines.append(_server(facts, found))
-    title = _title(len(needing), facts.alerts.gap)
+    title = _title(found, facts.alerts.gap)
     at, since = facts.at.astimezone(AMSTERDAM), facts.since.astimezone(AMSTERDAM)
     order = list(State)
     return Email(
@@ -291,5 +327,6 @@ def build(facts: Facts) -> Email:
         note=_note(facts),
         board=tuple(sorted(lines, key=lambda line: order.index(line.state))),
         needs=tuple(_item(problem, at) for problem in top),
-        others=tuple(_item(problem, at, below=True) for problem in found if problem not in top),
+        others=tuple(_item(p, at) for p in found if p not in top and not p.resolved),
+        solved=tuple(_item(problem, at) for problem in found if problem.resolved),
     )

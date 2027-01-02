@@ -132,6 +132,7 @@ async def _run_rows(
             Run.finished_at,
             Run.failed_count,
             Run.parsed_count,
+            Run.discovered_count,
             Run.stats.has_key(CORRECTS).label("corrects"),
             Run.stats[REPARSE_OF].as_integer().label("rereads"),
             func.coalesce(Run.stats["reparse"].has_key("from_staged"), False).label("whole"),
@@ -219,6 +220,7 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         rereads=row.rereads,
         whole=row.whole,
         documents=row.parsed_count,
+        listed=row.discovered_count,
         since=datetime.fromisoformat(row.since) if row.since and row.kind in DAILY else None,
         late=row.late,
         closed=closed,
@@ -525,6 +527,11 @@ _OVER_A_LIMIT = re.compile(r"(?<!\)), more than \d|unpacks to more than \d")
 does not: the limits change. A file that only unpacks to many times its size ("... bytes), more
 than 200") is refused for another reason."""
 
+_SIZES = re.compile(r"unpacks to (\d+) bytes, more than (\d+)\b")
+"""The same reason where it has both sizes."""
+_REMOVED = re.compile(r"wijzigactie='verwijder'")
+"""How the reader of Dutch publications words a passage that is marked as removed."""
+
 
 _NO_ANSWER = re.compile(r"fetch \w+ for https?://(?!.*no temporary file for the response body)")
 """How the fetch layer words an answer that is no document. Another reason of a failed download is
@@ -540,7 +547,9 @@ def _why(stage: object, reason: str = "") -> Why:
     if stage == TOO_LARGE or too_large(reason):
         return Why.TOO_LARGE
     if stage in REFUSALS:
-        return Why.TOO_LARGE if _OVER_A_LIMIT.search(reason) else Why.UNREADABLE
+        if _OVER_A_LIMIT.search(reason):
+            return Why.TOO_LARGE
+        return Why.REMOVED if _REMOVED.search(reason) else Why.UNREADABLE
     if stage == WEB_PAGE or (stage == "fetch" and _NO_ANSWER.match(reason)):
         return Why.NOT_DELIVERED
     return Why.UNKNOWN
@@ -565,6 +574,7 @@ class _Lost:
     """Its download failed, in a way that another try can mend."""
     late: bool = False
     """The look-back tried it, so it changed before the days that the run read."""
+    size: tuple[int, int] | None = None
 
 
 def _not_collected(stats: Row[*tuple[Any, ...]]) -> dict[str, _Lost]:
@@ -581,9 +591,11 @@ def _not_collected(stats: Row[*tuple[Any, ...]]) -> dict[str, _Lost]:
                 failed.get("stage"),
             )
             if document:
-                why = _why(stage, str(failed.get("reason") or ""))
+                reason = str(failed.get("reason") or "")
+                why, sizes = _why(stage, reason), _SIZES.search(reason)
                 download = stage in _ASKED_AGAIN and not why.refused
-                found[str(document)] = _Lost(why, download, late)
+                size = (int(sizes[1]), int(sizes[2])) if sizes else None
+                found[str(document)] = _Lost(why, download, late, size)
     return found
 
 
@@ -687,6 +699,7 @@ class _Failure:
     """The download failed, in a way that another try can mend."""
     listed: datetime | None = None
     """It changed after this moment, since the run listed what did. None: not known."""
+    size: tuple[int, int] | None = None
 
 
 def _state(
@@ -970,6 +983,7 @@ async def _missing(
                 lost.why,
                 lost.download,
                 None if lost.late else run.since,
+                lost.size,
             )
             failed[run.source][document].append(failure)
     found: list[MissingDocument] = []
@@ -980,6 +994,7 @@ async def _missing(
             replace(
                 _state(source, document, failures, held.get(document), at),
                 asked=following.asks(document, failures),
+                size=failures[-1].size,
             )
             for document, failures in documents.items()
         )

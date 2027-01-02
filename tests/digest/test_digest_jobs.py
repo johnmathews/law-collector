@@ -126,7 +126,7 @@ async def test_the_email_of_a_day_is_sent_once(app: App, mail: Mail) -> None:
     assert _count("sent") == sent + 1
     assert datetime.now(UTC).timestamp() - LAST_SENT._value.get() < 60
     subject = json.loads(mail.sent[0].content)["subject"]
-    assert subject == "[Constanto] Tue 29 Dec: Nothing needs you"
+    assert subject == "[Constanto] Tue 29 Dec: No open problems"
     await _look(app, LOOK + 86_400)
     assert len(mail.sent) == 2
 

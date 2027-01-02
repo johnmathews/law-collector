@@ -1,6 +1,6 @@
 # The daily email
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([its tests](../tests/digest/), against Postgres 17; the first scheduled email, sent on 2027-01-01 at 11:01 CET, and the same email made again from the home server's own rows). **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([its tests](../tests/digest/), against Postgres 17. The layout of 2027-01-02 was looked at on a sample made by hand, at two widths, and no email with it was sent yet). **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -11,28 +11,61 @@
 ## 1. In one paragraph
 
 Every day at 11:00 in Amsterdam the worker sends the owner one email about the time since the last one: every
-problem with a run, a document, an incident or an alert, once, as resolved or unresolved. A problem that is
-still open stays in until it is resolved. What needs the owner comes first. When nothing does, the subject
-says so: `[Constanto] Tue 29 Dec: Nothing needs you`. The alerts of
+problem with a run, a document, an incident or an alert, once. A problem that is still open stays in until it is
+solved, and says what is wrong, whose fault it is, what happens now and what the owner does. The subject counts
+them: `[Constanto] Tue 29 Dec: 3 problems open, nothing for you to do`. The alerts of
 [health §8](health.md#8-grafana-dashboard-and-alert-rules) still go to the phone at once.
 
 ## 2. What it looks like
 
-The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
+The owner picked the board from two mockups on 2026-12-31, and the headline and the four answers on 2027-01-02.
+From top to bottom:
 
-1. **The answer:** "Nothing needs you", "2 things need you", or "Could not check everything". Above it is the
-   period, with its time zone, and which days had no email.
+1. **The headline,** which is the subject too. It always says how many problems are open, so it never reads as if
+   there were none:
+
+   | The headline | When |
+   | --- | --- |
+   | "No open problems" | none is open |
+   | "3 problems open, nothing for you to do" | some are open, and none needs the owner |
+   | "2 problems open, 1 needs you", "1 problem needs you" | the owner has to act |
+   | "Could not check everything" | Grafana gave no good answer, and nothing known needs the owner |
+
+   Above it is the period, with its time zone, and which days had no email.
 2. **A board** with a line for each source and one for the server. Green is good, grey is waiting or not
-   daily yet, red needs the owner. Red lines are last. When today's run of a source was published, its red line
-   says that too: "Published 07:47. 1 thing needs you". Else it names the oldest problem. A source that only keeps
-   daily copies reads "Copied, not published (06:36)", and its red line names the oldest problem.
-3. **Needs you:** at most three problems, each with what to do: a command or a link. The commands are typed on
+   daily yet, red needs the owner. Red lines are last. A line says what became of today's run and how many
+   problems are open: "Published 07:47. 1 problem open". When the run was not published, a red line names the
+   oldest problem. A source that only keeps daily copies reads "Copied, not published (06:36)".
+3. **For you to do:** at most three problems, each with a command or a link. The commands are typed on
    the server, in the app's folder, and are whole: short ones run in the worker, and long collections in a
    container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). That container has no
    name, so a second try works too. They are made in `src/lawc/digest/commands.py`. Where the work may not be
-   needed, a second command closes the run: "If nobody needs it:". Any others are in the list
-   below, as "Unresolved, needs you".
-4. **Problems** (or "Also"): the rest, open ones first.
+   needed, a second command closes the run: "If nobody needs it:". Any others are in the next list, in red.
+4. **Open problems** (or "Also open"): the rest that is open.
+5. **Solved:** what ended since the last email, with what was wrong and how it was solved.
+
+### 2.1 The four answers
+
+Each open problem answers the same four questions, in the same order (`Problem` in `problems.py`):
+
+| Question | The answer |
+| --- | --- |
+| What is wrong | One sentence. Its parts are a list: "102 of 2,337 documents are missing:" and then why, per number. A document is counted once |
+| Whose fault | "Our software.", "The home server.", "The portal.", "Nobody." or "Not clear yet.", and the reason in a sentence. It names a side only when the tables show it |
+| What happens now | What comes by itself, or "Nothing by itself" |
+| What you do | "Nothing.", or what to do, with its command |
+
+**"What you do" decides what needs the owner,** for the headline, the board and the colour. So they cannot
+contradict each other, and a command is there only when there is something to do. The rules:
+
+- **A fault of ours that nobody works on needs the owner,** who decides whether it is repaired. The repairs that are
+  planned or going on are in `PLANNED` in `problems.py`. A test fails once such a fault is repaired, so its sentence is
+  taken out in the same change.
+- **A daily run or copy that failed through the portal, or was cut off, needs nobody at first:** the next one tries
+  again. A copy needs the owner from the second day, since what the portal changes in between is lost.
+- **A fault that is not clear needs the owner,** as the next run can fail in the same way.
+
+### 2.2 The plain text, and the names of documents
 
 The email has a plain text copy that says the same. It loads nothing from anywhere.
 
@@ -41,10 +74,9 @@ The email has a plain text copy that says the same. It loads nothing from anywhe
 own. A law is one line, however many versions and languages of it are missing. The line says:
 
 - which version, and in how many languages, when the day of each is known;
-- why we do not have it: too large for our reader, could not be read, not delivered by the portal, listed once and
-  not since, or "could not be collected" for a fault of ours and for a reason that is not known;
-- whether it can still come (below), when that is certain;
 - "The newest version that we have is of ...", when that is the same day in every language.
+
+Documents that are missing for another reason are another problem, as the other answers differ.
 
 **A sentence is there only when it is true for all documents on the line.** Otherwise the line is shorter.
 
@@ -54,16 +86,16 @@ own. A law is one line, however many versions and languages of it are missing. T
 | "1 document missing" | We have no older version, or do not know which of the two is newer |
 | "1 document may have changed" | We have the document itself, and could not download or read it again. Each run lists the last two days once more, so this says nothing about its text |
 
-| What happened to a document that we do not have | What the line says |
-| --- | --- |
-| The file came and we refused it | "It will not come until the portal changes it or our reader can take it" |
-| The download failed, and the next daily run is sure to ask for it | "We ask for it again" |
-| Anything else | nothing |
+| Why it is missing | Whose fault | What happens now |
+| --- | --- | --- |
+| The file is too large, marks a passage as removed, or cannot be read | our software | the planned repair, or "No repair is planned yet", which needs the owner |
+| The portal did not send the file, or listed the document once and not since | the portal | "The next daily run asks for it again", or "It comes in when the portal lists it again" |
+| Anything else | not clear yet | "The next daily run asks for it again", or it needs the owner |
 
-The second needs proof (`_Next` in `collect.py`). Either it failed for the first time in the last run, and the next
-one starts from before that. Or it changed on a day that the next look-back reads (14 days, for the EU only), the
-last look-back was complete, and no run refused it. A run that took another route, got too little or was started
-from a later day proves nothing.
+"The next daily run asks for it again" needs proof (`_Next` in `collect.py`). Either it failed for the first time in
+the last run, and the next one starts from before that. Or it changed on a day that the next look-back reads (14
+days, for the EU only), the last look-back was complete, and no run refused it. A run that took another route, got
+too little or was started from a later day proves nothing. Nor is it known for a document that we have.
 
 No UUID can be read anywhere in the email. An EU act without a number is called that, and its id is only in the
 address behind the link, which the plain text leaves out. A command that needs such ids has `ID` in their place,
@@ -82,8 +114,8 @@ when:
 - its answer has another shape, is over 8 MB, or was cut off;
 - it has none of our rules, or it could not check one of them (Prometheus is away).
 
-**An alert that fires now always has a line that is not resolved.** An alert about something that is already in
-the email, such as "run held for review", adds no second line. But it never joins a line that says Resolved, nor
+**An alert that fires now always has a line that is open.** An alert about something that is already in
+the email, such as "run held for review", adds no second line. But it never joins a line under Solved, nor
 one about something else (`_about` in `problems.py`): then it has a line of its own. So the same thing can be
 there twice for a while, for example when a run was released minutes ago.
 
@@ -93,8 +125,8 @@ figure that the worker gives to Prometheus (`open_text_figures` in `source_metri
 
 | The figure | The alert | The email says |
 | --- | --- | --- |
-| 0 | still fires | Resolved |
-| above 0 | does not fire yet | Unresolved, since the time of the email |
+| 0 | still fires | under Solved |
+| above 0 | does not fire yet | that it is open, since the time of the email |
 | above 0 | not known: Grafana did not answer | that alerts are missing, as always |
 | cannot be read | any | what the alert says; the worker's log has the error |
 
@@ -115,17 +147,17 @@ when it tells that one too.
 
 | Problem | Resolved when | Needs the owner |
 | --- | --- | --- |
-| Any run below that was not published | also when the owner closes it: "Closed by you", with the reason, in the next email only. A second reading of its files that is still open keeps a line of its own | no |
+| Any run below that was not published | also when the owner closes it: "You closed it", with the reason, in the next email only. A second reading of its files that is still open keeps a line of its own | no |
 | A held run | it is released, or a later run published the same days | yes |
-| A rejected or failed daily run, or run by hand | a later one is published | yes, unless another daily run is going on |
+| A rejected or failed daily run, or run by hand | a later one is published | when the fault is ours or not clear. Not while another daily run is going on |
 | A daily run that was cancelled | one was published that day or later | no |
 | A one-time collection (a backfill) that was refused, rejected or cut off | a later one that did the same work is published, or all its files are read again (`lawc reparse --all`) and published | yes |
 | A second reading of stored files (`lawc reparse --run`) that was not published | the run that it reads is resolved: both are one line. When that run was published itself: a later second reading of it is published | yes |
 | A correction that was held or rejected | it is released | yes |
 | A portal that refused a daily run | a later daily run is published | while the portal is closed |
 | A daily run that did not start within 30 minutes | a later one is published, or its copy is complete | yes |
-| A daily copy of a source that only keeps copies: not complete (with the first three documents that failed, each by its name and, where the address of its page is known, a link), failed, cut off or cancelled | a later copy is complete, or a later daily run is published | yes, unless another daily run is going on or the source is not collected daily |
-| A document, or a newer version of one, that a published run could not collect | we have it: downloaded after it failed, or its file read again. A correction reads the version we had, so it does not count | no |
+| A daily copy of a source that only keeps copies: not complete (with the first three documents that failed, each by its name and, where the address of its page is known, a link), failed, cut off or cancelled | a later copy is complete, or a later daily run is published | when the fault is ours or not clear, or from the second day. Not while another daily run is going on, nor when the source is not collected daily |
+| A document, or a newer version of one, that a published run could not collect | we have it: downloaded after it failed, or its file read again. A correction reads the version we had, so it does not count | when the fault is ours and no repair is planned, or is not clear |
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
 
@@ -160,10 +192,11 @@ when it tells that one too.
   its own, as a first copy can take days. A run that fails on a day that has its copy already has no line. Reading a copy
   later is a one-time collection, and `lawc read-copies` does it again. One that read a part of a copy is done by a later
   reading of at least that part.
-- **A source that is not collected daily** never needs the owner for a daily run that failed.
+- **A source that is not collected daily** never needs the owner for a daily run or a copy that failed: it is
+  still being set up, and the email says so.
 - **A source that is switched off** has its open runs in the email of the next day only, also one that is held.
-- **Every missing document stays in** until it arrives. Those of a source are one problem, with a line for each of
-  ten laws and the number of the others. Laws of which we have an older version are a problem of their own,
+- **Every missing document stays in** until it arrives. Those of a source that are missing for one reason are one
+  problem, with a line for each of ten laws and the number of the others. Laws of which we have an older version are a problem of their own,
   and so are those that we have and could not get again. There is no limit in days.
 - **What a backfill could not collect is not in the email.** It reads years at once. The API says for each law
   which versions are missing ([data model](data-model.md)).
@@ -259,7 +292,8 @@ that it needs the owner. Grafana's part goes back as far as its history.
 ## 9. Verification
 
 - `uv run pytest tests/digest --no-cov -q` needs the local stack's Postgres (`make up`).
-- One test checks that everything that needs the owner says what to do.
+- One test checks that every open problem has its four answers, and that only one with something to do has a command.
+- One test fails when a repair that the email promises is done (`STILL_TO_DO` in `test_digest_collect.py`).
 - One test lets each alert fire in thousands of made-up days and checks that it is never hidden.
 - One test gives every command to the parser of `lawc`, and compares their shapes with operations §2.
 - One test asks for a name and a link for every source that we collect: a new source needs them in `names.py`.

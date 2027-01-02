@@ -736,10 +736,16 @@ async def test_the_daily_email_reads_the_row_of_a_real_run(
         "TODAY": (Why.NOT_DELIVERED, True),
     }
     said = text(build(facts))
-    assert "3 documents missing" in said
-    assert "TODAY: was not delivered by the portal. We ask for it again.\n" in said
-    assert "LOST: was not delivered by the portal.\n" in said
-    assert "REFUSED: could not be read. It will not come until" in said
+    assert "3 problems open, 1 needs you" in said
+    told = {
+        name: next(part for part in said.split("\n\n") if f"- {name}." in part)
+        for name in ("TODAY", "LOST", "REFUSED")
+    }
+    for name in ("TODAY", "LOST"):
+        assert "Whose fault: The portal. It did not send the file." in told[name]
+    assert "The next daily run asks for it again." in told["TODAY"]
+    assert "It comes in when the portal lists it again." in told["LOST"]
+    assert "Whose fault: Our software." in told["REFUSED"]
 
 
 # --- the verdict --------------------------------------------------------------------------- #

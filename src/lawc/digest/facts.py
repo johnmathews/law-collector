@@ -106,6 +106,8 @@ class RunFact:
     """What a backfill collected, in a few words: its route, and its days or its number of works."""
     documents: int = 0
     """How many documents it read."""
+    listed: int = 0
+    """How many documents the portal listed for it."""
     copy: CopyFact | None = None
     """For a run that only keeps copies. It has no verdict for good, and nothing to publish."""
     reads_copy: bool = False
@@ -152,6 +154,7 @@ class Why(StrEnum):
     """Why a document was not collected."""
 
     TOO_LARGE = "too large"  # over a limit of ours
+    REMOVED = "removed passage"  # the file marks text as removed, which our reader cannot show
     UNREADABLE = "unreadable"  # the file came, and our reader did not take it
     NOT_DELIVERED = "not delivered"  # the portal gave no file, or a page for people
     NOT_LISTED = "not listed"  # an unpublished run listed it, and no run after it did
@@ -161,7 +164,7 @@ class Why(StrEnum):
     def refused(self) -> bool:
         """The file came and was not taken. It will not come until the portal changes the file, or
         what it says about it, or our reader changes (`lawc.runs.failures.Failure.refused`)."""
-        return self in (Why.TOO_LARGE, Why.UNREADABLE)
+        return self in (Why.TOO_LARGE, Why.REMOVED, Why.UNREADABLE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +194,8 @@ class MissingDocument:
     """The start of the newest version that we have of the law, per language."""
     asked: bool = False
     """The next daily run is sure to ask the portal for it again. False also when not known."""
+    size: tuple[int, int] | None = None
+    """For one that is too large, when the run says it: its bytes, and how many our reader takes."""
 
 
 @dataclass(frozen=True, slots=True)
