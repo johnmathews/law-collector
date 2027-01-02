@@ -116,7 +116,8 @@ What follows from the first rule:
 - more than 20 documents of a type, and more than half of it, have no text. `hmrc_manual` and `manual` are not judged: their text is in their sections;
 - more than 20 documents or attachments cannot be asked: the address is missing or wrong, the attachment is of an unknown type, or a
   consultation, statutory guidance, regulation, detailed guide or `manual_section` has no list of attachments. On 1 January 2027 all
-  looked at had one, 22 of 30 detailed guides an empty one;
+  looked at had one, 22 of 30 detailed guides an empty one. An attachment without a type is a file when its format is not a web page:
+  CMA cases of 2015 name their PDF files so, and three of them had 26 in the first copy;
 - a copy that asked every document has fewer than 2,000 attachments that are pages (`html_publication`);
 - the files have a gap (§5).
 
