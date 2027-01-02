@@ -531,8 +531,9 @@ than 200") is refused for another reason."""
 
 _SIZES = re.compile(r"unpacks to (\d+) bytes, more than (\d+)\b")
 """The same reason where it has both sizes."""
-_REMOVED = re.compile(r"wijzigactie='verwijder'")
-"""How the reader of Dutch publications words a passage that is marked as removed."""
+_REMOVED = re.compile(r"(renvooi text \(<\w+>\)|<\w+ wijzigactie='\w+'>) is not read yet")
+"""How the reader of Dutch publications worded a change that a file shows in place, until it could
+read those (W87). Runs of before have these reasons."""
 
 
 _NO_ANSWER = re.compile(r"fetch \w+ for https?://(?!.*no temporary file for the response body)")

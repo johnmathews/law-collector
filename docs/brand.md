@@ -1,6 +1,6 @@
 # Brand and design system
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the gate, the name test and the addresses; the renders and axe are of 2026-12-31](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the gate, the name test and the addresses; the renders and axe are of 2026-12-31](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -152,6 +152,9 @@ copy is behind. Fixes go to the skill, then are copied here.
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2027-01-02, for the mockup of removed and new words in one publication
+(`mockups/270102-removed-text-in-amendments/`): the gate with `--complete` passes. No card or token changed.
 
 On 2027-01-01, for the Landing card's four new sections, and the added and removed words of
 ChangeHighlight:

@@ -30,7 +30,7 @@ DAY = timedelta(days=1)
 V = RunVerdict
 
 
-def _lost(name: str = "stcrt-1", why: Why = Why.REMOVED, **more: Any) -> MissingDocument:
+def _lost(name: str = "stcrt-1", why: Why = Why.TOO_LARGE, **more: Any) -> MissingDocument:
     return MissingDocument("daily", name, AT - 20 * HOUR, why, **more)
 
 
@@ -45,6 +45,14 @@ def _only(*notes: NoteFact, missing: tuple[MissingDocument, ...] = (_lost(),)) -
 
 
 # --- what the email says ------------------------------------------------------------ #
+
+
+def test_a_note_about_removed_passages_goes_before_what_the_email_says_of_them() -> None:
+    lost = (_lost(why=Why.REMOVED),)
+    assert _only(missing=lost).now.startswith("Our reader can show them now.")
+    problem = _only(_note("removed"), missing=lost)
+    assert problem.now == "We change our reader. Then the document comes in."
+    assert problem.repair.startswith("Session topics works on the repair.")
 
 
 def test_a_fault_of_ours_without_a_note_needs_the_owner() -> None:
@@ -141,22 +149,22 @@ def test_a_law_has_one_note_for_all_its_versions() -> None:
 
 def test_a_note_about_a_cause_is_for_each_document_with_it() -> None:
     both = (_lost(), _lost("stcrt-2"))
-    problem = _only(_note("removed", said=30), missing=both)  # said before they failed
+    problem = _only(_note("too_large", said=30), missing=both)  # said before they failed
     assert not problem.needs and problem.now.endswith("Then the documents come in.")
-    assert _only(_note("too_large"), missing=both).needs
-    other = MissingDocument("eu", "a", AT - HOUR, Why.REMOVED)
-    assert _only(_note("removed"), missing=(other,)).needs  # another source
+    assert _only(_note("removed"), missing=both).needs
+    other = MissingDocument("eu", "a", AT - HOUR, Why.TOO_LARGE)
+    assert _only(_note("too_large"), missing=(other,)).needs  # another source
 
 
 def test_a_note_about_a_cause_does_not_cover_what_fails_after_the_repair() -> None:
     live = AT - 21 * HOUR
-    assert not _only(_note("removed", said=40, live=live + 2 * HOUR)).needs
-    after = _only(_note("removed", said=40, live=live))
+    assert not _only(_note("too_large", said=40, live=live + 2 * HOUR)).needs
+    after = _only(_note("too_large", said=40, live=live))
     assert after.needs and not after.repair
 
 
 def test_the_note_about_a_document_goes_before_the_one_about_its_cause() -> None:
-    cause = _note("removed", said=1, who="Session other")
+    cause = _note("too_large", said=1, who="Session other")
     assert "Session topics" in _only(cause, _note()).repair
 
 
@@ -223,7 +231,8 @@ async def notes(sessions: Sessions, source: RegisteredSource) -> Notes:
         row = Source(key="daily", name="daily", jurisdiction="nl")
         session.add(row)
         await session.flush()
-        failed = {"native_id": "stcrt-1", "stage": "parse", "reason": "wijzigactie='verwijder'"}
+        reason = "stcrt-1: <Lid wijzigactie='verwijder'> is not read yet"
+        failed = {"native_id": "stcrt-1", "stage": "parse", "reason": reason}
         session.add(
             Run(
                 source_id=row.id,

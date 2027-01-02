@@ -87,7 +87,8 @@ Documents that are missing for another reason are another problem, as the other 
 
 | Why it is missing | Whose fault | What happens now |
 | --- | --- | --- |
-| The file is too large, marks a passage as removed, or cannot be read | our software | what the [note](#23-who-repairs-it-and-when) says, or "No repair is planned yet", which needs the owner |
+| The file is too large or cannot be read | our software | what the [note](#23-who-repairs-it-and-when) says, or "No repair is planned yet", which needs the owner |
+| The file marks removed or new passages, and came before the reader took such files (W87) | our software | what the note about it says, or "Our reader can show them now. The document comes in when we collect it again." |
 | The portal did not send the file, or listed the document once and not since | the portal | "The next daily run asks for it again", or "It comes in when the portal lists it again" |
 | Anything else | not clear yet | "The next daily run asks for it again", or it needs the owner |
 

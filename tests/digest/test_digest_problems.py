@@ -769,7 +769,7 @@ def test_of_many_laws_ten_have_a_line() -> None:
     ("reasons", "fault", "because", "needs"),
     [
         ([Why.TOO_LARGE], Fault.OURS, "larger than our reader can take", True),
-        ([Why.REMOVED], Fault.OURS, "marks a passage as removed", True),
+        ([Why.REMOVED], Fault.OURS, "marks removed or new passages", False),
         ([Why.UNREADABLE], Fault.OURS, "our reader cannot read it", True),
         ([Why.NOT_DELIVERED], Fault.PORTAL, "did not send the file", False),
         ([Why.NOT_LISTED], Fault.PORTAL, "listed the document once", False),
@@ -801,6 +801,17 @@ def test_documents_that_are_missing_for_another_reason_are_another_problem() -> 
         ("2 documents missing", Fault.PORTAL),
     ]
     assert found[1].now == "They come in when the portal lists them again."
+
+
+def test_a_file_refused_before_the_reader_could_show_removed_passages_needs_nobody() -> None:
+    item = replace(_document("a", 4), why=Why.REMOVED)
+    problem = only(facts(missing=(item,)))
+    assert not problem.needs
+    assert problem.now == (
+        "Our reader can show them now. The document comes in when we collect it again."
+    )
+    two = only(facts(missing=(item, replace(item, document="b", law="law-2"))))
+    assert two.now.endswith("The documents come in when we collect them again.")
 
 
 def test_the_size_of_a_file_is_told_beside_our_limit() -> None:

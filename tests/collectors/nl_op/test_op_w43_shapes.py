@@ -207,7 +207,8 @@ def test_a_staatsblad_issue_has_its_articles_between_preamble_and_closing(
         "J. P. H. Donner",
     ]
     dash = "\u2013"  # the table's en dash
-    assert f"06.00{dash}19.00 uur | 19.00{dash}22.00 uur | 22.00{dash}06.00 uur" in closing
+    # The periods stand behind the empty first column, above their values (W87).
+    assert f"| 06.00{dash}19.00 uur | 19.00{dash}22.00 uur | 22.00{dash}06.00 uur" in closing
     assert (
         "langtijdgemiddeld beoordelingsniveau op de gevel van een geluidgevoelige bestemming "
         "| 45 dB(A) | 40 dB(A) | 35 dB(A)"

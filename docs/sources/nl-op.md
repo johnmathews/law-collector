@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py), [marks and tables](../../tests/collectors/nl_op/test_op_w87_marks.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -237,8 +237,8 @@ repository. Each re-read was publishable and published itself:
 | 2025-06-16 to 2025-12-15 | 22 | 28 | 18,258 | 18,258 | 39 | 58,956 |
 | 2024-09-17 to 2025-06-15 | 25 | 29 | 27,972 | 27,972 | 8 | 86,928 |
 
-The refused files are renvooi items, deletion instructions and one editing-tool export
-(section 5). None of the re-reads changed a version already published or met an
+The refused files show removed words in place, which the reader has read since 2 January 2027
+(W87), except for one editing-tool export (section 5). None of the re-reads changed a version already published or met an
 undeclared schema. The windows hold no withdrawals: the backfill reads SRU only. Five
 publications whose download failed (2 in window 3, 3 in window 4) are not collected; a
 daily run picks one up when its record changes again.
@@ -363,8 +363,9 @@ uses the structure each one has:
 
 Text is one line per paragraph, list item, table row, heading or name line. Inline
 markup (emphasis, references, names, dates) continues the line; a list item or note
-keeps its number in front; table cells are joined with ` | ` and empty cells and rows are
-left out. Footnotes are taken out of the running text and follow the provision's text as
+keeps its number in front; table cells are joined with ` | `, each at the place of its
+column, so an empty cell stays empty (W87, below). Rows without text are left out.
+Footnotes are taken out of the running text and follow the provision's text as
 `noot <n>: <text>`. A unit with a heading but no text (an article marked "Vervallen")
 keeps the heading as its text, and a unit with neither is left out, so no provision has
 blank text. A publication with no text at all is refused (`ParseError`) rather than
@@ -595,27 +596,43 @@ since W40. A missing layer is `<none>`. So a new delivery version, a new version
 text model (a `Rectificatie`, say) are each drift. The sniff reads a STOP file whole,
 because the text model comes after metadata of any length.
 
-**Renvooi is refused.** An amendment can be published in renvooi, with the deleted words
-(`VerwijderdeTekst`) and the inserted ones (`NieuweTekst`) in place. `parse` refuses a
-file that has either (`ParseError` naming the element), rather than flagging it. The
-same goes for whole elements. STOP marks an element inserted or removed with
-`wijzigactie`, and an element with any value other than `voegtoe` (inserted, so its text
-is current) is refused; `verwijder` (removed) would otherwise read as current text,
-since the reader keeps no attributes. Run 3 had only `voegtoe` (four table rows of the
-regulation). Read as
-plain text, the deleted words would sit beside the new ones, and the provision would
-say something the regulation does not. Dropping the deleted words would need a sample
-to check against. Run 3 had none. Backfill run 20 had 14 such files, and they stay
-refused: 10 `BesluitKlassiek` files (7 with renvooi, 3 with `wijzigactie="verwijder"` on
-an `Al` or `Li`) and 4 `BesluitCompact-1.3.0` files (3 with renvooi, 1 with a removed
-`row`). The 10 `BesluitKlassiek` files were parse failures already, since that text model
-was declared before W40; the 4 `BesluitCompact-1.3.0` files moved from drift to parse
-failures when W40 declared their text model. So all 14 are parse failures, not drift. Backfill run 21 had 33 more: 25 `BesluitCompact-1.3.0` files with renvooi, 7
-`BesluitKlassiek` and 1 `BesluitCompact`, one of them with `wijzigactie="nieuweContainer"`
-(a new container), which is refused like any value other than `voegtoe`. Backfill run 22
-had 39 more (25 `BesluitCompact-1.3.0`, 14 `BesluitKlassiek`) and run 25 had 7 (6
-`BesluitKlassiek`, 1 `BesluitCompact-1.3.0` with a removed `Al`). With 93 real samples, a
-unit that reads renvooi can now be planned.
+**A change shown in place keeps both texts (W87).** A STOP publication can change a law by
+showing it with the old words crossed out and the new ones underlined (renvooi). The act
+itself then says only "wordt op de aangegeven wijze gewijzigd", so the marks are the change.
+The text keeps the old and the new words, between signs: `Richtlijn [-79-]{+2009+}` (the
+owner's choice, 2 January 2027; the [mockup](../../brand/design-system/mockups/270102-removed-text-in-amendments/README.md)
+has the other options). `marks.py` writes them and `lawc/marked_text.py` defines them.
+
+| In the file | In our text |
+| --- | --- |
+| `VerwijderdeTekst`, or an element with `wijzigactie="verwijder"` | `[-removed-]` |
+| `NieuweTekst`, or an element with `wijzigactie="voegtoe"` | `{+new+}` |
+| a section in `<Verwijder>`, which has no marks inside | `[-removed-]`, but for its letter and instruction (`Nummer`, `Wat`) |
+| a section in `<VoegToe>`, which has no marks inside | `{+new+}`, but for its letter and instruction |
+| `wijzigactie="nieuweContainer"` or `"verwijderContainer"` | no sign: only the frame around the text is new or removed |
+| any other `wijzigactie`, or new words inside a removed element | refused |
+
+- **The innermost mark counts,** so pairs never nest: a new list can hold words that were removed.
+- **One pair goes around all words of one kind that follow each other,** also over lines and over the cells of a row
+  (`[-A050 | Smient-]`). No sign stands beside a space, a line end or a separator on its inner side.
+- **Numbers and headings have signs too.** An article whose number changes has `number` `[-1-]{+2+}` and the path of its
+  new number. A removed article gets its path from its position (`artikel@2`), so its number stays free.
+- **The version says so:** `marked_changes: true` in the expression's metadata and in the API ([API §7.2](../api.md)). Only
+  there do the signs mean anything. Another text can have such characters by itself, and keeps them.
+- **A marked publication with a sign of its own is refused,** with the words around it. None of the 94 has one. The finished
+  text is asked, after the invisible characters are gone that publishing drops, and its signs must read back as they were meant.
+- **A change of only a space or a `|` has no sign.**
+- **Search** does not know the signs yet. It finds old and new words, but no number that stands right behind a sign, and no
+  phrase that runs over a mark.
+
+**Every table value stays in its column (W87).** `tables.py` keeps an empty place for every column of a row without a value: a
+cell that is empty, that the file leaves out, or that a wide or high cell covers. Empty cells behind a row's last text go,
+as in `eu_cellar`.
+
+**What W87 was checked against:** the 94 publications that were refused for their marks, and the STOP fixtures. A walk over
+the publisher's XML that uses none of the reader's code finds the same 9.4 million letters in the same order, each removed,
+new or plain as the file says, and every value of 45,428 table rows in its column. That `<Verwijder>` and `<VoegToe>` count
+comes from the official print of stcrt-2025-21885, which crosses out the one (item H) and underlines the other (item K).
 
 ## 6. Golden fixtures
 
@@ -640,6 +657,7 @@ plus cases that must fail:
 | `stcrt_stop_regeling` | `stcrt-2026-45311`, a ministerial regulation amending the Omgevingsregeling, in STOP (`stop-uitlevering/1.2.0/BesluitKlassiek`), trimmed from 480 KB to 12 KB: preamble, `artikel-I` (the amending article), `artikel-II`, and the closing with the first section of the explanatory note |
 | `stcrt_stop_compact` | `stcrt-2026-45465`, a ministry's draft project decision, in STOP (`stop-uitlevering/1.2.0/BesluitCompact`), trimmed from 184 KB to 12 KB: preamble, `artikel-1` (the amending article), `artikel-2`, and one block with the closing, two sections of the annex and two of the motivation; `strong` continues its line |
 | `kst_budget_bill` | `kst-37020-M-1`, the Klimaat- en Energiefonds budget bill for 2027 (`OP/2012-04-13`): preamble, `artikel-1` to `artikel-3`, and one block with the closing and the begrotingsstaat rows (a cell with `inf`) |
+| `stcrt_stop_marked` | `stcrt-2025-23558`, a ministerial regulation that shows its changes in place (`stop-uitlevering/1.2.0/BesluitKlassiek`), trimmed from 30 KB: a version number as removed and new words, two paragraphs each as a removed and a new element |
 | `stcrt_stop_compact_1_3` | `stcrt-2026-33728`, a Natura 2000 designation amendment (`stop-uitlevering/1.2.0/BesluitCompact-1.3.0`), trimmed from 91 KB to 12 KB: `artikel-I` to `artikel-III`, then the annex regulation's own `artikel-1`, `-2` and `-4` with `Lid` numbers, and the explanatory note |
 | `stcrt_stop_kennisgeving_unversioned` | `stcrt-2026-31060`, the Defence ministry's notice of a draft project decision (`stop-uitlevering/1.2.0/Kennisgeving`, no text-model version): one block, `br` ends a line |
 | `stcrt_circulaire_transitie` | `stcrt-2019-66458-n1`, a 2021 rectification of a 2019 notice (`op-xsd-transitie/2014-05-15`): one block |
@@ -684,8 +702,8 @@ one member of parliament, both speaking in office in a plenary sitting whose rec
 Tweede Kamer publishes itself, so no private person appears. Its metadata record is the
 one run 21 stored.
 
-W43's cases have no stored metadata record, so each reference carries a minimal one,
-and its `note` says so. The Staatscourant article case is an invented article in the
+W43's cases and `stcrt_stop_marked` have no stored metadata record, so each reference carries
+a minimal one, and its `note` says so. The Staatscourant article case is an invented article in the
 pre-2009 Staatscourant markup. The Staatsblad case keeps only the source's bytes, in order, cut by whole
 elements; it names the Queen and the ministers who signed. The 2025 notice is
 byte-identical except for its signer's name, replaced by "drs. X. Voorbeeld", so the
@@ -792,8 +810,8 @@ the last shapes of runs 21, 22 and 25 on 2026-12-24, the switch-on on 2026-12-24
   the schedule, and `test_bwb_source_config.py` pins nl_bwb and nl_op as the enabled
   sources. The section 4.1 table was read from the production database's runs
   (read-only) after run 32.
-- `uv run lawc replay nl_op`: 28/28 fixtures match (2026-12-24); the 24 that existed
-  before W43 replay unchanged.
+- `uv run lawc replay nl_op`: 29/29 fixtures match (2027-01-02). W87 changed four of the 28 before it: three in rows with
+  an empty cell, one in a new row that has signs now.
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published

@@ -1247,8 +1247,7 @@ _FAULTS = {
     Why.TOO_LARGE: (Fault.OURS, "The file is larger than our reader can take."),
     Why.REMOVED: (
         Fault.OURS,
-        "The file marks a passage as removed. Our reader cannot show that yet, so it refuses the "
-        "file.",
+        "The file marks removed or new passages. Our reader could not show those when it came.",
     ),
     Why.UNREADABLE: (Fault.OURS, "The portal sent the file, and our reader cannot read it."),
     Why.NOT_DELIVERED: (Fault.PORTAL, "It did not send the file."),
@@ -1349,6 +1348,11 @@ def _asked(documents: Iterable[MissingDocument]) -> bool:
 def _what_now(why: Why, lines: Sequence[Sequence[MissingDocument]]) -> Advice:
     """What happens with documents that are missing for one reason. Of each law it is a list."""
     one = len(lines) == 1
+    if why is Why.REMOVED:  # repaired (W87): no run refuses a file for this any more
+        come = "The document comes in when we collect it again."
+        if not one:
+            come = "The documents come in when we collect them again."
+        return Advice(f"Our reader can show them now. {come}")
     if why.refused:
         now = "Nothing by itself. No repair is planned yet."
         return Advice(now, "Decide whether we repair our reader for this.")

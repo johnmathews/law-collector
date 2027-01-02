@@ -1,0 +1,179 @@
+<title>Removed and new text in one publication</title>
+<meta name="claude:search" content="A mockup page that compares three ways to write removed and new words in the text of a Dutch publication that changes a law: between signs, between words, or only the new words. It shows the official page, two real examples per option in light and dark, and the same text with colours.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="tokens.css">
+
+<style>
+  body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); }
+  .mockup-page {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: var(--space-8, 32px) var(--space-16, 64px);
+    max-width: 1200px; margin: 0 auto; display: grid; gap: var(--space-12, 48px);
+  }
+  .mockup-head { display: grid; gap: var(--space-2, 8px); max-width: 70ch; }
+  .mockup-head h1, .option h2 { margin: 0; text-wrap: balance; }
+  .mockup-head p, .option p { margin: 0; }
+  .mockup-meta { color: var(--ink-secondary); }
+  .option { display: grid; gap: var(--space-4, 16px); }
+  .option-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2, 8px) var(--space-3, 12px); }
+  .option-tag { color: var(--ink-secondary); }
+  /* The same stage in light and in dark, side by side; stacked on a phone. Each pane is a
+     data-theme subtree, so the system's own tokens switch inside it. */
+  .panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4, 16px); }
+  .pane { min-width: 0; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
+          border-radius: var(--radius-lg, 10px); padding: var(--space-4, 16px); overflow-x: auto; }
+  .pane-label { color: var(--ink-secondary); margin: 0 0 var(--space-3, 12px); }
+  .measures { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+  .measures li { border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); padding: 2px var(--space-2, 8px); font-variant-numeric: tabular-nums; }
+  .measures li[data-pass="no"] { border-color: currentColor; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .mockup-page a { color: var(--link); text-underline-offset: 3px; }
+  .facts { margin: 0; padding-left: 20px; display: grid; gap: var(--space-1, 4px); }
+  .official { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4, 16px); align-items: start; }
+  .official figure { margin: 0; display: grid; gap: var(--space-2, 8px); }
+  .official img { width: 100%; height: auto; display: block; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-lg, 14px); }
+  .pane { display: grid; gap: var(--space-4, 16px); align-content: start; }
+  .pane-label { margin: 0; }
+  .ex { display: grid; gap: var(--space-2, 8px); }
+  .ex .caption, .official .caption { margin: 0; color: var(--ink-secondary); }
+  .api { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md, 10px); padding: var(--space-3, 12px); font-family: var(--font-mono); font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .plus-minus { margin: 0; padding-left: 20px; display: grid; gap: var(--space-1, 4px); }
+  /* From the ChangeHighlight card, unchanged. */
+  .lc-change { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-5); display: grid; gap: var(--space-3); }
+  .lc-law { margin: 0; font-family: var(--font-serif); font-size: 17px; line-height: 28px; max-width: 68ch; color: var(--ink); white-space: pre-line; }
+  .lc-law ins, .lc-law del { padding: 1px 3px; border-radius: var(--radius-sm); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .lc-law ins { background: var(--added-surface); color: var(--ink); border-bottom: 2px solid var(--added-edge); text-decoration: none; }
+  .lc-law del { background: var(--removed-surface); color: var(--removed-ink); text-decoration: line-through; text-decoration-thickness: 2px; }
+  .lc-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+</style>
+<main class="mockup-page">
+  <header class="mockup-head">
+    <p class="caption mockup-meta">Mockup · 2 January 2027 · Constanto</p>
+    <h1 class="title-1">Removed and new text in one publication</h1>
+    <p class="body">Some Dutch publications change a law by showing it with the old words crossed out and the new words underlined. How do we write that in our text?</p>
+    <ul class="body facts">
+      <li>We refuse these publications today: 94 on 31 December 2026.</li>
+      <li><a href="https://zoek.officielebekendmakingen.nl/stcrt-2026-46054.html">Staatscourant 2026, 46054</a> is one of them. In its 76 pages one thing is removed: the word “[Vervallen]” in Annex XXIV.</li>
+      <li>The act says only “is changed in the way indicated”. The crossed-out and underlined words are the change itself.</li>
+    </ul>
+  </header>
+
+  <section class="option" aria-labelledby="o-h">
+    <h2 class="title-2" id="o-h">What the publisher shows</h2>
+    <div class="official">
+      <figure><img src="official-arkemheen.png" alt="Article 1 of the designation of Arkemheen, with old words in red and crossed out, and new words in green and underlined"><figcaption class="caption">Staatscourant 2025, 21885, page 2</figcaption></figure>
+      <figure><img src="official-annex.png" alt="Annex XXIV, with [Vervallen] crossed out and the new text below it in green"><figcaption class="caption">Staatscourant 2026, 46054, page 42</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="option" id="a" data-recommended aria-labelledby="a-h">
+    <div class="option-head">
+      <h2 class="title-2" id="a-h">A. Both, between signs</h2>
+      <span class="label option-tag">Recommended</span>
+    </div>
+    <p class="body">Our text keeps the old and the new words. Old words stand in [- -], new words in {+ +}.</p>
+    <ul class="body plus-minus"><li>Nothing is lost for a customer who reads only the text.</li><li>The signs occur nowhere in these publications, so a program can tell them apart.</li><li>Search must learn to skip the signs and the old words. Without that, “Richtlijn 2009/147/EG” finds nothing here.</li></ul>
+    <div class="panes" data-option="a"></div>
+  </section>
+
+  <section class="option" id="b" aria-labelledby="b-h">
+    <div class="option-head">
+      <h2 class="title-2" id="b-h">B. Both, between words</h2>
+      
+    </div>
+    <p class="body">The same, with Dutch words in place of signs.</p>
+    <ul class="body plus-minus"><li>A person understands it at once.</li><li>Long and hard to read where many small words change.</li><li>A program must know the words of each language. Search needs the same work as in A.</li></ul>
+    <div class="panes" data-option="b"></div>
+  </section>
+
+  <section class="option" id="c" aria-labelledby="c-h">
+    <div class="option-head">
+      <h2 class="title-2" id="c-h">C. Only the new words</h2>
+      
+    </div>
+    <p class="body">Our text says what the law says after the change. The old words are only in the version with colours (below).</p>
+    <ul class="body plus-minus"><li>Reads well, and search works as it is.</li><li>The text does not say what changed: that the Smient left the second paragraph is not there.</li><li>This is how we treat deleted text in EU laws. Those are laws as they stand today; these are acts that change a law.</li></ul>
+    <div class="panes" data-option="c"></div>
+  </section>
+
+  <section class="option" id="same" aria-labelledby="s-h">
+    <h2 class="title-2" id="s-h">The same in every option: with colours</h2>
+    <p class="body">The look you chose on 1 January for old and new words. The API gives it as <code>redline_html</code>, as it does for a comparison of two versions. The web app shows no texts of documents yet. When it does, it uses this.</p>
+    <div class="panes" data-option="same"></div>
+    <ul class="measures caption">
+      <li data-fg="var(--removed-ink)" data-bg="var(--removed-surface)" data-min="4.5">Old words</li>
+      <li data-fg="var(--ink)" data-bg="var(--added-surface)" data-min="4.5">New words</li>
+    </ul>
+  </section>
+</main>
+<script>
+  // The two examples, from the publisher's files. [kind, text]: 0 unchanged, 1 removed, 2 new.
+  {
+    const examples = [
+      ['Arkemheen, article 1, second paragraph', [
+        [0, '2. De speciale beschermingszone wordt aangewezen voor de volgende '], [1, 'vogelsoorten'], [2, 'vogelsoort'], [0, ', welke '], [1, 'worden'], [2, 'wordt'],
+        [0, ' beschermd op grond van artikel 4, eerste lid, van Richtlijn '], [1, '79'], [2, '2009'], [0, '/'], [1, '409'], [2, '147'], [0, '/'], [1, 'EEG'], [2, 'EG'], [0, ':\nA037 | '],
+        [1, 'Kleine zwaan'], [0, ' '], [2, 'Kleine zwaan (Cygnus bewickii (Cygnus columbianus bewickii))'], [0, '\n'], [1, 'A050 | Smient']]],
+      ['Staatscourant 2026, 46054, Annex XXIV', [
+        [0, 'BIJLAGE XXIV '], [2, 'bij de artikelen 8.33, 8.34 en 8.35 van deze regeling (…)'], [0, '\n'], [1, '[Vervallen]'], [0, '\n'],
+        [2, '1. Algemene uitgangspunten\n1.1 Inzicht in woningvoorraad en wijk\nVoor het berekenen van de verwachte kosten en baten …']]],
+    ]
+    const write = {
+      a: (k, t) => [t, `[-${t}-]`, `{+${t}+}`][k],
+      b: (k, t) => [t, `[verwijderd: ${t}]`, `[toegevoegd: ${t}]`][k],
+      c: (k, t) => [t, '', t][k],
+    }
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e }
+    for (const panes of document.querySelectorAll('[data-option]')) for (const theme of ['light', 'dark']) {
+      const pane = el('div', 'pane'); pane.dataset.theme = theme
+      pane.append(el('p', 'label pane-label', theme === 'light' ? 'Light' : 'Dark'))
+      for (const [name, runs] of examples) {
+        const ex = el('div', panes.dataset.option === 'same' ? 'lc-change' : 'ex'); ex.append(el('p', 'caption', name))
+        if (panes.dataset.option === 'same') {
+          const law = el('p', 'lc-law'); law.lang = 'nl'
+          for (const [k, t] of runs) {
+            if (!k) { law.append(t); continue }
+            const mark = el(k === 1 ? 'del' : 'ins')
+            mark.append(el('span', 'lc-sr', k === 1 ? 'Vervallen: ' : 'Toegevoegd: '), t, el('span', 'lc-sr', ' (einde)')); law.append(mark)
+          }
+          ex.append(law)
+        } else {
+          const api = el('pre', 'api', runs.map(([k, t]) => write[panes.dataset.option](k, t)).join('').replace(/\n+/g, '\n').replace(/ {2,}/g, ' ').trim()); api.lang = 'nl'; ex.append(api)
+        }
+        pane.append(ex)
+      }
+      panes.append(pane)
+    }
+  }
+</script>
+<script>
+  // Measures: for each <li data-fg data-bg data-min>, the WCAG contrast of the two colours in each
+  // theme, resolved inside the option (so --candidate-* values apply), written after the label.
+  (() => {
+    const rgb = (value, scope, theme) => {
+      const probe = document.createElement('span')
+      probe.dataset.theme = theme
+      probe.style.color = value
+      scope.append(probe)
+      const parts = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number)
+      probe.remove()
+      return parts.slice(0, 3)
+    }
+    const lum = ([r, g, b]) => [r, g, b]
+      .map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+    for (const li of document.querySelectorAll('.measures li[data-fg]')) {
+      const scope = li.closest('.option') || document.body
+      const min = Number(li.dataset.min || 0)
+      const results = ['light', 'dark'].map((theme) => {
+        const r = ratio(rgb(li.dataset.fg, scope, theme), rgb(li.dataset.bg, scope, theme))
+        return { theme, r, ok: !min || r >= min }
+      })
+      li.dataset.pass = results.every((x) => x.ok) ? 'yes' : 'no'
+      li.append(`: ${results.map((x) => `${x.theme} ${x.r.toFixed(1)}:1${x.ok ? '' : ' (below ' + min + ':1)'}`).join(', ')}`)
+    }
+  })()
+</script>

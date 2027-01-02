@@ -222,7 +222,7 @@ def test_a_notice_without_units_is_one_block_with_table_rows_and_list_items(
     assert block.path == "tekst-1"
     lines = block.text.split("\n")
     assert lines[0].startswith("Publicatie Rijksdienst voor Ondernemend Nederland")
-    assert "C/2026/90077 | 5.11.2026" in lines  # the empty first cell is left out
+    assert "| C/2026/90077 | 5.11.2026" in lines  # behind its empty first cell (W87)
     assert "□ De wijziging heeft gevolgen voor het enig document.”" in lines
     assert "“Titel" in lines
 

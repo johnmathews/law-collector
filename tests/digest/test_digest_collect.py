@@ -687,6 +687,21 @@ def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
         assert _why("parse", f"ParseError: {error.value}") is Why.TOO_LARGE
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "stcrt-1: renvooi text (<VerwijderdeTekst>) is not read yet: as plain text the deleted and "
+        "the inserted words would run together",
+        "stcrt-1: <Lid wijzigactie='verwijder'> is not read yet: only inserted text is",
+        "stcrt-1: <Lijst wijzigactie='nieuweContainer'> is not read yet: only inserted text is",
+    ],
+)
+def test_the_reasons_of_before_the_reader_took_changes_in_place_are_known(reason: str) -> None:
+    assert _why("parse", f"ParseError: {reason}") is Why.REMOVED
+    unknown = "stcrt-1: <Lid wijzigactie='vervang'> is not known (verwijder, voegtoe)"
+    assert _why("parse", f"ParseError: {unknown}") is Why.UNREADABLE
+
+
 FULL_DISK = "no temporary file for the response body: [Errno 28] No space left on device"
 
 
@@ -703,7 +718,7 @@ def test_the_fetch_layer_words_a_full_disk_as_the_email_expects() -> None:
         ("parse", "the Formex ZIP member a unpacks to more than 8 bytes", Why.TOO_LARGE),
         ("parse", "the ZIP member a.tif expands 9 times (1 to 9 bytes), more than 8", "read"),
         ("parse", "the files include each other more than 4 deep", "read"),
-        ("parse", "the element Lid has wijzigactie='verwijder'", Why.REMOVED),
+        ("parse", "<Lid wijzigactie='verwijder'> is not read yet", Why.REMOVED),
         ("parse", "", "read"),
         ("schema_drift", "", "read"),
         ("too_large", "", Why.TOO_LARGE),

@@ -58,8 +58,9 @@ from lawc.collectors.base import (
     RawSnapshot,
 )
 from lawc.collectors.nl_bwb._xml import plain_text, read_xml
-from lawc.collectors.nl_op import sdu, stop
+from lawc.collectors.nl_op import marks, sdu, stop, tables
 from lawc.collectors.nl_op.collections import IN_SCOPE
+from lawc.marked_text import MARKED_CHANGES
 
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element
@@ -567,9 +568,14 @@ class _Lines:
         return "\n".join(self.lines + self.notes)
 
 
+def _cell(cell: "Element") -> str:
+    if cell.tag == "entrytbl":  # a table inside the cell
+        return " ".join(plain_text(entry) for entry in cell.iter("entry"))
+    return plain_text(cell)
+
+
 def _row(row: "Element") -> str:
-    cells = [plain_text(entry) for entry in row.iter("entry")]
-    return " | ".join(cell for cell in cells if cell)
+    return tables.row_text(row, _cell)
 
 
 def _render(element: "Element", out: _Lines, *, skip: frozenset[str] = frozenset()) -> None:
@@ -611,9 +617,11 @@ def _key(number: str) -> str:
 
 
 class _Builder:
-    """Collects the provisions of one body, in document order."""
+    """Collects the provisions of one body, in document order. `marked`: its text has the
+    tags of `marks`, for removed and new words."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, marked: bool = False) -> None:
+        self._marked = marked
         self.provisions: list[NormalizedProvision] = []
         self._free = _Lines()
         self._blocks = 0
@@ -679,14 +687,20 @@ class _Builder:
             text, heading = heading, ""
         if not text:
             return
-        key = _key(number)
+        key = _key(marks.current(number) if self._marked else number)
         path = f"{tag}-{re.sub(r'\s+', '-', key)}" if key else ""
         if not path or path in self._paths:
             path = f"{tag}@{self._positions[tag]}"
-        self._add(path, key or None, heading or None, text)
+        # A marked number keeps both its old and its new words; a removed unit has no number
+        # that holds now, so its path is its position and the number stays free.
+        shown = number.rstrip(".:") if self._marked else key
+        self._add(path, shown or None, heading or None, text)
 
     def _add(self, path: str, number: str | None, heading: str | None, text: str) -> None:
         self._paths.add(path)
+        if self._marked:
+            number, heading = (value and marks.written(value) for value in (number, heading))
+            text = marks.written(text)
         self.provisions.append(
             NormalizedProvision(path=path, number=number, heading=heading, text=text)
         )
@@ -795,13 +809,16 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
         raise ParseError(msg)
     published_on = _date(published, "publication date")
 
-    builder = _Builder()
+    marked = False
     if source_format == STOP_FORMAT:
-        builder.walk(stop.to_publication_body(root, identifier))
+        text, marked = stop.to_publication_body(root, identifier)
     elif sdu.is_sdu(root):
-        builder.walk(sdu.to_publication_body(root))
+        text = sdu.to_publication_body(root)
     else:
-        builder.walk(_body(root))
+        text = _body(root)
+    tables.place_cells(text)
+    builder = _Builder(marked=marked)
+    builder.walk(text)
     provisions = builder.finish()
     if not provisions:
         msg = f"{identifier}: the publication has no text"
@@ -848,6 +865,8 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
             ]
         )
     )
+    if marked:
+        expression_metadata[MARKED_CHANGES] = True
     expression_metadata["record"] = [list(entry) for entry in record.entries]
 
     return NormalizedDocument(

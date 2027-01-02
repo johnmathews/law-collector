@@ -1,0 +1,230 @@
+<OfficielePublicatie schemaversie="1.2.0" xmlns="https://standaarden.overheid.nl/lvbb/stop/uitlevering/">
+  <ExpressionIdentificatie xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <FRBRWork>/akn/nl/officialGazette/stcrt/2025/23558</FRBRWork>
+    <FRBRExpression>/akn/nl/officialGazette/stcrt/2025/23558/nld@2025-07-07</FRBRExpression>
+    <soortWork>/join/id/stop/work_015</soortWork>
+  </ExpressionIdentificatie>
+  <OfficielePublicatieVersieMetadata xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <gepubliceerdOp>2025-07-07</gepubliceerdOp>
+  </OfficielePublicatieVersieMetadata>
+  <OfficielePublicatieMetadata xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <afkortingen>
+      <afkorting>geen</afkorting>
+    </afkortingen>
+    <heeftCiteertitelInformatie>
+      <CiteertitelInformatie>
+	<citeertitel/>
+	<isOfficieel>false</isOfficieel>
+      </CiteertitelInformatie>
+    </heeftCiteertitelInformatie>
+    <eindverantwoordelijke>/tooi/id/ministerie/mnre1171</eindverantwoordelijke>
+    <grondslagen>
+      <grondslag>
+	<TekstReferentie>
+	  <uri>https://wetten.overheid.nl/zoeken</uri>
+	  <label>artikel 20.29 van de Omgevingswet;</label>
+	  <soortRef>URL</soortRef>
+	</TekstReferentie>
+      </grondslag>
+    </grondslagen>
+    <jaargang>2025</jaargang>
+    <maker>/tooi/id/ministerie/mnre1153</maker>
+    <officieleTitel>Regeling van de Minister van Volkshuisvesting en
+                                        Ruimtelijke Ordening van 29 juni 2025, nr. 2025-0000378452
+                                        tot wijziging van de Omgevingsregeling in verband met de
+                                        beschikbaarheid van STAM, versie 5.0.</officieleTitel>
+    <ondertekendOp>2025-06-29</ondertekendOp>
+    <onderwerpen>
+      <onderwerp>/tooi/def/concept/c_cfc7d5ab</onderwerp>
+      <onderwerp>/tooi/def/concept/c_3eb6243b</onderwerp>
+    </onderwerpen>
+    <publicatieIdentifier>stcrt-2025-23558</publicatieIdentifier>
+    <publicatienaam>Staatscourant 2025, 23558</publicatienaam>
+    <publicatieblad>/tooi/def/concept/c_0670bae1</publicatieblad>
+    <publicatienummer>23558</publicatienummer>
+    <publiceert>/akn/nl/bill/mnre1171/2025/reg0017/nld@2025;1</publiceert>
+    <soortProcedure>/join/id/stop/proceduretype_definitief</soortProcedure>
+    <rechtsgebieden>
+      <rechtsgebied>/tooi/def/concept/c_638d8062</rechtsgebied>
+    </rechtsgebieden>
+    <uitgever>/tooi/id/ministerie/mnre1034</uitgever>
+    <soortPublicatie>/join/id/stop/soortpublicatie_001</soortPublicatie>
+  </OfficielePublicatieMetadata>
+  <OfficielePublicatie xmlns="https://standaarden.overheid.nl/stop/imop/tekst/">
+    <Staatscourant>
+      <Bladaanduiding>
+	<Titelregel>Staatscourant</Titelregel>
+	<Titelregel>Officiële uitgave van het Koninkrijk der Nederlanden sinds 1814.</Titelregel>
+      </Bladaanduiding>
+      <BesluitKlassiek>
+	<RegelingKlassiek wordt="/akn/nl/act/mnre1171/2025/reg1017/nld@1-0" componentnaam="main">
+	  <RegelingOpschrift wId="longTitle" eId="longTitle">
+	    <Al>Regeling van de Minister van Volkshuisvesting
+                                                  en Ruimtelijke Ordening van 29 juni 2025, nr.
+                                                  2025-0000378452 tot wijziging van de
+                                                  Omgevingsregeling in verband met de
+                                                  beschikbaarheid van STAM, versie 5.0.</Al>
+	  </RegelingOpschrift>
+	  <Aanhef wId="formula_1" eId="formula_1">
+	    <Al>De Minister van Volkshuisvesting en
+                                                  Ruimtelijke Ordening,</Al>
+	    <Considerans>
+	      <Al>Gelet op artikel 20.29 van de
+                                                  Omgevingswet;</Al>
+	    </Considerans>
+	    <Afkondiging>
+	      <Al>Besluit:</Al>
+	    </Afkondiging>
+	  </Aanhef>
+	  <Lichaam wId="body" eId="body">
+	    <WijzigArtikel wId="mnre1034_1-0__art_I" eId="art_I">
+	      <Kop>
+		<Label>ARTIKEL</Label>
+		<Nummer>I</Nummer>
+	      </Kop>
+	      <Wat>De Omgevingsregeling wordt als volgt
+                                                  gewijzigd:</Wat>
+	      <RegelingMutatie was="/akn/nl/act/mnre1034/2019/reg0001/nld@36-0" wordt="/akn/nl/act/mnre1034/2019/reg0001/nld@37-0" componentnaam="mnre1034_reg0001_36_0_37_0">
+		<!--titel: Regeling van de Minister voor Milieu en Wonen, de Staatssecretaris van Defensie, de Minister van Economische Zaken en Klimaat, de Minister van Infrastructuur en Waterstaat, de Minister van Landbouw, Natuur en Voedselkwaliteit en de Minister van Onderwijs, Cultuur en Wetenschap van [datum], houdende regels over het beschermen en benutten van de fysieke leefomgeving (Omgevingsregeling)-->
+		<!--versie: 2025-05-20-1-->
+		<!--timestamp: 2025-06-04T11:08:41.414631513Z-->
+		<Vervang wat="mnre1034_2-0__chp_16__subchp_16.3__art_16.5">
+		  <!--Een Artikel renvooiWaardig.-->
+		  <Nummer>A</Nummer>
+		  <Wat>Artikel 16.5 wordt op de aangegeven wijze
+                                                  gewijzigd:</Wat>
+		  <Artikel wId="mnre1034_2-0__chp_16__subchp_16.3__art_16.5" eId="chp_16__subchp_16.3__art_16.5">
+		    <Kop>
+		      <Label>Artikel</Label>
+		      <Nummer>16.5</Nummer>
+		      <Opschrift>(systeembeschrijving)</Opschrift>
+		    </Kop>
+		    <Inhoud>
+		      <Lijst wId="mnre1034_2-0__chp_16__subchp_16.3__art_16.5__list_o_1" eId="chp_16__subchp_16.3__art_16.5__list_o_1" type="expliciet">
+			<Lijstaanhef>De systeembeschrijving, bedoeld in
+                                                  <ExtRef ref="https://wetten.overheid.nl/BWBR0037885/2024-01-01/#Hoofdstuk20_Afdeling20.5_Paragraaf20.5.6_Artikel20.29" soort="document">artikel 20.29 van de
+                                                  wet</ExtRef>, bestaat uit:</Lijstaanhef>
+			<Li wId="mnre1034_2-0__chp_16__subchp_16.3__art_16.5__list_o_1__item_a" eId="chp_16__subchp_16.3__art_16.5__list_o_1__item_a">
+			  <LiNummer>a.</LiNummer>
+			  <Al>hoofdstuk 8 van de in <ExtRef ref="https://wetten.overheid.nl/BWBR0045528/2025-04-01#BijlageXXXVI" soort="document">bijlage XXXVI</ExtRef> opgenomen
+                                                  Standaard toepasbare regels, versie 2.0, en de
+                                                  hoofdstukken 5 tot en met 9 van het daarbij
+                                                  behorende en in die bijlage opgenomen
+                                                  Informatiemodel toepasbare regels; en</Al>
+			</Li>
+			<Li wId="mnre1034_2-0__chp_16__subchp_16.3__art_16.5__list_o_1__item_b" eId="chp_16__subchp_16.3__art_16.5__list_o_1__item_b">
+			  <LiNummer>b.</LiNummer>
+			  <Al>de hoofdstukken 3 en 4 van de in <ExtRef ref="https://wetten.overheid.nl/BWBR0045528/2025-04-01#BijlageXXXVII" soort="document">bijlage XXXVII</ExtRef> opgenomen
+                                                  Standaard aanvragen en meldingen, versie
+                                                  <VerwijderdeTekst>4.0</VerwijderdeTekst><NieuweTekst>5.0</NieuweTekst>.</Al>
+			</Li>
+		      </Lijst>
+		    </Inhoud>
+		  </Artikel>
+		</Vervang>
+		<Vervang wat="mnre1034_1-0__cmp_XXXVI">
+		  <!--Een Bijlage bestaat uit slechts 1 Divisietekst. Het is de afspraak dat we dan de bijlage vervangen.-->
+		  <Nummer>B</Nummer>
+		  <Wat>Bijlage XXXVI wordt op de aangegeven wijze
+                                                  gewijzigd:</Wat>
+		  <Bijlage wId="mnre1034_1-0__cmp_XXXVI" eId="cmp_XXXVI">
+		    <Kop>
+		      <Label>BIJLAGE</Label>
+		      <Nummer>XXXVI</Nummer>
+		      <Opschrift>BIJ ARTIKEL 16.5 VAN DEZE REGELING
+                                                  (STANDAARD TOEPASBARE REGELS)</Opschrift>
+		    </Kop>
+		    <Divisietekst wId="mnre1034_2-0__cmp_XXXVI__content_o_1" eId="cmp_XXXVI__content_o_1">
+		      <Inhoud>
+			<Al wijzigactie="verwijder">Deze bijlage wordt
+                                                  beschikbaar gesteld via: <ExtRef ref="https://aandeslagmetdeomgevingswet.nl/digitaal-stelsel/technisch-aansluiten/koppelvlakken/toepasbare-regels/standaard/" soort="URL">https://aandeslagmetdeomgevingswet.nl/digitaal-stelsel/technisch-aansluiten/koppelvlakken/toepasbare-regels/standaard/</ExtRef></Al>
+			<Al wijzigactie="voegtoe">Deze bijlage wordt
+                                                  beschikbaar gesteld via: <ExtRef ref="https://iplo.nl/digitaal-stelsel/aansluiten/standaarden/sttr-imtr/" soort="URL">https://iplo.nl/digitaal-stelsel/aansluiten/standaarden/sttr-imtr/</ExtRef></Al>
+		      </Inhoud>
+		    </Divisietekst>
+		  </Bijlage>
+		</Vervang>
+		<Vervang wat="mnre1034_2-0__cmp_XXXVII">
+		  <!--Een Bijlage bestaat uit slechts 1 Divisietekst. Het is de afspraak dat we dan de bijlage vervangen.-->
+		  <Nummer>C</Nummer>
+		  <Wat>Bijlage XXXVII wordt op de aangegeven wijze
+                                                  gewijzigd:</Wat>
+		  <Bijlage wId="mnre1034_2-0__cmp_XXXVII" eId="cmp_XXXVII">
+		    <Kop>
+		      <Label>BIJLAGE</Label>
+		      <Nummer>XXXVII</Nummer>
+		      <Opschrift>BIJ ARTIKEL 16.5 VAN DEZE REGELING
+                                                  (STANDAARD AANVRAGEN EN MELDINGEN)</Opschrift>
+		    </Kop>
+		    <Divisietekst wId="mnre1034_2-0__cmp_XXXVII__content_o_1" eId="cmp_XXXVII__content_o_1">
+		      <Inhoud>
+			<Al wijzigactie="verwijder">Deze bijlage wordt
+                                                  beschikbaar gesteld via: <ExtRef ref="https://aandeslagmetdeomgevingswet.nl/digitaal-stelsel/technisch-aansluiten/koppelvlakken/vergunningen/standaard/" soort="URL">https://aandeslagmetdeomgevingswet.nl/digitaal-stelsel/technisch-aansluiten/koppelvlakken/vergunningen/standaard/</ExtRef></Al>
+			<Al wijzigactie="voegtoe">Deze bijlage wordt
+                                                  beschikbaar gesteld via: <ExtRef ref="https://iplo.nl/digitaal-stelsel/aansluiten/standaarden/sttr-imtr/" soort="URL">https://iplo.nl/digitaal-stelsel/aansluiten/standaarden/sttr-imtr/</ExtRef></Al>
+		      </Inhoud>
+		    </Divisietekst>
+		  </Bijlage>
+		</Vervang>
+	      </RegelingMutatie>
+	    </WijzigArtikel>
+	    <Artikel wId="mnre1034_1-0__art_II" eId="art_II">
+	      <Kop>
+		<Label>ARTIKEL</Label>
+		<Nummer>II</Nummer>
+		<Opschrift/>
+	      </Kop>
+	      <Inhoud>
+		<Al>Deze regeling treedt in werking met ingang van
+                                                  de dag na de datum van uitgifte van de
+                                                  Staatscourant waarin zij wordt geplaatst.</Al>
+	      </Inhoud>
+	    </Artikel>
+	  </Lichaam>
+	  <Sluiting wId="formula_2" eId="formula_2">
+	    <Slotformulering>
+	      <Al>Deze regeling zal met de toelichting in de
+                                                  Staatscourant worden geplaatst.</Al>
+	      <Al>'s-Gravenhage,</Al>
+	    </Slotformulering>
+	    <Ondertekening>
+	      <Al>De Minister van Volkshuisvesting en
+                                                  Ruimtelijke Ordening,</Al>
+	      <Al>drs. X. Voorbeeld</Al>
+	    </Ondertekening>
+	  </Sluiting>
+	</RegelingKlassiek>
+	<Toelichting wId="recital" eId="recital">
+	  <AlgemeneToelichting wId="genrecital" eId="genrecital">
+	    <Kop>
+	      <Opschrift>Toelichting</Opschrift>
+	    </Kop>
+	    <Divisietekst wId="mnre1034_1-0__genrecital__content_1" eId="genrecital__content_1">
+	      <Kop>
+		<Nummer>1.</Nummer>
+		<Opschrift>Inleiding</Opschrift>
+	      </Kop>
+	      <Inhoud>
+		<Al>Met deze wijzigingsregeling is artikel 16.5
+                                                  van de Omgevingsregeling (hierna: Or) aangepast om
+                                                  te verwijzen naar de nieuwste versie van de
+                                                  standaard aanvragen en meldingen: STAM, versie
+                                                  5.0. Ook zijn bijlagen XXXVI en XXXVII aangepast,
+                                                  omdat de online vindplaats van de STAM en de
+                                                  Standaard toepasbare regels (STTR) is
+                                                  gewijzigd.</Al>
+	      </Inhoud>
+	    </Divisietekst>
+	  </AlgemeneToelichting>
+	  <Sluiting wId="formula_2_inst2" eId="formula_2_inst2">
+	    <Ondertekening>
+	      <Al>De Minister van Volkshuisvesting en
+                                                  Ruimtelijke Ordening,</Al>
+	      <Al>drs. X. Voorbeeld</Al>
+	    </Ondertekening>
+	  </Sluiting>
+	</Toelichting>
+      </BesluitKlassiek>
+    </Staatscourant>
+  </OfficielePublicatie>
+</OfficielePublicatie>

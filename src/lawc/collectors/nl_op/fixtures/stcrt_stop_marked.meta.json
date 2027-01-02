@@ -1,0 +1,45 @@
+{
+  "ref": {
+    "native_id": "stcrt-2025-23558",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2025/stcrt-2025-23558/1/xml/stcrt-2025-23558.xml",
+    "expression_native_id": "stcrt-2025-23558",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2025",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Regeling van de Minister van Volkshuisvesting en Ruimtelijke Ordening van 29 juni 2025, nr. 2025-0000378452 tot wijziging van de Omgevingsregeling in verband met de beschikbaarheid van STAM, versie 5.0."
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2025-07-07"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2025-23558"
+        ]
+      ]
+    },
+    "note": "A 2025 ministerial regulation that shows its changes in place (W87): a version number as removed and new words, and two paragraphs each as a removed and a new element. Trimmed from 29,785 to 12,509 bytes: the general explanation keeps only its first section, cut by whole elements. Every other byte is the source's, in its order, except the signing minister's name in both closings, replaced by the placeholder 'drs. X. Voorbeeld'. The metadata entries in hints are a minimal record built for the fixture, with the title from the file and the publication date that the count of 31 December 2026 recorded. The url follows the repository's path pattern, and retrieved_at is nominal."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2025/stcrt-2025-23558/1/xml/stcrt-2025-23558.xml",
+  "retrieved_at": "2026-12-31T00:00:00+00:00",
+  "media_type": "application/xml"
+}
