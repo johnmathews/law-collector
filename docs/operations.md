@@ -403,22 +403,30 @@ docker compose -f compose.prod.yml run --rm --name lawc-correct \
    corrections in the order they ran: after a newer one, an older one is refused.
 
 **The amendments of all laws of a source.** After a fix of how a reader reads `unapplied_effects`, the same command mends
-the stored lists. This writes `documents.txt` with one document for each law and language: the one whose file the stored
-list is from, and the newest file for a law without a list.
+the stored lists. This writes `documents.txt` with, for each law and language, the document with the newest file, and the
+one that the stored list is from when that is an older file:
 
 ```bash
 docker compose -f compose.prod.yml exec -T postgres sh -c \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1' > documents.txt <<'SQL'
-select distinct on (e.work_id, e.language) e.native_id
-from expression e
-join work w on w.id = e.work_id
-join source s on s.id = w.source_id
-left join effect_list l on l.work_id = e.work_id and l.language = e.language
-where s.key = '<source>' and e.native_id is not null
-  and not exists (select from tombstone t where t.work_id = e.work_id or t.expression_id = e.id)
-order by e.work_id, e.language, (e.raw_sha256 = l.raw_sha256) desc nulls last, e.retrieved_at desc;
+select native_id
+from (
+  select e.native_id, e.raw_sha256 = l.raw_sha256 as of_the_list,
+         row_number() over (partition by e.work_id, e.language
+                            order by e.retrieved_at desc, e.id desc) as nth
+  from expression e
+  join work w on w.id = e.work_id
+  join source s on s.id = w.source_id
+  left join effect_list l on l.work_id = e.work_id and l.language = e.language
+  where s.key = '<source>' and e.native_id is not null
+    and not exists (select from tombstone t where t.work_id = e.work_id or t.expression_id = e.id)
+) published
+where nth = 1 or of_the_list
+order by native_id;
 SQL
 ```
+
+A wrong list from a version that was withdrawn since cannot be mended by command: a newer file of the law mends it.
 
 **Re-reading a quarantined backfill (`--all`).** When a backfill window was quarantined
 as a whole (too many parse failures, or schema drift), its good documents never

@@ -9,7 +9,7 @@ it gives no event and does not count for the hold rule.
 from itertools import batched
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,9 +85,9 @@ async def _list_counts(
 ) -> bool:
     """Whether this file's list replaces the stored one; if so, `effect_list` names the file.
 
-    The list of an older file does not. A correction reads stored files again, and the newest may
-    not be among them. So it mends only the list of the same file, unless a later run has written
-    that one, or gives one to a law that has none, from the newest file of its published versions.
+    The list of an older file does not. A correction reads stored files again, and its list counts
+    in two cases. The stored list is of the same file, and no later run wrote it. Or the file is the
+    newest of the law's published versions, and the stored list is of an older one or there is none.
     """
     said = entry.document.expression
     counts = EffectList.retrieved_at <= said.retrieved_at
@@ -101,9 +101,12 @@ async def _list_counts(
             Expression.retrieved_at > said.retrieved_at,
             expression_not_tombstoned(Expression.id),
         )
-        if await session.scalar(select(and_(~has_list, has_newer_file))):
+        listed, outdated = (await session.execute(select(has_list, has_newer_file))).one()
+        if outdated and not listed:
             return False
         counts = and_(EffectList.raw_sha256 == entry.raw_sha256, EffectList.run_id <= run.id)
+        if not outdated:
+            counts = or_(counts, EffectList.retrieved_at < said.retrieved_at)
     written = insert(EffectList).values(
         work_id=work_id,
         language=said.language,

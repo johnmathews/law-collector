@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from lawc.api.schemas.common import (
     ALL_MISSING_VERSIONS,
+    LIST_OF_TODAY,
     MISSING_VERSIONS,
     NEWEST_UNAPPLIED_EFFECTS,
     UNAPPLIED_EFFECTS,
@@ -80,7 +81,8 @@ class VersionList(BaseModel):
     )
     unapplied_effects: list[UnappliedEffect] = Field(
         description="The newest three amendments in each language shown that the source knows of "
-        "and has not put in the text yet. `GET /v1/works/{id}` gives all of a language."
+        f"and has not put in the text yet. {LIST_OF_TODAY} `GET /v1/works/{{id}}` gives all of a "
+        "language."
     )
     unapplied_effects_total: int = Field(
         description="How many amendments the source knows of and has not put in the text yet, in "

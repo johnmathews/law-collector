@@ -14,13 +14,21 @@ Language, id and run may not be null, and nobody could say what they are for a r
 the upgrade stops when there is one.
 
 `ix_unapplied_effect_newest` has the order in which the API gives the amendments, and every column
-that their number depends on. With it, a page of 100 laws with 1,500 amendments each takes 20 ms,
-and without it 77.
+that their number depends on. With it, a page of 100 laws with 1,500 amendments each takes 19 ms,
+and without it 77, both after a vacuum.
 
 Every answer about a law reads `unapplied_effect`, and the foreign keys keep every writer from
 `run`, `raw_snapshot` and `work`. So the locks are taken together, and again after a pause when
-somebody uses the tables for longer, as in 0018: a try holds up a reader for an eighth of a second
-at most. After two to three minutes it gives up with an error, and nothing has changed.
+somebody uses the tables for longer, as in 0018. Each is waited for an eighth of a second, so a try
+holds up a reader for that long at most, and a writer for half a second. The downgrade shuts out
+readers of all five tables.
+
+An autovacuum holds a lock too, and for hours on a large table. Postgres ends it for a session that
+waits, but only after `deadlock_timeout`: a second by default, which no try here lasts. So it is
+50 ms in this transaction. Only a superuser may set it. Another role goes on without it and says so
+in the output: it gets the locks once no autovacuum has one of the tables.
+
+After two to three minutes it gives up with an error, and nothing has changed.
 
 The image before this one runs on the new schema. Downgrade deletes the lists: the old columns
 cannot say of which language a row is, and the upgrade would stop at it. On this revision again, a
@@ -28,16 +36,19 @@ law gets its list with the next file of it, or from the stored one with `lawc re
 --expressions`.
 """
 
+import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0020"
 down_revision: str | None = "0019"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+log = logging.getLogger("alembic.runtime.migration")
 
 KEY = ["work_id", "language"]
 NEW_COLUMNS = (
@@ -53,6 +64,11 @@ NEW_COLUMNS = (
 TAKE_THE_LOCKS = """
 DO $$
 BEGIN
+    BEGIN
+        SET LOCAL deadlock_timeout = '50ms';  -- an autovacuum gives way after this wait
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;  -- _take_the_locks says so
+    END;
     SET LOCAL lock_timeout = '125ms';  -- for each of the tables
     FOR attempt IN 1..120 LOOP
         BEGIN
@@ -80,12 +96,18 @@ $$
 """
 
 
+def _take_the_locks(locks: str) -> None:
+    op.execute(TAKE_THE_LOCKS.format(locks=locks))
+    if not context.is_offline_mode():
+        waits = op.get_bind().scalar(sa.text("SHOW deadlock_timeout"))
+        if waits != "50ms":
+            log.info("no right to set deadlock_timeout (%s): an autovacuum is not ended", waits)
+
+
 def upgrade() -> None:
-    op.execute(
-        TAKE_THE_LOCKS.format(
-            locks="LOCK TABLE run, raw_snapshot, work IN SHARE ROW EXCLUSIVE MODE; "
-            "LOCK TABLE unapplied_effect IN ACCESS EXCLUSIVE MODE;"
-        )
+    _take_the_locks(
+        "LOCK TABLE run, raw_snapshot, work IN SHARE ROW EXCLUSIVE MODE; "
+        "LOCK TABLE unapplied_effect IN ACCESS EXCLUSIVE MODE;"
     )
     op.execute(MUST_BE_EMPTY)
     table = "unapplied_effect"
@@ -138,11 +160,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(
-        TAKE_THE_LOCKS.format(
-            locks="LOCK TABLE run, raw_snapshot, work, effect_list, unapplied_effect "
-            "IN ACCESS EXCLUSIVE MODE;"
-        )
+    _take_the_locks(
+        "LOCK TABLE run, raw_snapshot, work, effect_list, unapplied_effect "
+        "IN ACCESS EXCLUSIVE MODE;"
     )
     op.drop_table("effect_list")
     op.execute("DELETE FROM unapplied_effect")

@@ -564,7 +564,7 @@ async def test_unapplied_effects_are_read_from_the_table_not_hard_coded(
     ]
 
     def of_before(effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Without the fields that came later (`test_effects.py`)."""
+        """Without the fields that came later (`test_unapplied_effects.py`)."""
         return [{name: effect[name] for name in expected[0]} for effect in effects]
 
     for path in paths:

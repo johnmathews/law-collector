@@ -310,7 +310,7 @@ class InForceDate(BaseModel):
 
 
 class UnappliedEffect(BaseModel):
-    """An amendment that the source knows of and has not put in the text yet (F9)."""
+    """An amendment that the source knows of and has not put in the text yet."""
 
     affecting: str = Field(description="The amending act, as the source cites it.")
     affecting_url: str | None = Field(description="The official page of the amending act.")
@@ -337,7 +337,8 @@ class UnappliedEffect(BaseModel):
         "for a part of it. With `false` and no `dates`, the source says nothing about the day."
     )
     requires_applied: bool | None = Field(
-        description="Whether the source says the text is incomplete until it is applied."
+        description="Whether the source will put the amendment in the text. Null when it does not "
+        "say."
     )
     language: str = Field(description="The language of the text it concerns, ISO 639-1.")
     version_id: int | None = Field(
@@ -363,13 +364,14 @@ class UnappliedEffect(BaseModel):
         )
 
 
+LIST_OF_TODAY = "It is the list of today, also with an older version."
 UNAPPLIED_EFFECTS = (
     "Every amendment that the source knows of and has not put in the text yet, in the language "
-    "shown, the newest first."
+    f"shown, the newest first. {LIST_OF_TODAY}"
 )
 NEWEST_UNAPPLIED_EFFECTS = (
     "The newest three amendments that the source knows of and has not put in the text yet, in "
-    "the language shown. `GET /v1/works/{id}` gives them all."
+    f"the language shown. {LIST_OF_TODAY} `GET /v1/works/{{id}}` gives them all."
 )
 UNAPPLIED_EFFECTS_TOTAL = (
     "How many amendments the source knows of and has not put in the text yet, in the language "

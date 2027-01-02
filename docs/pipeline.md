@@ -413,8 +413,9 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   - The law did not change, so there is no event, no document counts as changed and the hold rule does not see it.
     `stats.publish` has `effects_added`, `effects_changed` and `effects_removed`.
   - A correction ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions))
-    writes the list only when the stored one is of the same file and no later run wrote it, or when the law has
-    none and no published version in that language has a newer file.
+    writes the list of the law's newest file, whether the stored one is of that file, of an older file or missing.
+    The newest is that of the published versions in that language. Of an older file it writes the list only when the
+    stored one is of that same file. Either way it leaves a list of the same file alone that a later run wrote.
   - A document of a withdrawn law is skipped. The rows stay, and no read shows them.
 - **Works and aliases.** A work's type, jurisdiction and metadata follow the latest
   observation: they are updated in place only from a document applied (not skipped)

@@ -4,7 +4,9 @@ It takes `unapplied_effect`, which every answer about a law reads, for a moment,
 writer from `run`, `raw_snapshot` and `work`.
 """
 
+import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -32,6 +34,8 @@ NEW_ROW = (
     "INSERT INTO unapplied_effect (work_id, language, source_ref, affecting_ref, run_id) "
     "SELECT work.id, '{language}', '{ref}', 'Act 5', run.id FROM work, run"
 )
+TABLES = ("run", "raw_snapshot", "work", "unapplied_effect")
+up_and_down = pytest.mark.parametrize(("start", "end"), [("0019", "0020"), ("0020", "0019")])
 LIST = (
     "INSERT INTO effect_list (work_id, language, raw_sha256, retrieved_at, run_id) "
     "SELECT work.id, 'en', repeat('a', 64), now(), run.id FROM work, run"
@@ -125,7 +129,7 @@ def test_the_newest_come_from_an_index_that_holds_all_that_the_count_needs(
     )
 
 
-@pytest.mark.parametrize(("start", "end"), [("0019", "0020"), ("0020", "0019")])
+@up_and_down
 def test_0020_waits_for_a_publish_and_lets_it_finish(
     engine: Engine, config: Config, start: str, end: str
 ) -> None:
@@ -152,3 +156,80 @@ def test_0020_waits_for_a_publish_and_lets_it_finish(
             assert not migration.done()
         migration.result(timeout=20)
     assert schema(engine)["version"] == {(end,)}
+
+
+@up_and_down
+def test_0020_holds_up_nobody_while_somebody_reads_for_longer(
+    engine: Engine, config: Config, start: str, end: str
+) -> None:
+    """Who comes after the migration waits behind it. So it gives up its place, and tries again."""
+    command.upgrade(config, start)
+    with engine.begin() as connection:
+        write(connection, *ROWS)
+    move = command.upgrade if start < end else command.downgrade
+    waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted AND mode = 'AccessExclusiveLock'"
+    done = threading.Event()
+
+    def longest(statement: str) -> float:
+        waited = [0.0]
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            while not done.is_set():
+                asked = time.monotonic()
+                write(connection, statement)
+                waited.append(time.monotonic() - asked)
+                time.sleep(0.005)
+        return max(waited)
+
+    with ThreadPoolExecutor(3) as pool:
+        others = [
+            pool.submit(longest, "SELECT count(*) FROM unapplied_effect"),
+            pool.submit(longest, "UPDATE run SET status = status"),
+        ]
+        try:
+            with engine.connect() as long_read, engine.connect() as watcher:
+                write(long_read, "SELECT count(*) FROM unapplied_effect")
+                migration = pool.submit(move, config, end)
+                until = time.monotonic() + 20
+                while not watcher.scalar(text(waiting)):
+                    assert time.monotonic() < until, "the migration asked for no lock"
+                    time.sleep(0.005)
+                time.sleep(1.5)
+                assert not migration.done()
+            migration.result(timeout=20)
+        finally:
+            done.set()
+        for other in others:
+            assert 0.05 < other.result(timeout=20) < 0.75  # an eighth, and a busy machine
+
+
+@up_and_down
+@pytest.mark.parametrize("superuser", [True, False])
+def test_0020_can_end_an_autovacuum(
+    engine: Engine,
+    config: Config,
+    caplog: pytest.LogCaptureFixture,
+    start: str,
+    end: str,
+    superuser: bool,
+) -> None:
+    """As 0018 does: only a superuser may set `deadlock_timeout`. Another role goes on without it,
+    and is told. The transaction is rolled back, and the role with it."""
+    command.upgrade(config, start)
+    move = command.upgrade if start < end else command.downgrade
+    caplog.set_level("INFO", logger="alembic")
+    config.attributes["configure_logging"] = False
+    with engine.connect() as connection:
+        default = connection.scalar(text("SHOW deadlock_timeout"))
+        if not superuser:
+            role = f"lawc_test_{uuid.uuid4().hex[:12]}"
+            write(connection, f"CREATE ROLE {role}", f"GRANT ALL ON SCHEMA public TO {role}")
+            lists = ("effect_list",) if start == "0020" else ()
+            for table in (*TABLES, *lists, "alembic_version"):
+                write(connection, f"ALTER TABLE {table} OWNER TO {role}")
+            write(connection, f"SET LOCAL ROLE {role}")
+        config.attributes["connection"] = connection
+        move(config, end)
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == end
+        setting = connection.scalar(text("SHOW deadlock_timeout"))
+    told = [line for line in caplog.messages if "deadlock_timeout" in line]
+    assert (setting, len(told)) == (("50ms", 0) if superuser else (default, 1))

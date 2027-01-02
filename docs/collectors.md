@@ -307,8 +307,8 @@ So give None, never an empty list, for a file that has no such list. Each amendm
 - `source_id`: the source's own id of it, the same in every file and once in a list;
 - `affecting`: the amending act as the source cites it. `affecting_url` is its official page. An http address is
   refused, so turn it into https;
-- `affecting_provisions`, `affected_provisions`, `effect_type`, and `requires_applied` (whether the source still has to
-  put it in the text), each None when the source does not say;
+- `affecting_provisions`, `affected_provisions`, `effect_type`, and `requires_applied` (whether the source will put it
+  in the text), each None when the source does not say;
 - `dates`: each day on which it starts to hold, with the `part` if only a part does (`for specified purposes`);
 - `date_to_come`: true when the source says that a day is still to be fixed, for all of it or for a part.
 
@@ -1016,10 +1016,10 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
   kept and are not counted as a difference. The second reading writes its row under the source's id too, and publishing
   puts the published one in it.
 - **No `state_changed`.** A correction keeps the state of the version.
-- **The amendments that are not in the text yet** are written too: when the stored list is of this file and no later
-  run wrote it, or when the law has no list and the file is the newest of its published versions in that language. So
-  this command mends the lists that a reader read wrong, and gives a source its lists when its reader has learned to
-  read them: [for all laws of a source](operations.md#2-deploying-and-upgrading), name the newest file of each.
+- **The amendments that are not in the text yet** are written too, when the file is the newest of the law's published
+  versions in that language. The stored list can then be of that file, of an older one or missing. An older file mends
+  only its own list. So this command mends a list that the reader read wrong or missed, and gives a source its lists when
+  its reader has learned to read them ([for all laws of a source](operations.md#2-deploying-and-upgrading)).
 - **The metadata.** The parser needs the source's metadata of the work, and the published rows
   hold only a part of it. The source's last answer to each question is stored, so each document
   is read with the newest answer that was stored before the run that published it had finished.

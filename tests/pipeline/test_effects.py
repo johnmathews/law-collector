@@ -459,6 +459,39 @@ async def test_a_correction_of_an_older_file_leaves_the_list(harness: "PipelineH
     assert [*await rows(harness)] == ["e2"]
 
 
+@pytest.mark.parametrize("version", ["A@1", "A@2"], ids=["same-version", "next-version"])
+async def test_a_correction_of_the_newest_file_replaces_the_list_of_an_older_one(
+    harness: "PipelineHarness", version: str
+) -> None:
+    """Our reader missed the list in the newest file, so the one of the file before it stayed."""
+    start = {"A@1": "2026-01-01", "A@2": "2026-06-01"}[version]
+    newest = harness.document("A", version=version, valid_from=start, retrieved_at=later(24))
+    await harness.publish_items(harness.document("A", version="A@1", **known("e1")))
+    await harness.publish_items(newest)
+    assert [*await rows(harness)] == ["e1"]
+
+    outcome = await correct(harness, read_as(newest, "e1", "e2"))
+    assert ([*await rows(harness)], changed(outcome)) == (["e1", "e2"], (1, 0, 0))
+    stored = await list_of(harness)
+    assert stored is not None
+    assert (stored.raw_sha256, stored.retrieved_at) == (newest[0].sha256, later(24))
+
+
+async def test_a_correction_of_a_file_between_the_list_and_the_newest_changes_nothing(
+    harness: "PipelineHarness",
+) -> None:
+    """The newest file is published too. Nobody knows yet that it has a list."""
+    await harness.publish_items(harness.document("A", version="A@1", **known("e1")))
+    between = harness.document("A", version="A@2", valid_from="2026-06-01", retrieved_at=later(1))
+    newest = harness.document("A", version="A@3", valid_from="2026-07-01", retrieved_at=later(2))
+    await harness.publish_items(between, newest)
+
+    await correct(harness, read_as(between, "e2"))
+    assert [*await rows(harness)] == ["e1"]
+    await correct(harness, read_as(newest, "e3"), read_as(between, "e2"))
+    assert [*await rows(harness)] == ["e3"]
+
+
 async def test_a_law_without_a_list_gets_it_only_from_its_newest_file(
     harness: "PipelineHarness",
 ) -> None:

@@ -4,6 +4,7 @@ The law itself gives all of them. Every other answer gives the newest three and 
 are published by the real pipeline, from toy documents.
 """
 
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -13,6 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from lawc.api.app import create_app
+from lawc.config import Settings
 
 if TYPE_CHECKING:
     from tests.api.routes.conftest import Seeder
@@ -233,6 +237,29 @@ async def test_a_new_list_shows_at_once_and_is_no_news(get: Get, seed: "Seeder")
     whole = get(f"/v1/works/{await seed.work_id('A')}")
     assert (names(whole), whole["unapplied_effects_total"]) == (["e3", "e2"], 2)
     assert [event["id"] for event in get("/v1/changes")["data"]] == news
+
+
+def test_the_reference_tells_a_customer_what_the_list_is() -> None:
+    """It is the list of today with every version, and no word of it is a name of ours."""
+    schemas = create_app(Settings(_env_file=None)).openapi()["components"]["schemas"]
+    fields = {
+        f"{name}.{field}": text["description"]
+        for name, schema in schemas.items()
+        for field, text in schema.get("properties", {}).items()
+        if field.startswith("unapplied_effects")
+    }
+    assert len(fields) == 12  # the list and its number, in six answers
+    for name, said in fields.items():
+        if not name.endswith("_total"):
+            assert "It is the list of today, also with an older version." in said, name
+    for name in ("UnappliedEffect", "InForceDate"):
+        fields |= {f: text["description"] for f, text in schemas[name]["properties"].items()}
+        fields[name] = schemas[name]["description"]
+    for name, said in fields.items():
+        assert not re.search(r"\b[FWM]\d+\b|docs/|§", said), name
+    assert fields["requires_applied"] == (
+        "Whether the source will put the amendment in the text. Null when it does not say."
+    )
 
 
 async def test_a_page_reads_them_in_one_query(

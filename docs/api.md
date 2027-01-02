@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); §7: [amendments](../tests/api/routes/test_effects.py), [class](../tests/api/routes/test_class_kind_extent.py), [state](../tests/api/routes/test_state.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); §7: [amendments](../tests/api/routes/test_unapplied_effects.py), [class](../tests/api/routes/test_class_kind_extent.py), [state](../tests/api/routes/test_state.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -431,16 +431,19 @@ their response models in `lawc.api.schemas`.
 - **Provenance** is on every version (section 6).
 - **Unapplied effects** (F9, W11). Every document, list item and search hit carries
   `unapplied_effects`, the amendments that the source knows of and has not put in the text yet, and
-  `unapplied_effects_total`, their number. Both are of the language of the version shown.
+  `unapplied_effects_total`, their number. Both are of the language of the version shown, and of today, also with an
+  older version.
   - `GET /v1/works/{id}` gives them all (`Repository.unapplied_effects_of`). Every other answer gives the
     newest three, because a law can have 1,500. One query reads them for a whole page
-    (`lawc.api.routes.works.effects_out`): 19 ms for 100 laws with 1,500 each.
+    (`lawc.api.routes.works.effects_out`). For 100 laws with 1,500 each it took 19 ms after a vacuum, and 54 ms
+    while the rows were freshly written.
   - The newest are those first seen last, then those that start last (without a day after those with one).
   - `/versions` without `lang` shows several languages: the newest three of each, and the number of all. Each
     amendment has its `language`.
   - `in_force_on` is the first day on which the amendment is in force. `dates` has every day with its `part`, because an
     amendment can be in force for some purposes only. `date_to_come` is true when the source says that a day is still to
     be fixed. With both empty and `date_to_come` false, the source says nothing of the day.
+  - `requires_applied` is whether the source will put the amendment in the text, and null when it does not say.
   - A change of the list sends no event, to the feed or to a watch.
 - **Missing versions** (W75). The same answers carry `missing_versions`: versions that
   law-collector knows of and does not have, so that an old text is never taken for the newest.
@@ -1043,7 +1046,7 @@ failing before its fix:
 | search serves the first 1,000 hits; the cursor past them is a 422 | `test_search.py::test_search_serves_the_first_hits_and_refuses_a_cursor_past_them` |
 | a query past the time limit is `503 query-timeout`, not a 500; the limit holds for the read's transaction only | `test_search.py::test_a_search_past_the_time_limit_is_a_503_problem_not_a_500`, `test_works.py::test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_problem` |
 | a page of works reads its unapplied effects in one query, the same effects `Repository.unapplied_effects_of` reads | `test_works.py::test_a_page_of_works_reads_its_unapplied_effects_in_one_query` |
-| a law with 500 amendments gives all of them, and every other answer the newest three and the number 500; each language has its own; a day still to be fixed is not an unknown day | `test_effects.py` |
+| a law with 500 amendments gives all of them, and every other answer the newest three and the number 500; each language has its own; a day still to be fixed is not an unknown day | `test_unapplied_effects.py` |
 | an answer names the newer versions we do not have, in its language and by its date only; a list and a search read them in one query | `test_read_missing_versions.py` |
 
 `test_read_openapi.py` checks that every law endpoint has a response model and its

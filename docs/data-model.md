@@ -244,7 +244,7 @@ database.
 | `provision` | Stable path per work | (`work_id`, `path`) unique |
 | `provision_version` | Hash, number, heading, text, predecessor, search vector | (`provision_id`, `language`, `text_sha256`) unique; not its own predecessor |
 | `expression_provision` | Which version of each provision an expression contains, in order. Since `0018` also what the source says of the provision in that version beside its text, each NULL when it does not: `kind`, `extent` (NULL: the version's own holds), `source_changed_on`, `state` | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
-| `unapplied_effect` | An amendment that is not in a law's text yet: `source_ref` (the source's id of it), `language`, the amending act (`affecting_ref`, `affecting_url`, `affecting_provisions`), `affected_provisions`, `effect_type`, `requires_applied`, `dates` (a list of `{on, part}`, earliest first), `in_force_on`, `date_to_come`, `observed_at` (when first seen), `run_id` (the last run that changed the row). `expression_id` ties it to one version and `details` has more of the source: no source gives either | (`work_id`, `language`, `source_ref`) unique; `ix_unapplied_effect_newest` in the order of the API |
+| `unapplied_effect` | An amendment that is not in a law's text yet: `source_ref` (the source's id of it), `language`, the amending act (`affecting_ref`, `affecting_url`, `affecting_provisions`), `affected_provisions`, `effect_type`, `requires_applied` (whether the source will put it in the text; NULL: it does not say) (whether the source will put it in the text; NULL: it does not say), `dates` (a list of `{on, part}`, earliest first), `in_force_on`, `date_to_come`, `observed_at` (when first seen), `run_id` (the last run that changed the row). `expression_id` ties it to one version and `details` has more of the source: no source gives either | (`work_id`, `language`, `source_ref`) unique; `ix_unapplied_effect_newest` in the order of the API |
 | `effect_list` | Of which file the list in `unapplied_effect` is: `raw_sha256`, `retrieved_at`, `run_id`. A row with an empty list too | Key (`work_id`, `language`) |
 | `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it, and for a re-parse the run it read again; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
 | `text_check` | A text that a run compared with its file and that differs or could not be compared: `run_id`, `native_id` (the document), `raw_sha256` (the file), `shown_sha256` (our text as it was compared; NULL: not known), `state` (`differs`, `failed`, `not_checked`, `contradicts`; only the first two are ever open), `kinds` (such as `{"extra": 1240}`; of a `contradicts` row `number`, `other_number` or both), `detail` (a piece of the text, or the reason), `found_at`, `checked_at`, and `settled_at`, `settled_how` (`same`, `right`, `by_hand`), `settled_by`, `settled_why` | (`run_id`, `native_id`) unique; (`source_id`, `native_id`) indexed; `right` and `by_hand` need who and why |
@@ -329,8 +329,8 @@ pgvector is installed by migration `0001` and unused until M1.1.
   sets that to 50 ms for itself. Only a superuser can: under another role it says so in its output, and waits until the
   autovacuum is done. It fills nothing, and its checks are `NOT VALID`, because validating one reads the whole
   table. After its last try it ends with an error, and the database is as it was.
-  `0020` does the same, with an eighth of a second for each lock. It stops when `unapplied_effect` has a row, because
-  nobody could say of which language and file that row is.
+  `0020` takes its locks in the same way: a reader waits an eighth of a second at most. It stops when
+  `unapplied_effect` has a row, because nobody could say of which language and file that row is.
 - **The version before must still run.** Each migration is a transaction of its own, so a failure can leave the old API and
   worker on a newer database ([operations §2](operations.md#2-deploying-and-upgrading)). So a migration only adds: a column
   that may be empty or has a default, a table, an index, a wider check. What the old code still reads or writes goes in a later release.
@@ -370,7 +370,9 @@ Verified on 2027-01-02 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   `0018`. It sets `deadlock_timeout`, and goes on without that right. When it gives up, `alembic upgrade head` ends with
   an error and the schema is that of `0016` (`test_migration_beside_publish.py`)
 - `0020` down to `0019` and back with rows, which the downgrade deletes: the schema is that of before. It stops at a row of
-  before, and it and a publish that holds `work` both finish (`test_migration_0020.py`)
+  before, and it and a publish that holds `work` both finish. While somebody reads the table for longer, it holds up
+  nobody else for more than a moment. It sets `deadlock_timeout` as `0018` does, and goes on without that right
+  (`test_migration_0020.py`)
 - `0016` down to `0015` and back: one empty table, and nothing else changed (`test_db_migrations.py`). Going down loses the
   releases, so a new source then has its limit again
 - `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better

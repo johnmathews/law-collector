@@ -107,9 +107,12 @@ see:
   three of each language.
 - `unapplied_effects_total` is the number of all.
 
+It is the list of today, also when you read an older version.
+
 Each names the amending act (`affecting`, with its official page in `affecting_url`), the
 provisions that change (`affected_provisions`) and what happens to them (`effect_type`).
-Three fields say when:
+`requires_applied` says whether the source will put the amendment in the text, and is null
+when the source does not say. Three fields say when:
 
 | The source says | `in_force_on` | `dates` | `date_to_come` |
 | --- | --- | --- | --- |
